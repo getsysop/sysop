@@ -803,7 +803,8 @@ def test_every_step_4_commit_is_chained_after_its_rule_a_check() -> None:
     texts = (_resume_span(), text_of(SKILLS / "review-close" / "steps" / "3c-signals.md"))
     commits = [line for t in texts for _, line in _fenced_commands(t)
                if re.search(r"\bgit commit\b", line)]
-    assert len(commits) == 5, commits
+    # Phase 497: Step 7's friction-log commit under `direct`, chained after the default branch's check.
+    assert len(commits) == 6, commits
     for line in commits:
         assert re.match(r'python3 sysop/scripts/git_check\.py head-is "(<merge target>|<default branch>)" && ',
                         line), line

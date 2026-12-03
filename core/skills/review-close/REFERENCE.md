@@ -181,6 +181,19 @@ spreading to a pass that cannot afford it.
 **Note the boundary:** not every such file is caught. A `vite.config.ts` or `.eslintrc.js` is
 `.ts`/`.js` and counts as code.
 
+**Why a file whose base name has no dot counts as code at the three skips.** A program needs no
+extension: git hooks (`pre-commit`, `pre-merge-commit`) and `bin/` scripts are shell scripts named
+without one, so an extension-only set called a diff touching only them doc-only at Steps 2b, 2d
+and 3, and Sysop's own hooks shipped a real change that way. Telling a script from a `LICENSE`
+would take the file's mode or first line; `git diff --raw`, which shows the mode, is denied under
+`dontAsk` and would have to go through `git_ro.py` at three sites, so the name rule was chosen:
+no new command, and it errs toward code, so a `LICENSE`, `Makefile` or `Dockerfile` edit gets the
+gates a script edit gets. A dotfile (`.gitignore`) has a dot and stays doc. **The rule decides the
+skips, not the stops.** Item 5's stops and `4a-post`'s "ran nothing" stop count a code file by
+its extension alone, because erring toward code there halts a close (at `4a-post`, after the
+merges) on a `LICENSE` edit in a consumer with no declared list, where at a skip it only runs a
+gate.
+
 ---
 
 ## `RC-3-6`
@@ -197,6 +210,14 @@ path. This pass's diff is doc-only, item 4 fires, item 5 is never reached — so
 Step 3 and meets "stop and ask the user what to run" at `4a-post`, **after every branch has been
 merged.** That is the one outcome the step exists to prevent, and it is reached by following the
 step's own items in order.
+
+**"No source produced a command list" includes a surface detected and gated out.** A consumer with
+no declared list and only pytest detected, closing a branch that changes a `.go` file and no Python
+file, has a source that exists but arms nothing for this run. Read as "a source exists", the stop
+does not fire, the close merges, and `4a-post` stops on the same empty gate after the merges. So the
+step asks when item 3's gate, over the lists together, would arm no command while one holds a code
+file. The narrower case stays a report: a code file left unclaimed beside an armed command is
+`Unverified surfaces:` (`RC-3-3`), and turning it into a stop would halt every mixed-stack close.
 
 **This is an ordering rule, and ordering rules are invisible in the text they govern.** Nothing
 about item 4's wording suggests item 5 must be evaluated first; only this paragraph says so.
@@ -1515,6 +1536,54 @@ them is `git worktree list` — which is why they get their own line rather than
 existing four, and why a reader who expects four commands to cover five populations is wrong about
 the third one in particular.
 
+## Step 2b — the convention set
+
+Step 1 once handed the gate `## Prevention Conventions` and `## Testing Patterns` "plus any other
+section step 0 identified". Step 0 decides whether to spawn and printed no list, so that tail had
+no producer and the two names were the set in practice. A consumer that keeps rules in a section of
+its own was reviewed without them: a 3,407-line documentation diff, governed by two bullets under a
+`## Conventions` section, drew 14 violations only because the orchestrator named that section by
+hand, and on another run three of five reviewers said unprompted that the rules their target
+needed were missing.
+
+The set is now derived by a program: every `##` section of `CLAUDE.md` except the ones
+`WORKFLOW.md` § 6.1 names as describing the project or configuring a skill (`convention_size.py`'s
+`DESCRIPTIVE`, which a test holds to § 6.1's tables). These choices follow.
+
+- **A deny list, not an allow list.** An unknown section is kept, so a mistake costs reading time,
+  never a rule. A name-pattern allow list (headings that say convention, testing or rules) was
+  refused: it misses a rule filed under a section named for its subject, such as a PII rule under a
+  how-to section.
+- **A doubtful heading is named, not resolved by guessing.** A section opens at a column-0 `##`. Read alone, that folded an indented or setext rule heading into the excluded section above
+  it with nothing named; the reader Step 2b's security cut uses, tried in its place, cut sections
+  on false setext underlines and list-nested headings just as silently. So a line another reader
+  may take as a heading is read as text and printed as a `NOTE:`, which the close reports, and a
+  person decides: a `#` or `##` indented one to three spaces, a `---` or `===` under text, a `##`
+  inside a fence or comment whose name no other section carries (a mispaired fence hides a real
+  one), and a heading inside what may be an HTML block, which is still read as one. A heading
+  nested in a list item or a quote is not a section to either reader and is not named. A
+  byte-order mark is dropped before reading.
+- **A program, not judgement.** The verdict key hashes the section names, so a set chosen afresh on
+  each run would rarely reuse a verdict. One function, `derive`, feeds the measurement, the copy and
+  the key, so the runner carries no names between commands, where measuring a narrower set than it
+  pastes would land the prompt on the wrong arm.
+- **The copy is cut by the program (`--write`), never retyped.** A model copying 73,000 characters
+  of prose is the lossy step, and it paid for the text twice.
+
+Cost, measured with the shipped reader when the set changed: the reference consumer's set went from
+61,232 to 104,845 characters, and a smaller consumer's from 4,165 to 12,065 (onto the write-once
+arm). Part of the reference consumer's addition is process prose that
+binds no diff; that was accepted over a consumer-declared exclusion list, a setting nobody has asked
+for.
+
+Still refused: moving `## Testing Patterns` under `## Prevention Conventions` in § 6.1. It fixes
+the template and none of the consumers who already followed it.
+
+**Why a `TOTAL` of 0 continues.** The zero-total arm's first version stopped on it, and run in
+Sysop's own repo, whose `CLAUDE.md` then held no section the measurement read, it would have halted
+the close in the repo that ships it. A project may keep every rule in the convention map, which
+step 0 also reads.
+
 ## Step 2b — verdict reuse
 
 A consumer's one-week field report counted unmoved branches re-checked three or
@@ -1648,6 +1717,56 @@ for a map that is small once cut. `2b-security.md` is still written whole, at a 
 its path for the left-out sections and `close_run.py` keeps its copy for a resume. Each target's
 copy is its own file, named by a hash of the target as `gate_verdict.py` names its records, and the
 script prints a path only after writing it, so no target is handed another run's copy.
+
+## Step 2b — the diff by retrieval
+
+Step 2b step 1 once pasted a target's diff into each agent's prompt at or under 1,000 lines of
+`git diff` output and handed over `--stat` plus a retrieval command above it. The number was
+measured over ten branch-shaped merges in one consumer: 88, 224, 272, 273, 332, 366, 641, 2141,
+2376 and 13,606 lines (5 KB – 452 KB), seven of ten under 700 lines, so the cut kept the dominant
+path on the paste and moved only the tail. That build said plainly that nobody had measured
+whether a retrieval-only reviewer finds what a pasted-diff reviewer finds, and it priced only the
+reviewer's round trip.
+
+Three consumer closes then took the retrieval form for every target and said so in their
+reports, for two reasons the measurement had not priced:
+
+- **The orchestrator pays for a paste twice, once per fleet.** To paste a diff the orchestrator
+  holds it and writes it out again in the `Agent` call, and the convention fleet and the security
+  twin each take a copy. Applied as written, one close's sub-threshold targets would have come to 4,150 diff
+  lines written out, 2,015 of them the second fleet's. That is the shape the conventions' write-once arm was built
+  for, at a smaller scale.
+- **A line count is not a byte count.** The harness caps a tool result in bytes, and a
+  prose-dense diff passes that cap below 1,000 lines: an 877-line diff spilled to a file at
+  29.5 KB, for a subset of its files. The paste arm then cost an extra
+  read to recover what the threshold assumed was in hand.
+
+Every agent already reads a checkout pinned at its target (step 3), so retrieval works for every
+target, and the retrieving reviewers in those closes returned full reviews, two of them BLOCKs
+backed by reproductions. So the paste arm went, and with it the `2b-large-diff` arm and its step
+file: the instruction that was the arm's is now the step. The old measurement's caveat
+still stands and now covers every target: nobody has measured whether a retrieval-only reviewer
+finds what a pasted-diff reviewer finds, and those closes are reports, not that measurement. The
+prompt requires the hunks read, since a `--stat` line alone is not a review.
+
+**Why the per-path rule pages from `--name-status`, not from `--stat`.** Outside a terminal,
+`git diff --stat` writes at 80 columns, so it shortens a long path to `.../<tail>` and writes a
+rename as `old => new` or `dir/{a => b}`. Neither is a path: passed back as `-- <path>`, each
+matched nothing, and the retrieval printed nothing at exit 0, the empty review this step exists
+to prevent. `--name-status` prints whole paths, and an `R` line names both sides, so paging with
+both keeps the rename. **Why `<PIN>` and not `refs/heads/<branch>`.** The reviewer's files come
+from the checkout pinned at `<PIN>`; a diff read from the live branch ref would describe a newer
+tip if the branch moved after the pin, while the reviewer echoes the old one.
+
+**Why explicit refs, through the wrapper, and never `HEAD`.** `isolation: "worktree"` forks at
+`origin/<default branch>`, so in an agent's own checkout `HEAD` *is* `origin/<default branch>`
+and `git diff origin/<default branch>...HEAD` is empty by identity; `<default branch>...HEAD` is
+empty too, because `origin/<default branch>` is an ancestor of the local tip and so its own merge
+base. Before the pinned checkout existed, an agent handed the `HEAD` form reviewed nothing and
+reported a clean gate. The pin makes `HEAD` correct again, which is why it must still not be used:
+it would make the command look right on both the broken and the fixed path, so a regression in
+step 3 would be silent. Two forms once sat on one line and the orchestrator chose between them,
+so which one it wrote decided whether the gate ran; hence exactly one command per target.
 
 ## Step 2d — provenance
 
@@ -1815,9 +1934,9 @@ Steps 4a, `4a-fix` and 6 run git commands in the main checkout that refuse an ed
 file there: Step 4a's local-only rebase (after its `checkout` half has already moved the checkout
 onto the branch), `4a-fix`'s `rebase --onto` drop, and Step 6's `pr` re-sync, whose own gate stops
 on a dirty tree. Before this check, the first refusal came after Step 3b had removed the approved
-branches' worktrees. A dirty main checkout is not rare: Step 7 appends to `sysop/SYSOP_ISSUES.md`
-and never commits it, and `/report-issues` leaves its status flips uncommitted by contract, so the
-close after any friction capture starts dirty.
+branches' worktrees. A dirty main checkout is not rare: under `pr`, Step 7 appends to
+`sysop/SYSOP_ISSUES.md` and leaves it uncommitted, and `/report-issues` leaves its status flips
+uncommitted by contract, so the close after such a capture starts dirty.
 
 **Why the close stops, rather than running around the edit.** Four more readers treat a dirty
 tree as this close's own write: 4a-post's verification check, Step 4b's and Step 4c's landing
@@ -2550,6 +2669,31 @@ signal's key, so the next close asks it again.
 **"Hold just this branch" needs a `BRANCH:` line.** A signal from a doc on no approved branch, or a
 task no approved branch claims, has no branch to demote, so only halt and waive are offered.
 
+### Why an executor's smoke result is shown and never counted
+
+A consumer's `/claim-task` executor ran a task's manual smoke and wrote the evidence, a FAIL on an
+org-policy 400 and then a PASS, only into its claim run directory. That directory is gitignored,
+and Step 4c's cleanup removed it before Step 4d opened the PR, so the one record of a manual
+dependency was gone. The file names were that executor's own, which no Sysop writer emits, so
+keeping them out of the cleanup would have protected one consumer's convention. The record moved
+to the task body instead (`tasks/schema.md` § *Smoke result*), which the branch, the PR and the
+archive all carry, and the executor prompts say so. The cleanup is unchanged.
+
+**Evidence, not an answer.** The gate is a human asserting the smoke was done. An executor's
+`PASS` is the agent attesting to its own run, so it is shown with the ask and the human still
+answers. Accepting the quoted PASS is that answer, recorded as `confirmed` like "Already ran it
+manually". It is folded into that option, not added beside it, because the question already
+holds the four options `AskUserQuestion` allows. The label stays fixed because a resume applies
+a recorded answer by that label (`steps/prepare-resume.md`, the resume's item 5). A prepare records the accept wording as an
+`Option note:` line, because its questions keep option labels only.
+
+**Why the verdict is read from a fixed first line.** Read as prose, whether the record was a pass
+would be the runner's guess, and the accept wording hangs on it. A first line that is not `PASS`
+or `FAIL` prints `UNREADABLE`, never a pass. A result rides on every signal that speaks for its
+task, a doc's signal included: a pending doc that restates the body's procedure hides the body's
+own signal, and the result would otherwise go unseen. The heading is outside the procedure phrase
+list so that adding it neither raises a signal nor changes the procedure's `KEY:`.
+
 ## Step 4-pre — provenance
 
 ### Why the integration branch is cut from the local default branch, and never from `origin/<default branch>` plus a cherry-pick
@@ -3138,6 +3282,88 @@ nothing is indistinguishable from one that passed. The `INHERITED:` token on Ste
 `Verification:` line is deliberately not foldable into `ran on <merge target>: N commands`, for the
 same reason `ran nothing` and `TIMEOUT` are not: each names a different state of the gate, and a
 report that loses which one occurred is the equivalence this whole step exists to remove.
+
+### Why a killed command is re-run only as an expression and its negation
+
+**The timeout line.** Both passes run a consumer's declared list, which `WORKFLOW.md` § 6.1 invites
+full suites into, and the step named no Bash `timeout`, so a runner could leave each call at the tool's
+120 s default. `/auto-fix` and `/auto-judge` already pass `timeout: 600000` for the same kind of
+command, and this skill had taken their `TIMEOUT` token without their timeout. A runner that kept the
+default met the could-not-measure arm on any suite longer than two minutes, and the arm's advice was
+the instruction the siblings state up front. The pre-scan is a whole-tree scan and gets the same line.
+
+**Why the arm no longer says "raise the timeout".** With 10 minutes passed from the start, raising it
+further depends on the tool's configured maximum, which this skill cannot see. What every consumer
+can do is split the command. Of the three tempting answers to a kill, reading it as a pass or as a
+failure is a false claim about the code, and narrowing the command is a false claim about coverage.
+
+**Why only an expression and its negation.** The legs `-m "X"` and `-m "not (X)"` cover every test
+the unsplit command selects **by construction**: each test either matches the expression or does not.
+So a split by an expression and its negation is exact whenever the legs keep the command's own
+selection, which the collection comparison below confirms. Splits by paths or by two positive
+selections have no such construction, and can silently miss a test however the counts compare.
+Coverage does not depend on balance: a marker that splits 98.7% / 1.3% is still exhaustive, and
+semantic markers are often lopsided because they mark the auto-skipped population. A lopsided leg
+that is still killed is split again by another expression joined to its own with `and`, which keeps
+the property. A single test that exceeds the timeout cannot be split, and the honest end state is
+`TIMEOUT`.
+
+**Why the collections are compared anyway.** "By construction" holds only for the selection the
+runner can see. A review round measured three ways it cannot: a `-m` set in `PYTEST_ADDOPTS`, or by a
+`conftest.py` that fills in a default when none is given, is replaced by a leg's `-m`, so the legs run
+tests the command never runs, and a failure there would be misread as the command's; and when both
+`addopts` and the command set `-m`, joining both to the legs left a test in neither leg while both
+exited 0, a false `PARTITIONED`. Comparing `--collect-only` sets before running catches all three
+whatever the source: on the same fixture the correct joins compared exact and the three wrong ones
+were refused. A leg must also collect at least one test, so an empty leg is caught before it runs.
+A failing leg waits for the others to answer, because the pre-existing ask would otherwise proceed
+on half a suite with the other half unmeasured.
+
+**Why a kill at Step 3 continues.** Step 3's green is not a verdict, and `4a-post` runs the same list
+on the merged tree, where the split exists. A stop at Step 3 would repeat on every close for a suite
+longer than the timeout, with nothing to fix. The costs are accepted: a kill the split cannot clear then
+stops the close after the merges rather than before; and a suite slow enough to be killed at Step 3
+reaches `4a-post`'s inherited-failure arm and pre-existing ask, while a fast-failing suite on the same
+base still stops at Step 3, where those arms do not reach.
+
+**Why `--verbosity=-1`.** Adding `-q` to a configuration that already sets it (pytest's own example
+is `addopts = "-ra -q"`) makes `-qq`, which prints a count per file and no test IDs; `-v` prints a
+tree. An explicit `--verbosity=-1`, given last, printed one ID per line under each of those
+configurations on pytest 9.0.3.
+
+**What was measured, on pytest 9.0.3.** A second `-m` replaces the first rather than narrowing it,
+and a command-line `-m` replaces one set in `addopts`. Appending `-m "not X"` to a command that
+already selects would therefore run tests the original never ran, so the legs join the existing
+expression with `and`. A leg that matches nothing exits 5, not 0. A whole-run check such as a
+coverage floor fails a leg in which every test passed, so a non-zero leg that names no failing test
+measured nothing. `-k "X"` and `-k "not (X)"` also partitioned the fixture exactly; the runner text
+names `-m` because markers are what consumers split on.
+
+**Why the split runs before the fix-commit test.** The arm loads for a failure or a timeout, and its
+first move drops a kept `4a-fix` commit and re-runs. On a kill that would rewrite history on no
+evidence, the error `/auto-fix` refuses when it skips its fix step on `VERIFY: TIMEOUT`. A failing
+leg is a real failure, so it alone reaches that test and the arms after it.
+
+**Why a killed pre-scan continues.** It produces no accounting header, so it already fell to the
+environment arm, which reports a scan that could not run and continues: halting an assembled close
+on a fault in the measurement is the mistake that arm exists to refuse. What it lacked was a report
+shape, since a kill has no first error line to quote, so it now names the kill.
+
+**Why the arm names the class, and why two tokens.** A consumer's gate was killed by the system
+for low memory while a build ran beside it; the arm, scoped to the timeout, had no word for that,
+and reporting it as `TIMEOUT` would misstate the cause in the report. Any kill leaves the code
+neither verified clean nor verified broken, so every kill takes the arm. `TIMEOUT` stays the
+timeout's token because `/auto-fix` and `/auto-judge` put it in their envelopes for the same event, so
+the surfaces name that state one way; `KILLED` carries the cause for the rest. A whole re-run is allowed only for `KILLED`, once, when what killed it has gone: a second
+timeout at the same timeout would only repeat the first. The same consumer's run also showed a
+background job reporting exit 0 for `<gate> > <file> 2>&1; echo …` while the file said `1 failed`:
+a compound's status is its last command's, which is why Step 3 forbids appending a command of the
+runner's own. The compounds Step 3 itself prescribes, such as `cd frontend && npm run build && npm run
+test`, keep the status that matters and run as written.
+
+**The precedent that looks opposite.** `run_checks`'s accounting module classes its own subprocess
+timeout as `failed`, and says why: *"work was lost, not declined"*. It owns that subprocess and can
+tell a kill from an exit. This step cannot.
 
 ### Step 2d check 1's notes, and the bound they leave
 
@@ -3750,6 +3976,57 @@ either sentence restores the shape measured; neither changes what a well-placed 
 To stay under the editor ratchet when the item-3 `direct` arm landed in the published arm's mixed block, an earlier build deleted three clauses of that block's provenance rather than moving them: that the rebase-in-place and throwaway-ref alternatives were both tried and both measured dearer than the merge commit, that the `--no-ff` result was verified side by side on one fixture, and that a branch left at `0 0` was measured so after the merge. They are recorded here so the deletion is not a silent loss.
 
 The same report is why Step 4c's §6 write now creates `PROJECT_STATUS.md` when it is absent (its issue 0004): the runner, finding no file, skipped the write and staged nothing, and item 6 then deleted the pending-docs that held the only copy of the routed summaries.
+
+## Step 7 — why the friction entry is committed under `direct` only
+
+Step 7 once said only "append the entry", and nothing committed the log. Under `pr` the append
+lands on the default branch after Step 6's reset, the one branch that policy never pushes to
+directly (internal tracker #311). The next close's Step 1b `tracked-clean` check reads it as a
+person's edit: attended, it asks to commit it; under `--prepare`, `--headless` or `--unattended`
+it stops before anything moves. An unattended land appends nothing itself.
+
+**Why `pr` still leaves it uncommitted.** Unattended closes run only under `pr`, and the unattended
+class always excludes `sysop/` (`close_run.py`'s governing roots). A friction commit on local
+`<default branch>` rides the next integration branch, so `eligible` notes that the land will park,
+and the land does park, after the night has merged its branches and opened the PR. Step 1b's stop
+is the earlier and cheaper failure of the two, and a person has to act either way. Under
+`--request-review`, Step 7 also runs before Step 6, so a commit there would sit after the push and
+stop the later land at its commits-after-push check. So under `pr` the entry waits for the next
+attended close, whose Step 1b offers to commit it on `<default branch>` for that close's PR.
+
+**Why `direct` commits it.** Commits on the default branch that are not yet pushed are ordinary
+here: `/claim-task`'s status flips land that way, Step 1 lists them, and Step 2b reviews them as the
+unpushed-main group. The next close's Rule B push carries the entry, with no squash to rewrite it,
+so a branch cut from local `<default branch>` in between shares the same commit and rebases
+cleanly. Until then `/release` refuses to tag (its precondition 2) and names `/review-close`.
+
+**Why the check runs before the append, and the commit is chained to `head-is` again.** The append
+is itself a tracked edit, so after it `tracked-clean` cannot tell the close's write from a
+person's. Run first, it lets the commit through only on a tree where the log is the close's alone.
+A pathspec commit takes the log's whole file, so a person's edit to that same file would otherwise
+ride along. The commit repeats `head-is` in its own call, as `_shared/main-push-guard.md` Rule A
+requires, because the `[good]` prompt waits on a person between the check and the commit. The
+second `tracked-clean` catches a pre-commit hook that edits the log and exits 0.
+
+**Why `/report-issues`, `/share-wins` and `/contribute-convention` still leave their edits
+uncommitted.** Each is run by a person, who reads the edits it reports before committing them.
+Their report lines now say a headless or unattended close stops on an uncommitted edit, which is
+the cost the person is choosing.
+
+**Why the insertion point is never a bare `---`.** One consumer's log carried more than fifty of
+them and no marker, and an append that took the wrong one replaced the newest entry's heading with the new
+entry's. The headless body sat inside another entry's span for four months, invisible to every
+reader that keys on the heading. The fallback now reuses `/report-issues`' entry boundary.
+
+**Two clones that allocate the same number.** Closes in one clone allocate numbers in turn. Under
+`direct`, two clones each commit their own `ISSUE-NNNN` locally, and the second push meets the
+first as a merge conflict at the marker: two different insertions at the same line conflict,
+measured in a scratch repository. Rule B stops on it, so a person resolves it. Keeping both entries
+without renumbering is the only way a duplicate number survives, and Step 4a's general rule would
+let a runner do that when it felt confident, so 4a names the log as abort-and-skip. Its one
+exception is a branch whose side only re-adds entries the target already holds: under `pr`, an
+entry a person committed at Step 1b reaches the target through the squash, a branch cut before
+the squash still carries it, and a later entry at the marker makes the rebase conflict on it.
 
 ## The resume under `dontAsk` — provenance
 

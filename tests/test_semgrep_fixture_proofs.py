@@ -171,7 +171,7 @@ def _run(rule, target):
 # the only locator, so any pack that nests rules one level deeper vanishes the
 # same silent way. Update these deliberately when a rule lands.
 EXPECTED_RULE_FILES = 11
-EXPECTED_FIXTURE_PAIRS = 24
+EXPECTED_FIXTURE_PAIRS = 32
 EXPECTED_PACKS = {"llm", "nextjs-react", "postgres", "python"}
 
 

@@ -29,9 +29,9 @@ def _g(cwd: Path, *args: str) -> str:
     return r.stdout.strip()
 
 
-def _run(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+def _run(cwd: Path, *args: str, env=_ENV) -> subprocess.CompletedProcess:
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd,
-                          capture_output=True, text=True, env=_ENV)
+                          capture_output=True, text=True, env=env)
 
 
 def _commit(cwd: Path, name: str, text: str = "x\n", msg: str = "c") -> None:
@@ -586,3 +586,112 @@ def test_two_concurrent_consumes_cannot_both_succeed(repo: Path) -> None:
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(8)]
     codes = sorted(p.wait() for p in procs)
     assert codes.count(0) == 1 and set(codes[1:]) == {2}, codes
+
+
+def test_harness_resumable_for_each_prepared_harness(repo, harness_case):
+    selectors, expected = harness_case
+    run = _begin(repo)
+    _finish(repo, run)
+    path = Path(run["DIR"]) / "manifest.json"
+    manifest = json.loads(path.read_text())
+    for prepared in ("claude", "codex"):
+        if prepared == "codex":
+            manifest["harness"] = "codex"
+            path.write_text(json.dumps(manifest))
+        result = _run(repo, "resumable", env=dict(_ENV, **selectors))
+        if expected == "error":
+            assert result.returncode == 2 and "SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex)" in result.stderr
+        elif (prepared == "claude") == (expected == "claude"):
+            assert result.returncode == 0 and result.stdout.strip() == run["RUN"]
+        else:
+            assert result.returncode == 2 and "different harness" in result.stderr
+            if prepared == "claude":
+                assert f"{expected} selected Codex" in result.stderr
+
+
+def test_prepare_resume_cannot_cross_harnesses(repo: Path) -> None:
+    from close_arms import ARMS
+
+    run = _begin(repo)
+    for state in run["states"].values():
+        state.write_text("verdict: approve\n", encoding="utf-8")
+    (Path(run["DIR"]) / "questions.md").write_text("", encoding="utf-8")
+    env = dict(_ENV, SYSOP_CODEX_LIFECYCLE="1")
+    opened = subprocess.run(
+        [sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", "--prepare", *sorted(ARMS)],
+        cwd=repo, env=env, capture_output=True, text=True,
+    )
+    assert opened.returncode == 0, opened.stderr
+    finished = _run(repo, "finish", run["RUN"], opened.stdout.split()[1])
+    assert finished.returncode == 0, finished.stderr
+    assert "RESUME: $review-close" in finished.stdout
+    refused = _run(repo, "load", run["RUN"], "main")
+    assert refused.returncode == 2
+    assert "different harness" in refused.stderr
+    loaded = subprocess.run(
+        [sys.executable, str(SCRIPT), "load", run["RUN"], "main"],
+        cwd=repo, env=env, capture_output=True, text=True,
+    )
+    assert loaded.returncode == 0, loaded.stderr
+
+
+@pytest.mark.parametrize("flags", ["", "--dry-run"], ids=["merge", "dry-run"])
+def test_finish_refuses_a_codex_receipt_that_is_not_a_prepare(repo: Path, flags: str) -> None:
+    """Phase 512's round (lens A, R2): a Codex receipt opened as a merge or a dry run must not
+    finish a prepare, or the run is marked prepared by a close that never ran Step 2a for it."""
+    from close_arms import ARMS
+
+    run = _begin(repo)
+    for state in run["states"].values():
+        state.write_text("verdict: approve\n", encoding="utf-8")
+    (Path(run["DIR"]) / "questions.md").write_text("", encoding="utf-8")
+    env = dict(_ENV, SYSOP_CODEX_LIFECYCLE="1")
+    opened = subprocess.run(
+        [sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", flags, *sorted(ARMS)],
+        cwd=repo, env=env, capture_output=True, text=True,
+    )
+    assert opened.returncode == 0, opened.stderr
+    refused = _run(repo, "finish", run["RUN"], opened.stdout.split()[1])
+    assert refused.returncode == 2
+    assert "finish requires a Codex prepare receipt" in refused.stdout + refused.stderr
+    assert "finished" not in json.loads((Path(run["DIR"]) / "manifest.json").read_text())
+
+
+def test_a_codex_prepare_carries_the_default_branch_record_to_the_resume(repo: Path) -> None:
+    from close_arms import ARMS, append, receipt
+
+    run = _begin(repo)
+    for state in run["states"].values():
+        state.write_text("verdict: approve\n", encoding="utf-8")
+    (Path(run["DIR"]) / "questions.md").write_text("", encoding="utf-8")
+    env = dict(_ENV, SYSOP_CODEX_LIFECYCLE="1")
+    arms = [sys.executable, str(SCRIPT.parent / "close_arms.py")]
+    opened = subprocess.run([*arms, "begin", "--prepare", *sorted(ARMS)],
+                            cwd=repo, env=env, capture_output=True, text=True)
+    assert opened.returncode == 0, opened.stderr
+    prep = opened.stdout.split()[1]
+    pinned = _g(repo, "rev-parse", "refs/heads/main")
+    append(receipt(prep, root=repo), "codex-review", "unpushed-main", pinned)
+    rec = subprocess.run([*arms, "reviewed", prep, "main", "--expect", pinned],
+                         cwd=repo, env=env, capture_output=True, text=True)
+    assert rec.returncode == 0, rec.stderr
+    assert _run(repo, "finish", run["RUN"], prep).returncode == 0
+    manifest = json.loads((Path(run["DIR"]) / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["reviewed"]["main"] == pinned
+
+    def resume_records():
+        o = subprocess.run([*arms, "begin", f"--resume {run['RUN']}", *sorted(ARMS)],
+                           cwd=repo, env=env, capture_output=True, text=True)
+        assert o.returncode == 0, o.stderr
+        cid = o.stdout.split()[1]
+        r = subprocess.run([sys.executable, str(SCRIPT), "reviewed", run["RUN"], cid],
+                           cwd=repo, env=env, capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        return r.stdout
+
+    assert f"REVIEWED: main {pinned}" in resume_records().splitlines()
+    _commit(repo, "late.txt", msg="a commit after the prepare")
+    now = _g(repo, "rev-parse", "refs/heads/main")
+    out = resume_records()
+    assert f"NOT REVIEWED: main moved from the reviewed {pinned} to {now}" in out.splitlines()
+    assert f"REVIEWED: main {pinned}" not in out.splitlines()

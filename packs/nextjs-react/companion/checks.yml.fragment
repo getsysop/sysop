@@ -24,7 +24,7 @@ checks:
     paths: ["<frontend>/"]
     include: ["*.tsx", "*.ts"]
     pattern: 'window\.open'
-    negative_pattern: '([''"`])[^''"`\n]*(?<![-\w])noopener(?![-\w])[^''"`\n]*\1'
+    negative_pattern: '([''"`])[^''"`\n]*(?:(?<=[,''"`])[ \t\n\f\r]*|(?<=[^ \t\n\f\r=,''"`])[ \t\n\f\r]+)(?i:noopener)(?:[ \t\n\f\r]*=[ \t\n\f\r=]*(?:(?i:yes|true|[+-]?0*[1-9][^ \t\n\f\r=,''"`]*)(?=[ \t\n\f\r=,''"`]|$)|(?=[,''"`]|$))|(?![ \t\n\f\r]*=)(?=[ \t\n\f\r,''"`]|$))[^''"`\n]*\1'
     notes: |
       `negative_pattern` requires `noopener` to sit INSIDE a string literal on
       the same line, bounded on both sides. The bare word suppressed a real
@@ -32,10 +32,21 @@ checks:
       comment naming this very rule, whose id contains the substring, and in
       `"resizable,noopenerX"`.
 
+      The token must also carry a TRUE value, read as the HTML spec reads the
+      features string, and the semgrep twin uses the same token definition:
+      the separators are ASCII whitespace, `=` and `,`; names are lowercased, so
+      `'NOOPENER'` clears the line; the value is true when empty, `yes`,
+      `true` or a non-zero integer. `'noopener=0'`, `'noopener=no'` and
+      `'x.noopener'` do not clear the line; `'noopener noreferrer'` does. After
+      `=` the word is another feature's VALUE, so `'x=noopener'` does not
+      clear the line either.
+
       MEASURED HONESTLY. On the author's own 8 cases this scores 8/8, but that
       matrix was self-selected. An independent 32-case matrix scores the bare
       form wrong on 12 and this one wrong on 9 — a real improvement, not a
       clean win, and one of the 9 is a regression this change introduced.
+      Those figures were measured before the value was read, and the matrix
+      was not kept, so they were not re-measured after it.
 
       BOTH failure directions, because an earlier draft of this note named only
       the cheap one on a check whose own argument is that a missed call is
@@ -49,7 +60,8 @@ checks:
         arguments wrap onto later lines is reported on its opening line.
       * FALSE NEGATIVE: any *other* quoted `noopener` on the same line clears
         the call — a JSX `rel="noopener"` beside an inline handler, a URL
-        containing the word, a nearby options object. A per-line regex cannot
+        carrying the word as a whole token (`'https://x.test/a noopener'`),
+        a nearby options object. A per-line regex cannot
         tell an argument of THIS call from a string elsewhere on the line.
 
       The false-negative class is why the per-call semgrep rule is the real
@@ -93,7 +105,7 @@ checks:
     severity: medium
     paths: ["<frontend>/"]
     exclude_dir: ["sysop"]
-    description: "`window.open(...)` whose features argument is missing or does not contain `noopener`. Covers the 1-arg and 2-arg forms (no features string at all) and the 3-arg form whose features string omits noopener. Pass 'noopener,noreferrer' so the opened document gets no `window.opener` handle back to this origin."
+    description: "`window.open(...)` — or `globalThis.open` (casts, parentheses and `?.` included), `self.open` unless a `const`, `let` or `var self` is declared before it, a `const` alias of window, or the bare global `open(url, target, ...)` — whose features argument is missing or does not carry a true `noopener`. Covers the 1-arg and 2-arg forms (no features string at all) and the 3-arg form whose features string omits noopener or sets it false (`noopener=0`, `noopener=no`). Pass 'noopener,noreferrer' so the opened document gets no `window.opener` handle back to this origin."
     convention: "window.open"
     notes: |
       PRECISION LAYER for the grep twin `window-open-noopener` above,
@@ -113,14 +125,15 @@ checks:
       upstream sentence here would have shipped a false claim about this pack.
 
       Rule YAML: `semgrep/window_open_noopener.yaml`; fixtures
-      `semgrep/fixtures/window_open_noopener_{positive,negative}.ts`. The
+      `semgrep/fixtures/window_open_noopener_{positive,negative}*.ts`. The
       negative fixture includes a multi-line CORRECT call — the exact shape that
       false-positives under the per-line twin — and a comment containing the
       word `noopener`, which must not change any verdict. Proven on both:
       every positive case flagged and every negative case silent — the negative
       fixture is not empty, which is the half that matters: it carries a
-      multi-line CORRECT call, three safe feature strings, and a comment
-      containing the word `noopener`, and none of them may fire.
+      multi-line CORRECT call, safe feature strings, safe calls nested in
+      other calls, and a comment containing the word `noopener`, and none of
+      them may fire.
 
       `blocking: false` because a consumer's required CI job installs no semgrep
       binary — this rule runs locally and via the post-tool hook only, and a
@@ -251,7 +264,7 @@ checks:
     severity: medium
     paths: ["<frontend>/"]
     exclude_dir: ["sysop"]
-    description: "fetch() template literal interpolation without encodeURIComponent"
+    description: "fetch() (bare, or through window., globalThis. or self.; with or without options) whose template-literal URL interpolates a value without encodeURIComponent. A value that opens the template is skipped when its name reads as a base URL (url, base, origin, host, endpoint, server)."
     convention: "URL encoding"
     used_by: [codebase-review, security-audit]
     blocking: false
@@ -295,8 +308,8 @@ checks:
     # REPLACES this one wholesale (the collision merge is not a deep merge), so
     # copy `exclude_dir` across or the test-path false positives come back.
     exclude_dir: ["__tests__", "sysop"]
-    description: "fetch() options literal does not include redirect: 'error' — client-side fetches with Authorization headers can leak via open redirects to attacker-controlled hosts. Pre-set in useAbortableFetch wrapper for hook consumers."
+    description: "fetch() (bare, or through window., globalThis. or self.) whose options literal does not include redirect: 'error', or whose options are missing or passed by name — client-side fetches with Authorization headers can leak via open redirects to attacker-controlled hosts. Pre-set in useAbortableFetch wrapper for hook consumers."
     convention: "Fetch redirect guard"
-    notes: "Variable-passed options (const opts = {...}; fetch(url, opts)) will FP. None today; manual triage if introduced. Test directories are excluded via exclude_dir (Phase 217) — a mocked fetch has no redirect surface; measured 8 -> 0 on a real consumer frontend with no true positive lost."
+    notes: "Options passed by name (const opts = {...}; fetch(url, opts)) are flagged: the rule cannot see through the binding, so pass the options inline or use the project fetch wrapper. Test directories are excluded via exclude_dir (Phase 217) — a mocked fetch has no redirect surface; measured 8 -> 0 on a real consumer frontend with no true positive lost."
     used_by: [codebase-review, security-audit]
     blocking: false

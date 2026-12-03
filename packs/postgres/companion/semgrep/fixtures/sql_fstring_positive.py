@@ -62,3 +62,88 @@ def fr_prefix(t):
     return fr"""
         DELETE FROM {t}
     """
+
+
+# ── exec_driver_sql, %- and .format()-built strings, and text() on its own ──
+import sqlalchemy as sa
+from sqlalchemy import text
+
+# ruleid: sql-fstring
+conn.exec_driver_sql(f"SELECT * FROM {t}")
+
+# ruleid: sql-fstring
+conn.exec_driver_sql("SELECT * FROM %s" % t)
+
+# ruleid: sql-fstring
+conn.exec_driver_sql("SELECT * FROM {}".format(t))
+
+# ruleid: sql-fstring — built here, executed later
+stmt = text(f"SELECT * FROM {t}")
+
+# ruleid: sql-fstring
+conn.execute(text("SELECT * FROM %s" % t))
+
+# ruleid: sql-fstring — through an import alias
+conn.execute(sa.text("SELECT * FROM {}".format(t)))
+
+# ruleid: sql-fstring — the classic DBAPI injection
+cursor.execute("SELECT * FROM t WHERE id = %s" % val)
+
+# ruleid: sql-fstring
+cursor.execute("SELECT * FROM {}".format(t))
+
+
+def cte_built_by_fstring(t):
+    # ruleid: sql-fstring-multiline — a CTE opens with WITH, not SELECT
+    return f"""
+        WITH recent AS (SELECT * FROM {t})
+        SELECT * FROM recent
+    """
+
+
+def recursive_cte_across_lines(t):
+    # ruleid: sql-fstring-multiline
+    return f"""
+        WITH RECURSIVE
+            tree(id) AS (SELECT id FROM {t})
+        SELECT * FROM tree
+    """
+
+
+# ruleid: sql-fstring — an import alias, f-string
+stmt3 = sa.text(f"SELECT * FROM {t}")
+
+# ruleid: sql-fstring — an import alias, %
+conn.execute(sa.text("SELECT * FROM %s" % t))
+
+
+def cte_materialized(t):
+    # ruleid: sql-fstring-multiline
+    return f"""
+        WITH recent AS MATERIALIZED (SELECT * FROM {t})
+        SELECT * FROM recent
+    """
+
+
+def cte_not_materialized(t):
+    # ruleid: sql-fstring-multiline
+    return f"""
+        WITH recent AS NOT MATERIALIZED (SELECT * FROM {t})
+        SELECT * FROM recent
+    """
+
+
+def cte_quoted_name(t):
+    # ruleid: sql-fstring-multiline
+    return f"""
+        WITH "Recent" AS (SELECT * FROM {t})
+        SELECT * FROM "Recent"
+    """
+
+
+def cte_interpolated_name(name, t):
+    # ruleid: sql-fstring-multiline
+    return f"""
+        WITH {name} AS (SELECT * FROM {t})
+        SELECT * FROM {name}
+    """

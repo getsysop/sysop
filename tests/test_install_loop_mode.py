@@ -58,6 +58,7 @@ LOOP_SHARED_STEMS = {
     "fanout-evidence", "upstream-repo",
 }
 EXCLUDED_SHARED_STEMS = {
+    "codex-lifecycle",
     "decomposition-rubric", "guided-mode", "main-push-guard",
     "plan-review-preference", "ui-verify",
 }
@@ -80,6 +81,7 @@ LOOP_SCRIPTS = {
     "_skill_walk.py",
 }
 EXCLUDED_SCRIPTS = {
+    "codex_lifecycle.py",
     # Phase 386 (`Q-409` P3): heredocs of `/review-close` (1-pre, 3c, 3b, 4c) and
     # `/claim-task` (7f) that became scripts. Loop mode installs neither skill.
     "clone_sync.py", "smoke_detect.py", "pending_doc_collect.py", "close_index.py",

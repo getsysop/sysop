@@ -219,8 +219,9 @@ def case_pin_problems(source: str, pins: dict) -> list[str]:
     SUBSET presence, not equality, and the asymmetry is the design. Adding a row is always the
     good direction and three of these lists have taken one in the last four phases; an equality
     pin would redden on every such commit and be edited to pass, which is the failure mode
-    `test_a_wrong_published_digit_is_reported`'s docstring records from the other side. A subset
-    pin never fires on an addition and always fires on a deletion or an in-place inversion.
+    `test_reader_census.py`'s retired `test_a_wrong_published_digit_is_reported` recorded from the
+    other side. A subset pin never fires on an addition and always fires on a deletion or an
+    in-place inversion.
 
     Presence is tested with `==` over evaluated values, so a row's formatting, its comment, its
     spacing and the order of the list are all free to change. What cannot change is the row.

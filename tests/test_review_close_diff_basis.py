@@ -333,10 +333,11 @@ def test_every_step_2_diff_site_uses_the_merge_base_form():
         "`git diff <base> refs/heads/<branch> --stat` — scope of changes",  # 2a
         "| feature branch `<branch>` | `git diff <base> refs/heads/<branch>` |",  # 2b/2d basis table
         "| unpushed-main group | `git diff origin/<default branch>...HEAD` |",          # the group target
-        "<full unified diff from the target's diff basis>",                 # prompt placeholder
+        # Phase 496 (`Q-485` leg 3): the prompt's diff is retrieved; these are the two forms.
+        "`git diff <base> refs/heads/<branch> --stat` for a feature branch",  # 2b --stat
+        '`python3 sysop/scripts/git_ro.py "<absolute path to the pinned checkout>" diff <base> <PIN>`',  # 2b retrieval, to the pin
         "(`git diff <base> refs/heads/<branch>`, per Step 2a's note)",  # 2d predicate
         "all against `git diff --name-only <base> refs/heads/<branch>` (per Step 2a's note)",  # 2d sections
-        "   git diff <base> refs/heads/<branch> | wc -l",  # 2b threshold
         '`python3 sysop/scripts/feature_branch.py base "<branch>" "<default branch>"` prints `BASE: <sha>`',  # where it comes from
     ):
         assert carries(rc, site), f"missing merge-base diff site: {site!r}"
@@ -577,10 +578,102 @@ def test_all_three_doc_only_skips_share_one_code_file_set():
         "2b": _code_extensions(_paragraph_starting(text, "**0. Per-target doc-only skip")),
         "2d": _code_extensions(_paragraph_starting(text, "**0. Per-branch doc-only skip")),
     }
+    # `Q-062`: a required-members literal, not `len(found) == 11`. The count passed a set that
+    # traded one member for another, and had to be edited by hand for every widening.
     for name, found in sets.items():
-        assert ".py" in found and len(found) == 11, f"Step {name}'s code-file set: {found}"
+        assert CODE_EXTENSIONS <= found, f"Step {name}'s code-file set lost {CODE_EXTENSIONS - found}"
     assert ".md" not in sets["3"], "doc counter-examples leaked into the code-file set"
     assert sets["2b"] == sets["3"] == sets["2d"]
+
+
+#: The code-file set's extensions, as the three skip sites restate them.
+CODE_EXTENSIONS = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".sql", ".sh", ".kt", ".swift",
+                             ".go", ".rs"})
+
+#: `Q-062` leg 1 (Wade, 2026-11-18): an extension-only set called a diff touching only the
+#: extensionless git hooks doc-only at all three skip sites. Pinned whole at each site, since a
+#: needle for "no dot" passes a clause that says the opposite.
+NO_DOT_CLAUSE = ("**a file whose base name has no dot counts as code** (a git hook such as "
+                 "`pre-commit`, a `Makefile`)")
+
+_SKIP_SITES = {
+    "2b": "**0. Per-target doc-only skip",
+    "2d": "**0. Per-branch doc-only skip",
+    "3": "**If the diff is doc-only**",
+}
+
+
+#: What closes each site's code-file set after the clause. Ending the set there, not merely
+#: containing the clause, is what refuses a qualifier appended inside the set (the author's
+#: battery: `a \x60Makefile\x60), except a git hook)` survived a contains-check).
+_SET_TAIL = {"2b": "", "2d": "",
+             "3": (", and Step 8's `Unverified surfaces:` line lists one, but item 5's stops and "
+                   "`4a-post`'s stop count a code file by its extension alone")}
+
+
+def no_dot_problems(text: str) -> list[str]:
+    bad = []
+    for name, marker in _SKIP_SITES.items():
+        head = re.split(r"—\s*only|\)\s*\*\*and\*\*|\),\s*\*\*and\*\*",
+                        _paragraph_starting(text, marker))[0]
+        flat = re.sub(r"\s+", " ", head).strip()
+        # The set's last extension and its joining word too, not the clause alone: the round's
+        # lens A negated the clause at 2b and 2d with `.rs\`; not **a file whose…` at equal
+        # length, which an end-check on the clause passes (Step 3 is under its verbatim pin).
+        want = "`.rs`" + (", and " if name != "3" else " files changed, where ") + NO_DOT_CLAUSE
+        if not flat.endswith(re.sub(r"\s+", " ", want + _SET_TAIL[name]).strip()):
+            bad.append(f"Step {name}'s code-file set does not count a dotless name as code")
+    step3 = _paragraph_starting(text, _SKIP_SITES["3"])
+    if not carries(step3, _SET_TAIL["3"]):
+        bad.append("Step 3 item 4 no longer says the stops count a code file by extension alone")
+    return bad
+
+
+def test_every_skip_site_counts_a_dotless_name_as_code():
+    assert no_dot_problems(text_of(REVIEW_CLOSE)) == []
+
+
+@pytest.mark.parametrize("site", sorted(_SKIP_SITES))
+def test_the_no_dot_pin_sees_each_site_lose_it(site):
+    text = text_of(REVIEW_CLOSE)
+    start = locate(text, _SKIP_SITES[site]).start()
+    end = text.find("\n\n", start)
+    para = text[start:end]
+    mutated = para.replace("has no dot counts as code", "has no dot counts as documentation", 1)
+    assert mutated != para
+    broken = text[:start] + mutated + text[end:]
+    assert any(f"Step {site}'s" in p for p in no_dot_problems(broken))
+
+
+#: `Q-062` leg 2 (Wade, 2026-11-18): pytest auto-detects from `[tool.pytest.ini_options]` too,
+#: and only where a `tests/` directory exists, since `python -m pytest tests/` exits 4 without one.
+PYTEST_BULLET = ("`pyproject.toml` exists with `pytest` declared in `[project.optional-dependencies]` "
+                 "(any extra) or with a `[tool.pytest.ini_options]` or `[tool.pytest]` table, and a `tests/` directory "
+                 "exists → `python -m pytest tests/` — **only if** the list contains a Python file")
+
+
+def test_the_pytest_bullet_reads_either_pyproject_form_and_needs_tests_dir():
+    assert carries(text_of(REVIEW_CLOSE), PYTEST_BULLET)
+
+
+#: `Q-062` leg 3: the plan reviewer's sound-rationale list carried the config-only-is-harmless
+#: premise Step 2d had already qualified. The partial and the schema now carry the caveat whole.
+CONFIG_CAVEAT_PARTIAL = ("**A `Z` of \"config-only\" or \"docs-only\" names a file's extension, not "
+                         "its consequence:** a semgrep rule, a `checks.yml` entry, a CI workflow, a "
+                         "lockfile pin and a lint config are all config, and each is behaviour a "
+                         "project checks, so where the plan changes one of those, `Z` is sound only "
+                         "if it says why that behaviour needs no test.")
+CONFIG_CAVEAT_SCHEMA = ("\"Config-only\" names a file's extension, not its consequence: a semgrep "
+                        "rule, a `checks.yml` entry, a CI workflow, a lockfile pin and a lint config "
+                        "are behaviour a project checks, so a rationale for one of those says why "
+                        "that behaviour needs no test.")
+SCHEMA = REPO_ROOT / "core" / "companion" / "tasks" / "schema.md"
+
+
+def test_the_plan_reviewer_does_not_read_config_only_as_harmless():
+    seven = _paragraph_starting(PARTIAL.read_text(), "> 7. **Missing invariant tests**")
+    assert carries(seven, CONFIG_CAVEAT_PARTIAL)
+    assert carries(SCHEMA.read_text(), CONFIG_CAVEAT_SCHEMA)
 
 
 @pytest.mark.parametrize(

@@ -235,12 +235,12 @@ checks:
     blocking: false
 
   - id: semgrep-sql-fstring
-    name: "F-string SQL in execute() (semgrep)"
+    name: "Formatted SQL in execute() / text() (semgrep)"
     category: security
     severity: high
     paths: ["<api module>/", "<scripts dir>/", "<datajobs dir>/"]
     exclude_dir: ["sysop"]
-    description: "f-string SQL passed to conn.execute() or sqlalchemy.text()"
+    description: "SQL built with an f-string, % or .format() and passed straight to .execute(), .exec_driver_sql() or sqlalchemy.text()"
     convention: "SQL injection prevention"
     used_by: [codebase-review, security-audit]
     blocking: false
@@ -251,7 +251,7 @@ checks:
     severity: high
     paths: ["<api module>/", "<scripts dir>/", "<datajobs dir>/"]
     exclude_dir: ["sysop"]
-    description: "A triple-quoted f-string whose first content line is a SQL DML keyword. Build the statement with bound parameters instead: conn.execute(sqlalchemy.text(\"... :param ...\"), {\"param\": val})."
+    description: "A triple-quoted f-string whose first content line is a SQL DML keyword or a CTE's WITH. Build the statement with bound parameters instead: conn.execute(sqlalchemy.text(\"... :param ...\"), {\"param\": val})."
     convention: "SQL injection prevention"
     notes: |
       Closes `Q-244` (Phase 217) — the residual that the grep check
@@ -259,7 +259,8 @@ checks:
       does not reach. The grep runner is line-oriented, so the f-string prefix
       and the SQL keyword being on different lines makes the shape invisible to
       it; `semgrep-sql-fstring` sees multi-line content but only where the
-      f-string is handed STRAIGHT to `.execute()` / `sqlalchemy.text()`.
+      f-string is handed STRAIGHT to `.execute()` / `.exec_driver_sql()` /
+      `text()`.
       Between them, an f-string built on one line and executed later was
       covered by nothing.
 

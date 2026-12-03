@@ -1021,35 +1021,17 @@ def test_the_skill_no_longer_contradicts_the_shipped_template():
     # Re-pointed rather than deleted -- a removed guard leaves a roster that reads
     # as coverage (Phase 204).
     skill = _skill()
-    assert "The set is `## Prevention Conventions` + `## Testing Patterns`" in skill, (
-        "step 1 no longer names Testing Patterns as a member of the pasted set -- "
-        "Q-328's contradiction is reopened from the other side"
+    # Phase 504 (`Q-473`) re-pointed it again: the set is derived by `convention_size.py`, which
+    # keeps `## Testing Patterns` as a top-level section (`test_convention_section_set.py` holds its
+    # exclusions to § 6.1), so step 1 names no member at all. The Q-328 property is now checked
+    # over step 1's WHOLE paragraph, not a window: a bare `Testing Patterns` anywhere in it would
+    # offer it as a subsection again.
+    assert "**The set is every section the measurement below prints**" in skill, (
+        "step 1 no longer says the set is what the measurement prints -- Q-473's two-name set "
+        "and Q-328's contradiction can come back"
     )
-    # Scope to the EXAMPLES sentence only. `Q-342` made the surrounding paragraph
-    # name `## Testing Patterns` legitimately -- as the sibling top-level section
-    # it is -- so a whole-paragraph scan now reports the fix as the defect. What
-    # must stay true is narrower and is the actual Q-328 property: it is never
-    # offered as one of the SUBSECTION examples.
-    #
-    # ⚠ The FIRST re-point of this test used a fixed two-anchor window
-    # (`Subsection names…` .. `**The set is`) and that was a NET WEAKENING, caught
-    # by Phase 247's round. The scan it replaced was balanced-delimiter for a
-    # reason an earlier round had already established -- "an earlier `).` truncates
-    # the slice and lets the example be re-added outside it" -- and a fixed window
-    # has the identical hole one clause further out: the round re-added the example
-    # immediately after the bolded set sentence and walked straight through. The
-    # span therefore covers the examples sentence AND the set sentence that follows.
-    para = _paragraph_containing(skill, "Subsection names vary by project")
-    start = para.index("Subsection names vary by project")
-    set_at = para.index("**The set is", start)
-    close = para.index("**", set_at + len("**The set is"))
-    tail = para[close:]
-    end = close + (tail.index(". ") + 2 if ". " in tail else len(tail))
-    span = para[start:end]
-    # Not "the string is absent" -- `Q-342` makes the widened span name it
-    # legitimately, as `## Testing Patterns`, the sibling top-level section § 6.1
-    # says it is. The Q-328 property is that it never appears as a BARE subsection
-    # name: every occurrence in this span must carry its `## ` heading marker.
+    span = _paragraph_containing(skill, "Subsection names vary by project")
+    assert "**The set is every section the measurement below prints**" in span, span[:200]
     bare = [
         i for i in range(len(span))
         if span.startswith("Testing Patterns", i) and not span[:i].endswith("## ")

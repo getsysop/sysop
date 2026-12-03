@@ -164,7 +164,7 @@ def test_the_section_names_every_line_check_prints() -> None:
     ('### 2d. Test-Decision Verification', '### 2e.',
      '**Under `--prepare`, ask nothing in item 3 below:** record each discrepancy as a question (*`--prepare` and `--resume <run-id>`* (`steps/prepare-resume.md`), item 2), and carry the branch on with its verdict marked `pending Q<n>`.'),
     ('## Step 3: Run Verification', '## Step 3c:',
-     "**Under `--prepare`:** a failing command halts the prepare (*`--prepare` and `--resume <run-id>`* (`steps/prepare-resume.md`), item 4). Item 5's ask and a silently denied command leave Step 3 not run, with the reason in the run directory, and the resume runs it (*`--prepare` and `--resume <run-id>`* (`steps/prepare-resume.md`), item 2)."),
+     "**Under `--prepare`:** a failing command halts the prepare (*`--prepare` and `--resume <run-id>`* (`steps/prepare-resume.md`), item 4). Item 5's ask, a silently denied command and a killed one leave Step 3 not run, with the reason in the run directory, and the resume runs it (*`--prepare` and `--resume <run-id>`* (`steps/prepare-resume.md`), item 2)."),
     ('## Step 3c: Manual Smoke Gate', '**1. Detect signals.**',
      "**Under `--prepare`, run step 1 as written, loading the signal arm as its stub below says, and ask nothing from step 2 on:** record each signal as a question (*`--prepare` and `--resume <run-id>`* (`steps/prepare-resume.md`), item 2), record nothing with the recorder, drive nothing, and go to the prepare's `finish` (item 6)."),
     ('## Step 3b: Prepare Worktrees for Merge', '## Step 4:',

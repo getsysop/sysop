@@ -371,9 +371,9 @@
 
     <!-- stat band: the real proof numbers -->
     <div class="stats">
-      <div class="stat"><div class="num">71</div><div class="lbl">Review rounds</div></div>
-      <div class="stat"><div class="num">3,298</div><div class="lbl">Findings mined</div></div>
-      <div class="stat"><div class="num">78</div><div class="lbl">Promoted conventions</div></div>
+      <div class="stat"><div class="num">80</div><div class="lbl">Review rounds</div></div>
+      <div class="stat"><div class="num">5,164</div><div class="lbl">Findings mined</div></div>
+      <div class="stat"><div class="num">88</div><div class="lbl">Promoted conventions</div></div>
     </div>
   </section>
 
@@ -407,54 +407,75 @@
   <!-- ============ THE EVIDENCE ============ -->
   <section class="band">
     <p class="sec-mark">§ II · The evidence</p>
-    <h2>As the convention map grew, the reviews got calmer.</h2>
-    <p class="lede">This isn't a projection. Sysop was extracted from a real project that ran 71 review rounds between February and July 2026. As its rule set climbed from zero to 78, the critical share of findings fell from one in five in February to about one in twenty by April, spiked back to one in six in May — an enforcement sweep filing already-promoted rules one-per-call-site, explained under the chart — and ran low through the thin summer tail. Fell, then held low, spike included; the full table is below. It is also, plainly, a correlation on one project, graded by its own author and filed by one era of reviewing model — so the limits are printed right under the chart, along with what would prove the claim wrong.</p>
+    <h2>As the convention map grew, the severe share fell —<br>and then the reviewer changed.</h2>
+    <p class="lede">This isn't a projection. Sysop was extracted from a real project that ran 80 review rounds between February and November 2026. As its rule set climbed from zero to 78 by May and 88 by October, the critical share of findings fell from one in five in February to about one in twenty by April. That early fall is the claim. After it, the share moved with the reviewer more than with the rules: in May an enforcement sweep re-filed already-promoted rules one per call site; in August a newer reviewing model with a repository-wide scope found a backlog in code earlier rounds had not covered, so the quiet June and July were partly unseen; September's share follows a stricter severity check; and from October a newer model generation filed about 2% critical where the same vendor's previous model had filed 11–13% as late as September. So this page claims the early fall, not the later months, and the full table is below. It is also, plainly, a correlation on one project, graded by its own author — so the limits are printed right under the chart, along with what would prove the claim wrong.</p>
 
     <figure class="figure">
-      <svg viewBox="0 0 760 470" role="img" aria-labelledby="figtitle figdesc">
-        <title id="figtitle">Convention growth against critical-finding share, by month, Feb–Jul 2026</title>
-        <desc id="figdesc">Top panel: cumulative promoted conventions rise from 0 at end of February to 78 by May and plateau. Bottom panel: critical findings as a share of all findings fall from 21% in February to 5% in April, spike to 17% in May on an enforcement sweep, and run low through July.</desc>
+      <svg viewBox="0 0 760 534" role="img" aria-labelledby="figtitle figdesc">
+        <title id="figtitle">Convention growth against critical-finding share, by month, Feb–Nov 2026</title>
+        <desc id="figdesc">Top panel: cumulative promoted conventions rise from 0 at end of February to 78 by May, hold there through June, and reach 88 by October. Bottom panel: critical findings as a share of all findings fall from 21% in February to 5% in April, rise to 17% in May on an enforcement sweep, read 0% and 5% in June and July, rise to 13% in August under a newer reviewer with a wider scope, and read 2.8%, 1.7% and 2.3% from September to mid-November, September's after a stricter severity check and October's and November's under a newer reviewing model.</desc>
 
         <!-- ===== Panel A: cumulative conventions ===== -->
         <text class="fig-panel-title" x="48" y="18">Convention map — cumulative rules promoted</text>
         <line class="fig-baseline" x1="48" y1="180" x2="712" y2="180"/>
-        <!-- area + line: pts Feb(105.3,180) Mar(220,50) Apr(334.7,30) May(449.3,24) Jun(564,24) Jul(678.7,24) -->
-        <path class="fig-conv-area" d="M105.3,180 L105.3,180 L220,50 L334.7,30 L449.3,24 L564,24 L678.7,24 L678.7,180 Z"/>
-        <polyline class="fig-conv-line" points="105.3,180 220,50 334.7,30 449.3,24 564,24 678.7,24"/>
-        <circle class="fig-dot" cx="105.3" cy="180" r="4.5"><title>End of Feb — 0 conventions</title></circle>
-        <circle class="fig-dot" cx="220" cy="50" r="4.5"><title>End of Mar — 65 conventions</title></circle>
-        <circle class="fig-dot" cx="334.7" cy="30" r="4.5"><title>End of Apr — 75 conventions</title></circle>
-        <circle class="fig-dot" cx="449.3" cy="24" r="4.5"><title>End of May — 78 conventions</title></circle>
-        <circle class="fig-dot" cx="564" cy="24" r="4.5"><title>End of Jun — 78 conventions</title></circle>
-        <circle class="fig-dot" cx="678.7" cy="24" r="4.5"><title>End of Jul — 78 conventions</title></circle>
-        <text class="fig-val fig-convval" x="105.3" y="172" text-anchor="middle">0</text>
-        <text class="fig-val fig-convval" x="228" y="45" text-anchor="start">65</text>
-        <text class="fig-val fig-convval" x="449.3" y="16" text-anchor="middle">78 — plateau</text>
+        <!-- coordinates derived from docs/analysis/gdp_review_metrics.json -->
+        <path class="fig-conv-area" d="M81.2,180 L81.2,180.0 L147.6,76.6 L214.0,60.7 L280.4,55.9 L346.8,55.9 L413.2,54.3 L479.6,49.5 L546.0,43.2 L612.4,40.0 L678.8,40.0 L678.8,180 Z"/>
+        <polyline class="fig-conv-line" points="81.2,180.0 147.6,76.6 214.0,60.7 280.4,55.9 346.8,55.9 413.2,54.3 479.6,49.5 546.0,43.2 612.4,40.0 678.8,40.0"/>
+        <circle class="fig-dot" cx="81.2" cy="180.0" r="4.5"><title>End of Feb — 0 conventions</title></circle>
+        <circle class="fig-dot" cx="147.6" cy="76.6" r="4.5"><title>End of Mar — 65 conventions</title></circle>
+        <circle class="fig-dot" cx="214.0" cy="60.7" r="4.5"><title>End of Apr — 75 conventions</title></circle>
+        <circle class="fig-dot" cx="280.4" cy="55.9" r="4.5"><title>End of May — 78 conventions</title></circle>
+        <circle class="fig-dot" cx="346.8" cy="55.9" r="4.5"><title>End of Jun — 78 conventions</title></circle>
+        <circle class="fig-dot" cx="413.2" cy="54.3" r="4.5"><title>End of Jul — 79 conventions</title></circle>
+        <circle class="fig-dot" cx="479.6" cy="49.5" r="4.5"><title>End of Aug — 82 conventions</title></circle>
+        <circle class="fig-dot" cx="546.0" cy="43.2" r="4.5"><title>End of Sep — 86 conventions</title></circle>
+        <circle class="fig-dot" cx="612.4" cy="40.0" r="4.5"><title>End of Oct — 88 conventions</title></circle>
+        <circle class="fig-dot" cx="678.8" cy="40.0" r="4.5"><title>Nov 17 (partial month) — 88 conventions</title></circle>
+        <text class="fig-val fig-convval" x="81.2" y="172.0" text-anchor="middle">0</text>
+        <text class="fig-val fig-convval" x="155.6" y="71.6" text-anchor="start">65</text>
+        <text class="fig-val fig-convval" x="280.4" y="46.9" text-anchor="middle">78</text>
+        <text class="fig-val fig-convval" x="612.4" y="31.0" text-anchor="middle">88</text>
 
         <!-- ===== Panel B: critical share ===== -->
         <text class="fig-panel-title" x="48" y="248">Critical findings — share of all findings</text>
         <line class="fig-baseline" x1="48" y1="420" x2="712" y2="420"/>
-        <!-- bars, baseline y=420, w=56, centered on month -->
-        <rect class="fig-bar" x="77.3"  y="277.3" width="56" height="142.7" rx="4"><title>February — 21.4% critical</title></rect>
-        <rect class="fig-bar" x="192"   y="350"   width="56" height="70"    rx="4"><title>March — 10.5% critical</title></rect>
-        <rect class="fig-bar" x="306.7" y="384"   width="56" height="36"    rx="4"><title>April — 5.4% critical</title></rect>
-        <rect class="fig-bar" x="421.3" y="308.7" width="56" height="111.3" rx="4"><title>May — 16.7% (language-server call-site sweep, see note)</title></rect>
-        <rect class="fig-bar" x="650.7" y="384"   width="56" height="36"    rx="4"><title>July — 5.4% critical</title></rect>
-        <text class="fig-val fig-critval" x="105.3" y="270" text-anchor="middle">21%</text>
-        <text class="fig-val fig-critval" x="220"   y="343" text-anchor="middle">11%</text>
-        <text class="fig-val fig-critval" x="334.7" y="377" text-anchor="middle">5%</text>
-        <text class="fig-val fig-critval" x="449.3" y="301" text-anchor="middle">17%*</text>
-        <text class="fig-val fig-critval" x="564"   y="414" text-anchor="middle">0%</text>
-        <text class="fig-val fig-critval" x="678.7" y="377" text-anchor="middle">5%</text>
+        <!-- bars, baseline y=420, w=40, centered on month -->
+        <rect class="fig-bar" x="61.2" y="277.3" width="40" height="142.7" rx="4"><title>February — 21.4% critical</title></rect>
+        <rect class="fig-bar" x="127.6" y="350.0" width="40" height="70.0" rx="4"><title>March — 10.5% critical</title></rect>
+        <rect class="fig-bar" x="194.0" y="384.0" width="40" height="36.0" rx="4"><title>April — 5.4% critical</title></rect>
+        <rect class="fig-bar" x="260.4" y="308.6" width="40" height="111.4" rx="4"><title>May — 16.7% (language-server call-site sweep, see note)</title></rect>
+        <rect class="fig-bar" x="393.2" y="388.0" width="40" height="32.0" rx="4"><title>July — 4.8% critical</title></rect>
+        <rect class="fig-bar" x="459.6" y="332.6" width="40" height="87.4" rx="4"><title>August — 13.1% (newer reviewer, repository-wide scope, see note)</title></rect>
+        <rect class="fig-bar" x="526.0" y="401.3" width="40" height="18.7" rx="4"><title>September — 2.8% (after a refute-by-default severity check, see note)</title></rect>
+        <rect class="fig-bar" x="592.4" y="408.7" width="40" height="11.3" rx="4"><title>October — 1.7% critical</title></rect>
+        <rect class="fig-bar" x="658.8" y="404.7" width="40" height="15.3" rx="4"><title>November — 2.3% critical (partial month, to the 17th)</title></rect>
+        <text class="fig-val fig-critval" x="81.2" y="270.3" text-anchor="middle">21.4%</text>
+        <text class="fig-val fig-critval" x="147.6" y="343.0" text-anchor="middle">10.5%</text>
+        <text class="fig-val fig-critval" x="214.0" y="377.0" text-anchor="middle">5.4%</text>
+        <text class="fig-val fig-critval" x="280.4" y="301.6" text-anchor="middle">16.7%*</text>
+        <text class="fig-val fig-critval" x="346.8" y="414.0" text-anchor="middle">0.0%</text>
+        <text class="fig-val fig-critval" x="413.2" y="381.0" text-anchor="middle">4.8%</text>
+        <text class="fig-val fig-critval" x="479.6" y="325.6" text-anchor="middle">13.1%†</text>
+        <text class="fig-val fig-critval" x="546.0" y="394.3" text-anchor="middle">2.8%‡</text>
+        <text class="fig-val fig-critval" x="612.4" y="401.7" text-anchor="middle">1.7%</text>
+        <text class="fig-val fig-critval" x="678.8" y="397.7" text-anchor="middle">2.3%</text>
 
         <!-- shared x axis -->
-        <text class="fig-axis" x="105.3" y="440" text-anchor="middle">Feb</text>
-        <text class="fig-axis" x="220"   y="440" text-anchor="middle">Mar</text>
-        <text class="fig-axis" x="334.7" y="440" text-anchor="middle">Apr</text>
-        <text class="fig-axis" x="449.3" y="440" text-anchor="middle">May</text>
-        <text class="fig-axis" x="564"   y="440" text-anchor="middle">Jun</text>
-        <text class="fig-axis" x="678.7" y="440" text-anchor="middle">Jul</text>
-        <text class="fig-axis" x="48" y="462">2026 · critical share is denominator-free; * May = one finding per call site, enforcement not new defects</text>
+        <text class="fig-axis" x="81.2" y="440" text-anchor="middle">Feb</text>
+        <text class="fig-axis" x="147.6" y="440" text-anchor="middle">Mar</text>
+        <text class="fig-axis" x="214.0" y="440" text-anchor="middle">Apr</text>
+        <text class="fig-axis" x="280.4" y="440" text-anchor="middle">May</text>
+        <text class="fig-axis" x="346.8" y="440" text-anchor="middle">Jun</text>
+        <text class="fig-axis" x="413.2" y="440" text-anchor="middle">Jul</text>
+        <text class="fig-axis" x="479.6" y="440" text-anchor="middle">Aug</text>
+        <text class="fig-axis" x="546.0" y="440" text-anchor="middle">Sep</text>
+        <text class="fig-axis" x="612.4" y="440" text-anchor="middle">Oct</text>
+        <text class="fig-axis" x="678.8" y="440" text-anchor="middle">Nov</text>
+        <text class="fig-axis" x="48" y="462">2026 · critical share is denominator-free · Nov is partial, to the 17th</text>
+        <text class="fig-axis" x="48" y="478">* May: promoted rules re-filed one per call site, not new defects</text>
+        <text class="fig-axis" x="48" y="494">† Aug: a newer reviewer and a repository-wide scope found a backlog</text>
+        <text class="fig-axis" x="48" y="510">‡ Sep: highs re-checked by a refute-by-default verifier (Claude's own arms: 11.3%)</text>
+        <text class="fig-axis" x="48" y="526">Oct–Nov: a newer model generation again — after July, the share tracks the reviewer</text>
       </svg>
 
       <details class="data">
@@ -463,17 +484,21 @@
           <thead><tr><th>Month</th><th>Cumulative conventions</th><th>Findings</th><th>Critical share</th></tr></thead>
           <tbody>
             <tr><td>Feb 2026</td><td>0</td><td>285</td><td>21.4%</td></tr>
-            <tr><td>Mar 2026</td><td>65</td><td>1,549</td><td>10.5%</td></tr>
-            <tr><td>Apr 2026</td><td>75</td><td>1,089</td><td>5.4%</td></tr>
+            <tr><td>Mar 2026</td><td>65</td><td>1,546</td><td>10.5%</td></tr>
+            <tr><td>Apr 2026</td><td>75</td><td>1,090</td><td>5.4%</td></tr>
             <tr><td>May 2026</td><td>78</td><td>270</td><td>16.7%</td></tr>
             <tr><td>Jun 2026</td><td>78</td><td>68</td><td>0.0%</td></tr>
-            <tr><td>Jul 2026</td><td>78</td><td>37</td><td>5.4%</td></tr>
+            <tr><td>Jul 2026</td><td>79</td><td>62</td><td>4.8%</td></tr>
+            <tr><td>Aug 2026</td><td>82</td><td>510</td><td>13.1%</td></tr>
+            <tr><td>Sep 2026 ‡</td><td>86</td><td>254</td><td>2.8%</td></tr>
+            <tr><td>Oct 2026</td><td>88</td><td>459</td><td>1.7%</td></tr>
+            <tr><td>Nov 2026 (to the 17th)</td><td>88</td><td>620</td><td>2.3%</td></tr>
           </tbody>
         </table>
       </details>
 
       <p class="figcap">
-        Mined from the upstream project's review archive — 71 rounds, 3,298 findings, Feb–Jul 2026. Critical <em>share</em> is used because it needs no size denominator; raw counts mostly track the rubric, not the code — as conventions are promoted, later rounds file one finding per call site where early rounds bundled. May's uptick is exactly that: more than half of its criticals are already-promoted rules enforced one-per-call-site across legacy code, not new defects. Per-line normalized rates agree on direction from the March peak. Full method and the per-round chart are in <a href="./workflow.html">the monograph, Fig. 7</a>.
+        Mined from the upstream project's review archive — 80 rounds, 5,164 findings, February to 17 November 2026 (November is partial). Critical <em>share</em> is used because it needs no size denominator; raw counts mostly track the rubric, not the code — as conventions are promoted, later rounds file one finding per call site where early rounds bundled. May's uptick is exactly that: more than half of its criticals are already-promoted rules enforced one-per-call-site across legacy code, not new defects. August's is only partly that: its main round was the first under a newer model generation, with a scan scope derived from the repository, and 30 of its 50 criticals cite tests, data scripts, migrations or CI rather than the application code. Most read as real defects, though part of the round is the per-site enumeration of rules it promoted that day. September's 2.8% follows a refute-by-default check of every high-severity finding; the same vendor's own two review arms filed 11.3% that month. October and November come from a newer model generation, so their 1.7% and 2.3% are not compared with the months before. Per-line normalized rates agree with the early fall. Full method and the per-round chart are in <a href="./workflow.html">the monograph, Fig. 7</a>.
       </p>
     </figure>
 
@@ -481,9 +506,9 @@
       <h3>What this chart doesn't prove</h3>
       <p><b>One project, one grader.</b> n&nbsp;=&nbsp;1, and the same person built the tool, ran the project, and adjudicated every review — severity is self-graded. The labels have moved at least once: June's only critical was reclassified out during a later archive consolidation. Counted, June reads ~1.5%, not 0%.</p>
       <p><b>Maturation is a live rival.</b> Young codebases surface their worst findings early — the naive auth, the wrong schema — and the critical rate falls as they harden, with or without a convention loop. Nothing in this chart separates the loop's contribution from ordinary maturation.</p>
-      <p><b>The tail is thin.</b> June is 68 findings and July is 37. At those sizes one bad round moves the share by double digits — "held low" is three quiet months and one excused sweep, not a stable estimate.</p>
-      <p><b>The reviewer is an instrument too.</b> Every finding here was filed by the same era of reviewing model, and a review is a sample, not a census: when two frontier reviewers later scanned one identical tree, their finding sets mostly did not overlap. Just past this chart's window (August 2026), the number arrived — the upstream project's first full round under a newer model generation and a repository-derived scan scope filed 358 findings against the 23–45 a single round filed in the months before, and an unrelated second vendor on the identical tree filed 132, confirming the backlog was real. Most of that surge was scope and lens growth, and the per-mechanized-class signal held (zero new blocking findings) — but it means a quiet month bounds what that era's reviewer looked at and could see, not what was there. Expect totals to saw-tooth as coverage and lenses grow; the number that should decline, and the only one this section claims, is recurrence of an already-mechanized class.</p>
-      <p><b>What would settle it.</b> Finding classes already covered by a promoted convention should stop recurring in <em>new</em> code while uncovered classes keep arriving at their old rate — maturation depresses both, the loop selectively suppresses the covered ones. That test is specified in the method notes shipped with the dataset (<a href="https://github.com/getsysop/sysop/blob/main/docs/analysis/REPORT.md"><code>docs/analysis/REPORT.md</code></a>), where it has now been run against the upstream project's private per-finding archive (the published round-level dataset can't answer it). The result is mixed and does <em>not</em> broaden this claim: the review instrument — the scan tooling — changed twice mid-history, so the rate comparison is inconclusive; the one robust signal — finding classes stop recurring after a convention is <em>mechanized</em> with a machine check — confirms the mechanization clause but is partly true by construction, and prose-only conventions show no separable effect from maturation. If covered classes recur in new code at the uncovered rate, the claim is wrong; for prose-only conventions the test can't tell, which is why this section claims only the mechanization-specific effect.</p>
+      <p><b>The quiet months are thin, and the busy ones are mixed.</b> June and July are 68 and 62 findings. At that size one round moves the share by double digits, and August showed what they had missed. September to mid-November are larger (254, 459 and 620 findings), but they come from two vendors' reviewers, a stricter severity check in September and, from October, a newer model generation, so they say more about the reviewer than about the rules.</p>
+      <p><b>The reviewer is an instrument too.</b> A review is a sample, not a census: when two frontier reviewers scanned one identical tree, their finding sets mostly did not overlap. August is that measurement, inside the chart. The upstream project's first full round under a newer model generation and a repository-derived scan scope filed 358 code-quality findings against the 23–45 a single round filed in June and July, and an unrelated second vendor on the identical tree filed 132, confirming the backlog was real (both counts are from the project's two-vendor comparison; the archive's Round 76, with its security leg and carry-over, holds 400). Most of that surge was scope and lens growth, and in that round the per-mechanized-class signal held (zero new blocking findings) — and most of its criticals were real, so a quiet month bounds what that era's reviewer looked at and could see, not what was there. From August the reviewer is not one instrument either: one round ingests the second vendor's findings, one is a union of both, and three were run by it. And from October the first vendor's reviewer was a newer model generation again, filing a fifth or less of the critical share its predecessor had filed on the same project a month earlier. Expect totals to saw-tooth as coverage and lenses grow; the number that should decline, and the only one this section claims, is recurrence of an already-mechanized class.</p>
+      <p><b>What would settle it.</b> Finding classes already covered by a promoted convention should stop recurring in <em>new</em> code while uncovered classes keep arriving at their old rate — maturation depresses both, the loop selectively suppresses the covered ones. That test is specified in the method notes shipped with the dataset (<a href="https://github.com/getsysop/sysop/blob/main/docs/analysis/REPORT.md"><code>docs/analysis/REPORT.md</code></a>), where it has now been run against the upstream project's private per-finding archive through July 2026 (the published round-level dataset can't answer it). The result is mixed and does <em>not</em> broaden this claim: the review instrument — the scan tooling — changed twice mid-history, so the rate comparison is inconclusive; the one robust signal — finding classes stop recurring after a convention is <em>mechanized</em> with a machine check — confirms the mechanization clause but is partly true by construction, and prose-only conventions show no separable effect from maturation. If covered classes recur in new code at the uncovered rate, the claim is wrong; for prose-only conventions the test can't tell, which is why this section claims only the mechanization-specific effect.</p>
     </div>
   </section>
 
@@ -512,14 +537,14 @@
 
     <div class="install" id="install3" style="margin-top:30px; max-width:720px;"><button class="copy-btn" id="copyBtn3" aria-label="Copy loop-mode install commands">copy</button><span class="prompt">$</span> git clone https://github.com/getsysop/sysop.git
 <span class="prompt">$</span> bash sysop/install.sh <span class="cmt">/path/to/your/project</span> --packs auto --mode loop
-<span class="prompt">$</span> cd <span class="cmt">/path/to/your/project</span> &amp;&amp; git add .claude/ sysop/ CLAUDE.md .gitignore; git add .agents/ 2&gt;/dev/null; git commit -m <span class="cmt">"chore: install Sysop (loop mode)"</span></div>
+<span class="prompt">$</span> cd <span class="cmt">/path/to/your/project</span> &amp;&amp; git add .claude/ sysop/ CLAUDE.md .gitignore; git add .agents/ 2&gt;/dev/null; git add AGENTS.md 2&gt;/dev/null; git commit -m <span class="cmt">"chore: install Sysop (loop mode)"</span></div>
 
     <p class="lede" style="margin-top:4px;">It was run once, end-to-end, against a real ~60k-line open-source codebase before it shipped — three review rounds in, a freshly mechanized convention caught an instance no round had filed. It also folds reports from Anthropic's <code>claude-security</code> plugin into the same ledger, so an outside scanner's findings become tracked work — <a href="./workflow.html#outside-scanner">how that works</a>. <a href="https://github.com/getsysop/sysop/blob/main/docs/loop-mode.md">Loop mode: the day-one walkthrough →</a></p>
 
     <p class="lede" style="margin-top:34px;"><b>The whole lifecycle — where the loop grows.</b> Planning, the task queue, worktree-isolated builds, a human merge gate — everything § III describes. Drop <code>--mode loop</code> to start there directly (the natural door for a greenfield project — <code>/intake</code> wants a project to plan), or grow a loop install in place later with a single <code>--update --mode full</code>: purely additive, and nothing the loop has learned is touched.</p>
 
     <div class="install" id="install2" style="margin-top:14px; max-width:720px;"><button class="copy-btn" id="copyBtn2" aria-label="Copy full install commands">copy</button><span class="prompt">$</span> bash sysop/install.sh <span class="cmt">/path/to/your/project</span> --packs auto
-<span class="prompt">$</span> cd <span class="cmt">/path/to/your/project</span> &amp;&amp; git add .claude/ sysop/ tasks/ CLAUDE.md .gitignore; git add .agents/ 2&gt;/dev/null; git commit -m <span class="cmt">"chore: install Sysop"</span></div>
+<span class="prompt">$</span> cd <span class="cmt">/path/to/your/project</span> &amp;&amp; git add .claude/ sysop/ tasks/ CLAUDE.md .gitignore; git add .agents/ 2&gt;/dev/null; git add AGENTS.md 2&gt;/dev/null; git commit -m <span class="cmt">"chore: install Sysop"</span></div>
 
     <p class="lede" style="margin-top:4px;">Claude Code users on the full lifecycle can also add the slash commands as a plugin: <code>/plugin marketplace add getsysop/sysop</code>, then <code>/plugin install sysop@sysop</code>. (A loop install needs no plugin — the plugin's extra commands are the lifecycle skills, whose supporting scripts a loop install deliberately doesn't have.)</p>
 
@@ -559,7 +584,7 @@
       <a href="https://github.com/getsysop/sysop/blob/main/docs/getting-started.md">Getting started</a>
     </div>
     <div class="row" style="margin-top:10px; color:var(--ink-faint);">
-      <span>Maintained casually, as-is — issues and PRs welcome, no SLA. Extracted from a real project (GDP Query System) that ran 71 review rounds and 3,298 findings. The public repo is a squash-snapshot mirror of a private history — a policy, explained in <a href="https://github.com/getsysop/sysop#provenance">README § Provenance</a> — so the evidence ships where you can check it: <a href="https://github.com/getsysop/sysop/blob/main/docs/one-rule.md">one rule traced end to end</a>, from recurring finding to a check you can run yourself.</span>
+      <span>Maintained casually, as-is — issues and PRs welcome, no SLA. Extracted from a real project (GDP Query System) that ran 80 review rounds and 5,164 findings. The public repo is a squash-snapshot mirror of a private history — a policy, explained in <a href="https://github.com/getsysop/sysop#provenance">README § Provenance</a> — so the evidence ships where you can check it: <a href="https://github.com/getsysop/sysop/blob/main/docs/one-rule.md">one rule traced end to end</a>, from recurring finding to a check you can run yourself.</span>
     </div>
   </div>
 </footer>

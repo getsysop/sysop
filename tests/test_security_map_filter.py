@@ -681,7 +681,7 @@ def test_the_security_verdict_key_moves_with_the_filter(repo, tmp_path):
     """The agent is handed the cut copy, so a change to the cut is a change to what it saw."""
     scripts = tmp_path / "scripts"
     scripts.mkdir()
-    for name in ("gate_verdict.py", "security_map_filter.py", "security_partition.py"):
+    for name in ("gate_verdict.py", "close_arms.py", "security_map_filter.py", "security_partition.py"):
         shutil.copy2(SCRIPTS / name, scripts / name)
     skill = tmp_path / "skill"
     skill.mkdir()
@@ -695,7 +695,9 @@ def test_the_security_verdict_key_moves_with_the_filter(repo, tmp_path):
                                "security", "feat", "main", str(skill)], cwd=repo,
                               capture_output=True, text=True, env=GIT_ENV)
 
-    key = re.search(r"^KEY: (\w{64})$", lookup().stdout, re.M).group(1)
+    first = lookup()
+    assert first.returncode == 3, first.stderr
+    key = re.search(r"^KEY: (\w{64})$", first.stdout, re.M).group(1)
     sha = git(repo, "rev-parse", "feat")
     rec = subprocess.run([sys.executable, str(scripts / "gate_verdict.py"), "record", "security",
                           "feat", "main", str(skill), sha, key], cwd=repo, capture_output=True,

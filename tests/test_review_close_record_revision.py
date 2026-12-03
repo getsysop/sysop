@@ -238,6 +238,19 @@ PINS: list[tuple[str, str, str]] = [
     ("2d",
      "**Lock present → the record was owed.** Do **not** offer *record not owed* for this task.",
      "the one direction the lock actually decides. Without it 2b is decoration."),
+    # Phase 496 (`Q-485` leg 5, upstream #626): on an owed missing record, Step 2e's evidence
+    # for the branch reaches the question, and it informs the choice without becoming an arm.
+    ("2d",
+     "**On a `missing` record, also run `python3 sysop/scripts/claim_artifacts.py \"<branch>\"`**",
+     "the plan/review evidence the human weighs between waive and hold; without it the "
+     "question hides what Step 2e already knows"),
+    ("2d",
+     "It never makes the record not owed, and an absent file is not proof the pipeline did not run (Step 2e's rule).",
+     "the evidence must not turn into a permissive arm: a branch with no artifacts can carry "
+     "a full record (#626's third branch)"),
+    ("2d",
+     "on an `OWED` missing record the `claim_artifacts.py` block 2\u2011pre printed — in the question you ask or, under `--prepare`, the one you record.",
+     "the block reaches the question in both modes; a prepared question without it resumes blind"),
     ("2d",
      "**Never render absence as \"the orchestrator did not run\"**",
      "the three-valued rule. Absence of a gitignored runtime artifact is not evidence, and "
@@ -595,6 +608,15 @@ MUTATIONS: list[tuple[str, Callable[[str], str]]] = [
     ("Q533b a failed tip read meets leg (b)", _sub(
         "A path absent from the tip (step 1's first fatal, or `fatal: path '…' exists on disk, but not in '…'` when the main checkout still has it) does not meet (b); any other failed read is `unreadable`.",
         "A path absent from the tip still meets (b).")),
+    # ---- Phase 496 (`Q-485` leg 5) ----
+    ("Q485a drop the artifact report from an owed missing record", _sub(
+        " **On a `missing` record, also run `python3 sysop/scripts/claim_artifacts.py \"<branch>\"`** (Step 2e's report, for this one branch) and carry its block, as printed, into item 3's question: whether the claim's run left its plan and review files bears on the choice between waive and hold. It never makes the record not owed, and an absent file is not proof the pipeline did not run (Step 2e's rule).",
+        "")),
+    ("Q485b let the artifact report make a record not owed", _sub(
+        "It never makes the record not owed, and an absent file is not proof the pipeline did not run (Step 2e's rule).",
+        "When it shows no plan or review file, offer *record not owed* too.")),
+    ("Q485c keep the block out of a prepared question", _sub(
+        " — in the question you ask or, under `--prepare`, the one you record.", ".")),
     # ---- population ----
     ("Z blank the whole skill", lambda t: ""),
 ]

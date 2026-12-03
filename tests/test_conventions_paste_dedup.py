@@ -60,10 +60,10 @@ def test_the_threshold_number_is_the_same_number_everywhere():
     and only one of the two was pinned. Parse every threshold-position number in the
     paragraph and assert they are all equal."""
     block = _step2b()
-    # Scope to the conventions paragraph — the same step carries the separate
-    # 1,000-line DIFF threshold, which is test_review_close_2b_prompt's subject.
+    # Scope to the conventions paragraph. The step's diff rule follows it (a 1,000-line
+    # threshold until Phase 496 replaced it with retrieval for every target).
     a = block.index("Paste or write-once")
-    b = block.index("Paste or retrieve", a)
+    b = block.index("**Hand every agent its diff by retrieval", a)
     flat = " ".join(block[a:b].split())
     numbers = [
         n.rstrip(",")
@@ -140,13 +140,17 @@ def test_the_verbatim_requirement_survives_in_both_arms():
     # was NOT mutated: breaking the write-once arm alone left this green until the
     # phase's own battery caught it (R4). That is the Phase-176 shape -- a
     # file-level assertion met by an incidental occurrence elsewhere in the file.
-    write_once = block[block.index("then write **every section in the set"):]
-    write_once = write_once[:write_once.index("**Paste or retrieve")]
+    write_once = block[block.index("then have the script write the set to"):]
+    write_once = write_once[:write_once.index("**Hand every agent its diff by retrieval")]
     inline_arm = block[block.index("## Project conventions"):]
     inline_arm = inline_arm[:inline_arm.index("## Instructions")]
 
     assert "Do not pre-filter, merge or rename sections or subsections" in inline_arm
-    assert "every section in the set, verbatim, every subsection, unfiltered" in write_once
+    # Since Phase 504 (`Q-472`'s conventions half, #868) the script cuts the copy: a model
+    # retyping 73 KB of prose was the lossy step. `test_convention_section_set.py` pins the cut.
+    assert "every section verbatim, every subsection, unfiltered" in write_once
+    assert "python3 sysop/scripts/convention_size.py --write sysop/runtime/2b-conventions.md" in write_once
+    assert "never retype it" in write_once
 
     # The widening must not have cost the per-section identity: a paste that
     # concatenated two sections under one heading would satisfy "unfiltered" while

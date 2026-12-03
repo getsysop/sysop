@@ -21,7 +21,8 @@ bash sysop/install.sh /path/to/your/project --packs auto --mode loop   # add --y
 cd /path/to/your/project
 git status                                   # review everything Sysop wrote
 git add .claude/ sysop/ CLAUDE.md .gitignore
-git add .agents/ 2>/dev/null   # only present when the Codex skill links were installed
+git add .agents/ 2>/dev/null   # only present when Codex links or Antigravity setup are enabled
+git add AGENTS.md 2>/dev/null  # Sysop's Antigravity bridge, or your own AGENTS.md if you keep one
 git commit -m "chore: install Sysop (loop mode)"
 ```
 
@@ -200,7 +201,7 @@ If the loop earns its keep and you want the rest — planning, the queue, parall
 one merge gate — the upgrade is one flag: `bash sysop/install.sh <target> --update --mode full`
 (run from wherever your Sysop clone lives). It's purely additive: lifecycle skills, scripts,
 and the `tasks/` scaffold are added; nothing the loop has learned is touched. Then review and
-commit what it added — `git add .claude/ sysop/ tasks/ .gitignore; git add .agents/ 2>/dev/null; git commit -m "chore: grow
+commit what it added — `git add .claude/ sysop/ tasks/ .gitignore; git add .agents/ 2>/dev/null; git add AGENTS.md 2>/dev/null; git commit -m "chore: grow
 Sysop to full mode"` — worktree builds only see committed files.
 [getting-started.md](./getting-started.md) walks the full workflow from there; you've already
 installed, so skip its step 1 and start at step 2 (`/intake`).

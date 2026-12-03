@@ -1,10 +1,18 @@
    - **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
       ```bash
-      python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-post-failure 6f179a45f7762274 "<skill directory>"
+      python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-post-failure fb63da28120773c2 "<skill directory>"
       ```
 
       It prints `LOADED: 4a-post-failure`. **Exit 2**: stop and show its stderr.
+
+   **A command reported `TIMEOUT` or `KILLED` starts here, and goes to the fix-commit test and the arms below only from a run that failed.** Those read a failure, and a kill is not one. A `KILLED` command may first be re-run whole, once, when what killed it has gone (a concurrent job that has ended): its answer is the command's, and Step 8 says it took two attempts. Otherwise, re-run it as two legs only when it is a pytest command: `-m "<X>"` and `-m "not (<X>)"`, every other argument unchanged. A second `-m` replaces the first, so if the command already passes `-m "<E>"`, or else `PYTEST_ADDOPTS` or the configuration's `addopts` does, the legs are `-m "(<E>) and (<X>)"` and `-m "(<E>) and not (<X>)"`. A wrapper script that does not pass `-m` and `--collect-only` through to pytest is not a pytest command here.
+   - **First, compare collections.** Run the command and each leg with `--collect-only -q --verbosity=-1` added, which prints one test ID per line whatever verbosity the configuration sets, every other argument unchanged. Each leg must collect at least one test, no test may be in two legs, and together the legs must collect exactly the command's tests. Anything else, such as a `-m` default a `conftest.py` sets: the split measured nothing. Choose another expression, or the kill stands: stop.
+   - **Then run each leg**, with the same `timeout`, bare. **Every leg exits 0:** report `PARTITIONED:` on Step 8's `Verification:` line, naming each leg's selection, count the command once, and continue to item 5 unless another command failed. A re-run of this step, such as Rule B's, runs the same legs, collections compared again.
+   - **A leg is killed:** split that leg the same way, by another expression joined to its own with `and`, collections compared again. A leg you cannot split, such as a single test, leaves the kill standing: stop.
+   - **A leg exits non-zero and names failing tests:** the command failed, once every other leg has answered, by exiting 0 or naming its own failures. Until then the kill stands. Take each failing leg's command and output to the fix-commit test and the arms below.
+   - **A leg exits non-zero and names no failing test** (a whole-run check such as a coverage floor that a leg fails on its own): the split measured nothing. Choose another expression, or stop on the kill.
+   - **No other split counts.** Test paths, two positive selections, or any command with no such selection (a build, a lint): nothing proves the legs cover the whole command, so the kill stands: stop. Under `--headless` the split runs too, and a leg the permission mode denies leaves the kill standing.
 
    **If `4a-fix` kept a fix commit, test it before anything below** — on this step's first run only, while `HEAD` is still `<fix-sha>` and `git diff --quiet HEAD --` succeeds. Drop it with `4a-fix` item 5's check and drop, route its notes to item 6's filing, and re-run this step once from item 1. Green now means the fix was the failure: record `dropped after 4a-post failed` for Step 8's `Close notes:` line, and the re-run's green is this step's result. Still failing means the fix was not the failure: restore it with `git cherry-pick <fix-sha>`, take its notes back from item 6, and let the arms below decide. On a later run, such as Rule B's, or over a dirty tree, the arms below decide at once.
 

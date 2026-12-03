@@ -26,7 +26,7 @@ checks:
     severity: high
     paths: ["<api module>/", "<scripts dir>/"]
     exclude_dir: ["sysop"]
-    description: "GenerateContentConfig(...) constructor without max_output_tokens, or with max_output_tokens=None — unbounded LLM output cost"
+    description: "GenerateContentConfig(...) constructor (through any module name, or bare) without max_output_tokens, or with max_output_tokens=None, or a generate_content / generate_content_stream call whose inline config dict does the same — unbounded LLM output cost"
     convention: "LLM output bounds"
     used_by: [security-audit]
     blocking: false

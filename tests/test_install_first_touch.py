@@ -70,12 +70,16 @@ class TestFullModeClaudeMdStub:
         for hdr in SECTION_HEADERS:
             assert hdr in text, f"stub missing section {hdr!r}"
 
+        # README's full-mode line: `.agents/` and `AGENTS.md` each get their own `git add`,
+        # since a default install (Phase 511: both setups opt-in) creates neither.
         add = subprocess.run(
-            ["git", "add", ".claude/", ".agents/", "sysop/", "tasks/", "CLAUDE.md", ".gitignore"],
+            ["bash", "-c", "git add .claude/ sysop/ tasks/ CLAUDE.md .gitignore; "
+             "git add .agents/ 2>/dev/null; git add AGENTS.md 2>/dev/null; "
+             "git commit -qm 'chore: install Sysop'"],
             cwd=target, capture_output=True, text=True,
         )
-        assert add.returncode == 0, f"quickstart git add failed: {add.stderr}"
-        _git(target, "commit", "-qm", "chore: install Sysop")
+        assert add.returncode == 0, f"quickstart line failed: {add.stderr}"
+        assert _git(target, "status", "--porcelain").stdout.strip() == ""
 
     def test_existing_claude_md_is_appended_not_rewritten(self, tmp_path):
         authored = "# CLAUDE.md\n\nMy project notes.\n\n## Scope mapping\n\nmine.\n"

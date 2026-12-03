@@ -1,5 +1,5 @@
 {
-  "source": "gdp-query-system review_tasks.md + review_tasks_archive.md + CLAUDE.md git history",
+  "source": "gdp-query-system review_tasks.md + review_tasks_archive.md + convention history (CLAUDE.md, and .claude/convention_map.project.md from the rule-catalog move)",
   "rounds": [
     {
       "round": 1,
@@ -130,28 +130,28 @@
     {
       "round": 16,
       "date": "2026-03-03",
-      "findings": 105,
-      "critical": 6,
-      "medium": 34,
-      "low": 65,
+      "findings": 145,
+      "critical": 11,
+      "medium": 52,
+      "low": 82,
       "type": "quality"
     },
     {
       "round": 17,
       "date": "2026-03-04",
-      "findings": 47,
-      "critical": 5,
-      "medium": 22,
-      "low": 20,
+      "findings": 7,
+      "critical": 0,
+      "medium": 4,
+      "low": 3,
       "type": "security"
     },
     {
       "round": 18,
       "date": "2026-03-04",
-      "findings": 54,
-      "critical": 8,
-      "medium": 34,
-      "low": 12,
+      "findings": 51,
+      "critical": 7,
+      "medium": 33,
+      "low": 11,
       "type": "quality"
     },
     {
@@ -589,10 +589,10 @@
     {
       "round": 69,
       "date": "2026-04-25",
-      "findings": 290,
+      "findings": 291,
       "critical": 10,
       "medium": 78,
-      "low": 202,
+      "low": 203,
       "type": "mixed"
     },
     {
@@ -634,11 +634,92 @@
     {
       "round": 74,
       "date": "2026-07-10",
-      "findings": 37,
-      "critical": 2,
+      "findings": 36,
+      "critical": 1,
       "medium": 11,
       "low": 24,
       "type": "quality"
+    },
+    {
+      "round": 75,
+      "date": "2026-07-23",
+      "findings": 26,
+      "critical": 2,
+      "medium": 14,
+      "low": 10,
+      "type": "security"
+    },
+    {
+      "round": 76,
+      "date": "2026-08-02",
+      "findings": 400,
+      "critical": 50,
+      "medium": 225,
+      "low": 125,
+      "type": "quality"
+    },
+    {
+      "round": 78,
+      "date": "2026-08-05",
+      "findings": 110,
+      "critical": 17,
+      "medium": 68,
+      "low": 25,
+      "type": "other"
+    },
+    {
+      "round": 79,
+      "date": "2026-09-21",
+      "findings": 254,
+      "critical": 7,
+      "medium": 124,
+      "low": 123,
+      "type": "mixed"
+    },
+    {
+      "round": 80,
+      "date": "2026-10-19",
+      "findings": 459,
+      "critical": 8,
+      "medium": 217,
+      "low": 234,
+      "type": "mixed"
+    },
+    {
+      "round": 81,
+      "date": "2026-11-03",
+      "findings": 97,
+      "critical": 1,
+      "medium": 84,
+      "low": 12,
+      "type": "quality"
+    },
+    {
+      "round": 82,
+      "date": "2026-11-03",
+      "findings": 4,
+      "critical": 0,
+      "medium": 2,
+      "low": 2,
+      "type": "security"
+    },
+    {
+      "round": 83,
+      "date": "2026-11-04",
+      "findings": 17,
+      "critical": 1,
+      "medium": 9,
+      "low": 7,
+      "type": "security"
+    },
+    {
+      "round": 84,
+      "date": "2026-11-17",
+      "findings": 502,
+      "critical": 12,
+      "medium": 138,
+      "low": 352,
+      "type": "mixed"
     }
   ],
   "monthly": [
@@ -661,32 +742,32 @@
     {
       "month": "2026-03",
       "rounds": 47,
-      "findings": 1549,
-      "critical": 163,
-      "medium": 921,
-      "low": 442,
+      "findings": 1546,
+      "critical": 162,
+      "medium": 920,
+      "low": 441,
       "commits": 1534,
       "effective_lines_changed": 166335,
       "median_lines_per_commit": 21,
-      "critical_per_100_commits": 10.63,
-      "critical_per_10k_lines": 9.8,
-      "findings_per_100_commits": 101.0,
+      "critical_per_100_commits": 10.56,
+      "critical_per_10k_lines": 9.74,
+      "findings_per_100_commits": 100.8,
       "critical_share_pct": 10.5,
       "low_share_pct": 28.5
     },
     {
       "month": "2026-04",
       "rounds": 12,
-      "findings": 1089,
+      "findings": 1090,
       "critical": 59,
       "medium": 390,
-      "low": 640,
+      "low": 641,
       "commits": 913,
       "effective_lines_changed": 119216,
       "median_lines_per_commit": 22,
       "critical_per_100_commits": 6.46,
       "critical_per_10k_lines": 4.95,
-      "findings_per_100_commits": 119.3,
+      "findings_per_100_commits": 119.4,
       "critical_share_pct": 5.4,
       "low_share_pct": 58.8
     },
@@ -724,23 +805,88 @@
     },
     {
       "month": "2026-07",
+      "rounds": 2,
+      "findings": 62,
+      "critical": 3,
+      "medium": 25,
+      "low": 34,
+      "commits": 276,
+      "effective_lines_changed": 193223,
+      "median_lines_per_commit": 154,
+      "critical_per_100_commits": 1.09,
+      "critical_per_10k_lines": 0.16,
+      "findings_per_100_commits": 22.5,
+      "critical_share_pct": 4.8,
+      "low_share_pct": 54.8
+    },
+    {
+      "month": "2026-08",
+      "rounds": 2,
+      "findings": 510,
+      "critical": 67,
+      "medium": 293,
+      "low": 150,
+      "commits": 186,
+      "effective_lines_changed": 408884,
+      "median_lines_per_commit": 273,
+      "critical_per_100_commits": 36.02,
+      "critical_per_10k_lines": 1.64,
+      "findings_per_100_commits": 274.2,
+      "critical_share_pct": 13.1,
+      "low_share_pct": 29.4
+    },
+    {
+      "month": "2026-09",
       "rounds": 1,
-      "findings": 37,
-      "critical": 2,
-      "medium": 11,
-      "low": 24,
-      "commits": 99,
-      "effective_lines_changed": 47599,
-      "median_lines_per_commit": 236,
-      "critical_per_100_commits": 2.02,
-      "critical_per_10k_lines": 0.42,
-      "findings_per_100_commits": 37.4,
-      "critical_share_pct": 5.4,
-      "low_share_pct": 64.9
+      "findings": 254,
+      "critical": 7,
+      "medium": 124,
+      "low": 123,
+      "commits": 388,
+      "effective_lines_changed": 516352,
+      "median_lines_per_commit": 163,
+      "critical_per_100_commits": 1.8,
+      "critical_per_10k_lines": 0.14,
+      "findings_per_100_commits": 65.5,
+      "critical_share_pct": 2.8,
+      "low_share_pct": 48.4
+    },
+    {
+      "month": "2026-10",
+      "rounds": 1,
+      "findings": 459,
+      "critical": 8,
+      "medium": 217,
+      "low": 234,
+      "commits": 210,
+      "effective_lines_changed": 307988,
+      "median_lines_per_commit": 145,
+      "critical_per_100_commits": 3.81,
+      "critical_per_10k_lines": 0.26,
+      "findings_per_100_commits": 218.6,
+      "critical_share_pct": 1.7,
+      "low_share_pct": 51.0
+    },
+    {
+      "month": "2026-11",
+      "rounds": 4,
+      "findings": 620,
+      "critical": 14,
+      "medium": 233,
+      "low": 373,
+      "commits": 82,
+      "effective_lines_changed": 186038,
+      "median_lines_per_commit": 955,
+      "critical_per_100_commits": 17.07,
+      "critical_per_10k_lines": 0.75,
+      "findings_per_100_commits": 756.1,
+      "critical_share_pct": 2.3,
+      "low_share_pct": 60.2
     }
   ],
-  "convention_count": 78,
-  "conventions_dated": 78,
+  "convention_count": 88,
+  "conventions_dated": 88,
+  "rule_catalog_count": 96,
   "convention_accretion": [
     {
       "date": "2026-03-04",
@@ -809,6 +955,30 @@
     {
       "date": "2026-05-14",
       "cumulative_conventions": 78
+    },
+    {
+      "date": "2026-07-13",
+      "cumulative_conventions": 79
+    },
+    {
+      "date": "2026-08-02",
+      "cumulative_conventions": 82
+    },
+    {
+      "date": "2026-09-21",
+      "cumulative_conventions": 85
+    },
+    {
+      "date": "2026-09-29",
+      "cumulative_conventions": 86
+    },
+    {
+      "date": "2026-10-20",
+      "cumulative_conventions": 87
+    },
+    {
+      "date": "2026-10-31",
+      "cumulative_conventions": 88
     }
   ],
   "caveats": [
@@ -816,7 +986,10 @@
     "Findings-per-round has no size denominator; the codebase grew throughout.",
     "Round type from section titles; untitled rounds classified 'other'.",
     "Late rounds file one task per call site (earlier rounds bundled), inflating late-period counts.",
-    "Commit size shrank ~6x over the period (median_lines_per_commit), inflating per-commit rates \u2014 prefer critical_share_pct / low_share_pct (denominator-free) with critical_per_10k_lines as the activity-normalized check.",
-    "First month (2026-02) is the repo bootstrap; the last month is partial \u2014 anchor rate claims on interior full months."
+    "Commit size (median_lines_per_commit) shrank ~5x from February to May, then grew roughly tenfold from July as squash-merged PRs (one commit per PR) rose from about 70% of commits (July) to 99% (September), so per-commit rates do not compare across that break \u2014 prefer critical_share_pct / low_share_pct (denominator-free) with critical_per_10k_lines as the activity-normalized check.",
+    "A finding is any filed task row under a round heading, whatever its status (open, in progress, done, or dropped), so a round still being worked counts in full. A row belongs to the nearest level-2 heading above it: an undated 'Round N' continuation heading continues round N, and rows under any other heading (a Deferred block of re-listings, a follow-ups list) or above a file's first heading belong to no round.",
+    "First month (2026-02) is the repo bootstrap; the last month is partial \u2014 anchor rate claims on interior full months.",
+    "From 2026-10-31 the source keeps its conventions in a rule catalog, not CLAUDE.md \u00a7 Prevention Conventions. convention_count keeps the old meaning (former Prevention Conventions plus rules added since); rule_catalog_count is the whole catalog, which also holds the former Testing Patterns entries.",
+    "Not one reviewer throughout: Round 78 ingests a second vendor's (Codex) findings, Round 79 is a Claude + Codex union, and Rounds 81-83 were run by Codex."
   ]
 }

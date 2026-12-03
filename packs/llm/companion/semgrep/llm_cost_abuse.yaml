@@ -2,17 +2,56 @@ rules:
   - id: llm-cost-abuse
     message: >
       GenerateContentConfig(...) without max_output_tokens, or with
-      max_output_tokens=None. LLM output is unbounded — a crafted query can
-      inflate per-request cost. Set an explicit limit (2048 for JSON
-      configs, 4096 for prose, 8192 for long-form).
+      max_output_tokens=None (either spelling), or a generate_content / generate_content_stream
+      call whose inline config dict does the same. LLM output is unbounded —
+      a crafted query can inflate per-request cost. Set an explicit limit
+      (2048 for JSON configs, 4096 for prose, 8192 for long-form).
     severity: ERROR
     languages: [python]
+    # The constructor is matched through any module name (`types.`, an alias
+    # such as `gt.`) and bare. A config passed as an inline dict literal is
+    # checked at the generate_content / generate_content_stream call. The
+    # SDK accepts the camelCase spelling too (`maxOutputTokens`), and a dict
+    # that spreads another (`{**base, "max_output_tokens": 5}`) is bounded by
+    # its own key.
+    #
+    # Not checked: a config held in a name (`config=cfg`) — the
+    # GenerateContentConfig(...) that built it is checked, a dict that built
+    # it is not — a config built with `dict(...)`, the chat API
+    # (`client.chats.create(config=...)`), and a call with no config at all,
+    # though the model's default output limit then applies. `GenerateContentConfig(**kwargs)` is
+    # flagged even when the kwargs carry the bound, because the rule cannot
+    # see through `**`; pass max_output_tokens= at the call.
     pattern-either:
       - patterns:
           - pattern-either:
-              - pattern: types.GenerateContentConfig(...)
+              - pattern: $M.GenerateContentConfig(...)
               - pattern: GenerateContentConfig(...)
-          - pattern-not: types.GenerateContentConfig(..., max_output_tokens=..., ...)
+          - pattern-not: $M.GenerateContentConfig(..., max_output_tokens=..., ...)
           - pattern-not: GenerateContentConfig(..., max_output_tokens=..., ...)
-      - pattern: types.GenerateContentConfig(..., max_output_tokens=None, ...)
+          - pattern-not: $M.GenerateContentConfig(..., maxOutputTokens=..., ...)
+          - pattern-not: GenerateContentConfig(..., maxOutputTokens=..., ...)
+      - pattern: $M.GenerateContentConfig(..., max_output_tokens=None, ...)
       - pattern: GenerateContentConfig(..., max_output_tokens=None, ...)
+      - pattern: $M.GenerateContentConfig(..., maxOutputTokens=None, ...)
+      - pattern: GenerateContentConfig(..., maxOutputTokens=None, ...)
+      # The inline dict is judged whole, at the call: a pattern on the dict
+      # alone also matches any dict nested inside it (`response_schema={...}`).
+      - patterns:
+          - pattern-either:
+              - pattern: $C.generate_content(..., config={...}, ...)
+              - pattern: $C.generate_content_stream(..., config={...}, ...)
+          - pattern-not: '$C.$GC(..., config={..., "max_output_tokens": $V, ...}, ...)'
+          - pattern-not: '$C.$GC(..., config={..., "maxOutputTokens": $V, ...}, ...)'
+          - pattern-not: '$C.$GC(..., config={**$B, ..., "max_output_tokens": $V, ...}, ...)'
+          - pattern-not: '$C.$GC(..., config={**$B, ..., "maxOutputTokens": $V, ...}, ...)'
+      - patterns:
+          - pattern-either:
+              - pattern: '$C.generate_content(..., config={..., "max_output_tokens": None, ...}, ...)'
+              - pattern: '$C.generate_content(..., config={..., "maxOutputTokens": None, ...}, ...)'
+              - pattern: '$C.generate_content(..., config={**$B, ..., "max_output_tokens": None, ...}, ...)'
+              - pattern: '$C.generate_content(..., config={**$B, ..., "maxOutputTokens": None, ...}, ...)'
+              - pattern: '$C.generate_content_stream(..., config={..., "max_output_tokens": None, ...}, ...)'
+              - pattern: '$C.generate_content_stream(..., config={..., "maxOutputTokens": None, ...}, ...)'
+              - pattern: '$C.generate_content_stream(..., config={**$B, ..., "max_output_tokens": None, ...}, ...)'
+              - pattern: '$C.generate_content_stream(..., config={**$B, ..., "maxOutputTokens": None, ...}, ...)'

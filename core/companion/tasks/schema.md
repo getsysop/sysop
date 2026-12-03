@@ -113,6 +113,46 @@ Keep that section's headings free of this list's phrases, or Step 3c still asks 
 
 Field is purely optional. A task no index declares is asked only when an approved branch links it and its body (read as it will merge, at that branch's tip when the merge cannot be read, or the working tree when the tip cannot be read) carries a matching heading; such a task without one, and a pending-doc without the heading, proceed through Step 3c without any prompt.
 
+### Smoke result
+
+**Optional, and written by an executor that ran the task's manual smoke**: `/claim-task` Step 7e
+Sequence item 6b, `/auto-build` Step 7c Sequence item 5‑smoke. The claim's run directory
+(`sysop/runtime/claim/`) is gitignored, and `/review-close` Step 4c deletes it before any PR
+exists, so evidence left there is lost. The body reaches the branch, the PR and the archive.
+
+**Shape.** The first line under the heading is `PASS` or `FAIL — <the failing step>`. Then the
+date, what ran, and its output: redacted of secrets, trimmed to what shows the verdict,
+indented four spaces so no output line reads as a heading, and with no line opening a code fence
+(three backticks or three tildes): the gate's fence reader takes an indented one too, and an unpaired one
+hides the headings after it. Write the heading as exactly `## Smoke result`; words after it
+such as `before merge` would make it a procedure the gate asks. A later run replaces the section, and
+an earlier verdict's history goes below the first line. Place it after `## Test decision` and any
+`## Also fixed`, before any `## Plan`, at the procedure's heading level or shallower, so the
+procedure's section ends before it.
+
+```markdown
+## Smoke result
+
+PASS
+
+2026-11-25. Ran steps 1-3 of `## Manual smoke required` against staging. The first run failed
+on an org-policy 400 (step 2); it passed after the policy change.
+
+    $ ./export --all
+    wrote 12 rows
+```
+
+**What reads it.** `/review-close` Step 3c shows it with the signal for the task: an `EXECUTOR
+RESULT:` line with the verdict, then the section. It is evidence, never an answer. The human is
+still asked, and accepting a `PASS` is their answer. The heading is not in § *Manual smoke*'s
+phrase list, so it raises no signal by itself; `## Manual smoke result` would, so do not use that.
+A first line that is not `PASS` or `FAIL` reads `UNREADABLE`. A heading inside a closed code fence
+is not read; a fence still open at the end of the file hides nothing, as for the procedure. The
+reader takes a heading whose text starts with `Smoke result`: `## Smoke result (2026-11-25)` is
+read, and `## Staging smoke result` is not. A result belongs to its task, not to one procedure,
+so it is shown with each of the task's signals; a signal for several tasks names each one with
+no record `NONE`. `PASS` must stand alone on the first line; a line starting `FAIL` reads `FAIL`.
+
 ### Plan
 
 **Optional, and written by exactly one thing:** `/claim-task` option C, the plan-only path. A task that has never been claimed under option C has no `## Plan` section, and that is the ordinary case — most tasks never take that path.
@@ -134,7 +174,7 @@ Field is purely optional. A task no index declares is asked only when an approve
 Every claimed task records a **test decision** in its body — the plan-time answer to "how do we know this works?" Decided by a planner and written to the durable body by the agent that implements, so `/review-close` (Phase 59) can read it back at close time. **Two paths write it, and both decide at plan time:** `/claim-task` Step 7a decides, Step 7e's executor writes (Step 8 then re-reads it at the branch tip); `/auto-build`'s plan-only agent decides in its plan structure, and Step 7c Sequence item 3‑record writes (Phase 277 — before it, nothing on that path wrote this section at all, so every autonomous branch reached Step 2d classified `missing`). On `/claim-task`'s plan-only path there is no executor, so option C's write-back carries this section too — see "Plan" above. It takes one of two forms:
 
 - **`test <X> proves <Y>`** — names the regression test (existing or new) that exercises the behavior this task changes, and the invariant it pins.
-- **`no test because <Z>`** — the explicit, reviewable rationale when no automated test is added (pure rename/move, config-only change, docs, a path an existing named test already covers, or a behavior that can only be confirmed by `manual_smoke:`).
+- **`no test because <Z>`** — the explicit, reviewable rationale when no automated test is added (pure rename/move, config-only change, docs, a path an existing named test already covers, or a behavior that can only be confirmed by `manual_smoke:`). "Config-only" names a file's extension, not its consequence: a semgrep rule, a `checks.yml` entry, a CI workflow, a lockfile pin and a lint config are behaviour a project checks, so a rationale for one of those says why that behaviour needs no test.
 
 **Where it lives.** A heading whose text contains `test decision` (case-insensitive — `## Test decision`, `### Test Decision` both match) in the task body file (`tasks/open/<TASK-ID>.md`).
 
@@ -374,6 +414,10 @@ Conventional section layout:
  Written by the executor during implementation, not at plan time. Ordered BEFORE "Plan" for
  the same reason "Test decision" is — the fenced plan can quote either heading, so a
  first-match reader must meet the real section first. See "Also fixed" below.>
+
+## Smoke result
+<optional; written by an executor that ran the task's manual smoke: PASS or FAIL on the first
+ line, then the date, what ran, and its output indented four spaces. See "Smoke result" above.>
 
 ## Plan
 <optional; written only by /claim-task option C (plan-only). The reviewed plan verbatim in a

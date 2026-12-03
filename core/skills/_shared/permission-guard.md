@@ -160,7 +160,8 @@ which (if any) are missing.
         - a launch from a subdirectory: project settings load only at the project root;
         - a git commit whose message begins with none of "docs: ", "chore: release " and
           "plan: record reviewed plan for ";
-        - /review-close's 4a-post failure arms: a headless close stops there;
+        - /review-close's 4a-post failure arms: a headless close stops there,
+          unless a killed pytest command's split re-run passes;
         - a `test`, `exit` or `{ …; }` the runner writes itself, and a command it extends
           (`; echo "$?"`): run each prescribed command exactly as written.
       Record-path rules missing: <each rule, or "none">

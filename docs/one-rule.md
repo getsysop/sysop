@@ -72,8 +72,8 @@ on the landing page).
 
 After mechanization, the finding class disappears from the review record. Across the rest of
 the project's review history (through Round 74, **2026-07-10** — the archive's round *numbering* runs to 74
-while it holds 71 rounds on record, so this is the same archive every other page counts as
-"71 review rounds, 3,298 findings"), the
+while it then held 71 rounds on record: the July 2026 snapshot, "71 review rounds, 3,298
+findings", which the covered-class study ran on and the published dataset has since extended), the
 covered-class analysis shows for this convention: **7 findings before mechanization, 0
 after.**
 

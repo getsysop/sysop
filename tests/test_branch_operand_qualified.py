@@ -329,7 +329,7 @@ def _bare_operands(line: str) -> list[str]:
 
 def test_the_census_reads_every_runner_file():
     names = {p.relative_to(REPO).as_posix() for p in CENSUS_FILES}
-    for must in ("core/skills/review-close/SKILL.md", "core/skills/review-close/steps/2b-large-diff.md",
+    for must in ("core/skills/review-close/SKILL.md", "core/skills/review-close/steps/2b-leak.md",
                  "core/skills/claim-task/SKILL.md", "core/skills/_shared/main-push-guard.md",
                  "core/companion/docs/WORKFLOW_GUIDE.md", "core/companion/tasks/schema.md"):
         assert must in names, must

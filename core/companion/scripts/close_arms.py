@@ -20,6 +20,8 @@ shape makes the receipt unreadable:
     loaded    <arm-id>     <digest>  <utc>
     checked   <utc>        <ok | missing N>
     reviewed  <branch>     <sha>     <utc>
+    codex     <mode>       <utc>
+    codex-source  <selector at begin>
 
 A `reviewed` record is the commit a branch's review read, for Step 4a's `tip`. Branch names
 cannot hold a tab or a newline (`git check-ref-format`), so they fit a field.
@@ -91,7 +93,7 @@ Subcommands (each prints one line per fact):
         Step 4a-fix, after the merges: `<count>` is the number of notes Step 2b collected,
         one per bullet under a `NOTES:` block (`NOTES: none` is 0). Above 0 it records `required 4a-fix` and prints `ARM: 4a-fix`; at 0 it
         prints `ARM: none`. Exit 2: the count is not a whole number.
-    reviewed <close-id> <branch> [--own-commit]
+    reviewed <close-id> <branch> [--own-commit | --expect <sha>]
         Step 2a step 1, before the branch's diff is read, and again whenever Step 2a re-runs for
         it. Records `refs/heads/<branch>`'s commit as the one this close reviews and prints
         `REVIEWED: <branch> <sha>`. The latest record for a branch is the one `tip` compares.
@@ -100,7 +102,12 @@ Subcommands (each prints one line per fact):
         new commit only when its only parent is the commit recorded last, so neither a commit
         someone else made beneath it nor a merge is taken in; otherwise prints `NOT RECORDED: <branch> …` and exits 1,
         recording nothing, and Step 4a's `tip` shows the commits.
-        Exit 2, recording nothing: the branch is empty, a placeholder, or not a local branch.
+        `--expect <sha>`: records only when the branch is still at `<sha>`, the full commit its
+        review read. A Codex close records the branch the checkout has checked out (its
+        unpushed default-branch group, whose reviewers are pinned at `HEAD`) only with it.
+        In a Codex close, the unpushed group's validated reviews must all name that commit.
+        A moved tip, missing review or mixed set resets the group for a fresh pass (exit 2).
+        An invalid branch or a checked-out Codex branch without `--expect` also exits 2.
     tip <close-id> <branch> [--peek]
         Step 4a item 1, before a branch is merged. When the
         branch is still at the latest commit `reviewed` recorded for it, prints
@@ -114,12 +121,11 @@ Subcommands (each prints one line per fact):
         branch is empty, a placeholder or not a local branch, or git could not compare.
     exited <close-id> <arm-id> <code>
         Where an arm's trigger is a command's exit code, run after that command with the code
-        written out. Today nine steps' fifteen arms (`EXIT_ARMS`): Step 1b's tracked-file
+        written out. Today nine steps' fourteen arms (`EXIT_ARMS`): Step 1b's tracked-file
         check (`1b-dirty-primary`, on any non-zero exit of `git_check.py tracked-clean`); Step 2a's ignored-file
         check (`2a-ignored-refs`, on any non-zero exit, and the resume, with a literal `1`,
         when a Step 2a step 3a question is recorded); Step 2b's conventions
-        measure (`2b-no-conventions`, on a `TOTAL` of `0`), its diff measure
-        (`2b-large-diff`, above 1,000 lines), its security gate (`2b-twin-spawn`, on
+        measure (`2b-no-conventions`, on a `TOTAL` of `0`), its security gate (`2b-twin-spawn`, on
         `SPAWN`) and its leak assertion (`2b-leak`, any of the five commands printing other
         than its clean line), each run with a literal `1`; Step
         3b's collect (`3b-collect-exit`) and its `git worktree remove` (`3b-rollback`); Step
@@ -168,7 +174,7 @@ import time
 from pathlib import Path
 
 # The arms this script knows. `begin` refuses a skill that marks any other set.
-ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-large-diff", "2b-leak", "2b-no-conventions",
+ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-no-conventions",
                   "2b-twin-spawn", "3b-collect-exit", "3b-rollback", "3c-signals", "4-pre-pr",
                   "4a-append", "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan",
                   "4a-published", "4b-batches", "4c-check-exit", "4c-unmerged", "4d-direct", "4d-pr", "6-direct",
@@ -213,7 +219,7 @@ MOVED_ARM = "4a-moved"
 TIP_LOG_MAX = 20
 # The arms `exited` makes due: each one's trigger is a command's non-zero exit, or a value a
 # command printed that the core compares with a literal and passes on as `1`.
-EXIT_ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-large-diff", "2b-leak", "2b-no-conventions",
+EXIT_ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-no-conventions",
                        "2b-twin-spawn", "3b-collect-exit", "3b-rollback", "3c-signals",
                        "4a-post-failure", "4a-post-prescan", "4a-published", "4b-batches",
                        "4c-check-exit", "4c-unmerged"})
@@ -274,12 +280,21 @@ def receipt(close_id: str, must_exist: bool = True, root: "Path | None" = None) 
 
 
 def append(p: Path, *fields: str) -> None:
-    with open(p, "a", encoding="utf-8") as f:
-        f.write("\t".join(fields) + "\n")
+    # Only begin creates a receipt. A reviewer may finish after its close was pruned.
+    def opener(path, flags):
+        return os.open(path, flags if fields[0] == "begin" else flags & ~os.O_CREAT, 0o666)
+
+    try:
+        with open(p, "a", encoding="utf-8", opener=opener) as f:
+            f.write("\t".join(fields) + "\n")
+    except FileNotFoundError as exc:
+        raise Refuse(f"no receipt for {p.stem}") from exc
 
 
 # record kind -> its field count, the kind included.
-SHAPES = {"begin": 2, "policy": 3, "required": 3, "loaded": 4, "checked": 3, "reviewed": 4}
+SHAPES = {"begin": 2, "policy": 3, "required": 3, "loaded": 4, "checked": 3, "reviewed": 4,
+          "codex-review": 3, "codex-review-reset": 2,
+          "codex": 3, "codex-source": 2, "codex-approved": 2, "codex-approved-set": 3}
 
 
 class Vanished(Exception):
@@ -496,6 +511,27 @@ def parse_flags(text: str) -> dict:
     return out
 
 
+def codex_source() -> str:
+    """The selector that chose Codex, or an empty string for Claude Code."""
+    override = os.environ.get("SYSOP_CODEX_LIFECYCLE")
+    if override is not None:
+        if override not in ("0", "1"):
+            raise Refuse(f"SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex), got {override!r}")
+        return "SYSOP_CODEX_LIFECYCLE=1" if override == "1" else ""
+    if os.environ.get("CLAUDECODE") == "1":
+        return ""
+    return "CODEX_THREAD_ID" if os.environ.get("CODEX_THREAD_ID") else ""
+
+
+def codex_hint(source: str) -> str:
+    if source == "CODEX_THREAD_ID":
+        return "CODEX_THREAD_ID selected Codex. For Claude Code, unset CODEX_THREAD_ID or set SYSOP_CODEX_LIFECYCLE=0"
+    if source == "SYSOP_CODEX_LIFECYCLE=1":
+        return "SYSOP_CODEX_LIFECYCLE=1 selected Codex. For Claude Code, set SYSOP_CODEX_LIFECYCLE=0"
+    return ("The original close receipt did not record which variable selected Codex. "
+            "For Claude Code, set SYSOP_CODEX_LIFECYCLE=0")
+
+
 def cmd_begin(args: list) -> int:
     if not args:
         raise Refuse("usage: begin <flags> <arm-id>...")
@@ -505,6 +541,9 @@ def cmd_begin(args: list) -> int:
                      "has none, the skill and sysop/scripts/ are from different versions: run "
                      "sysop/scripts/sysop-update.sh (with --yes in a non-interactive shell), then the close")
     flags, arms = parse_flags(args[0]), args[1:]
+    source = codex_source()
+    if source and set(flags) - {"--dry-run", "--prepare", "--resume"}:
+        raise Refuse(f"Codex preview supports attended close, dry-run, prepare and resume. {codex_hint(source)}")
     if set(arms) != ARMS or len(arms) != len(ARMS):
         raise Refuse(f"the skill marks arms {sorted(arms)} and this close_arms.py knows "
                      f"{sorted(ARMS)}: the skill and sysop/scripts/ are from different "
@@ -531,6 +570,10 @@ def cmd_begin(args: list) -> int:
         except (OSError, Refuse, Vanished):
             continue
     append(p, "begin", utc())
+    if source:
+        mode = "prepare" if "--prepare" in flags else "dry-run" if "--dry-run" in flags else "merge"
+        append(p, "codex", mode, utc())
+        append(p, "codex-source", source)
     if "--land" in flags:
         append(p, "policy", policy, why)
     for arm in due:
@@ -541,10 +584,68 @@ def cmd_begin(args: list) -> int:
     return 0
 
 
+def close_harness_hint(recs):
+    source = next((r[1] for r in recs if r[0] == "codex-source"), "")
+    return f"{codex_hint(source)} and start a fresh close."
+
+
+def reviewed_set(recs):
+    # The latest row for a branch is the commit Step 4a's tip check uses.
+    tips = {r[1]: r[2] for r in recs if r[0] == "reviewed"}
+    if not tips:
+        raise Refuse(f"Codex approval requires at least one reviewed branch and commit. {close_harness_hint(recs)}")
+    return sorted(tips.items())
+
+
+def approval_key(tips):
+    pairs = "".join(f"{branch}\t{sha}\n" for branch, sha in tips)
+    return hashlib.sha256(pairs.encode("utf-8")).hexdigest()
+
+
+def require_codex_approval(recs):
+    if any(row[0] == "codex" for row in recs):
+        key = approval_key(reviewed_set(recs))
+        approved = [r[1] for r in recs if r[0] == "codex-approved-set"]
+        if not approved:
+            raise Refuse("Codex close has no approval for this set of reviewed commits: run approve-codex "
+                         f"after the human approves it. {close_harness_hint(recs)}")
+        if approved[-1] != key:
+            raise Refuse("the reviewed commits changed after the human approved them: show the new "
+                         "branches and SHAs, ask again, and run approve-codex on a yes. "
+                         f"{close_harness_hint(recs)}")
+
+
+def cmd_approve_codex(args: list) -> int:
+    if len(args) != 1:
+        raise Refuse("usage: approve-codex <close-id>")
+    p = receipt(args[0])
+    recs = records(p)
+    kinds = {row[0] for row in recs}
+    if "checked" in kinds or not any(row[:2] == ["codex", "merge"] for row in recs):
+        raise Refuse("approve-codex requires an active Codex close that can merge")
+    tips = reviewed_set(recs)
+    append(p, "codex-approved-set", approval_key(tips), utc())
+    for branch, sha in tips:
+        print(f"REVIEWED: {branch} {sha}")
+    print(f"CODEX APPROVAL RECORDED: {args[0]}")
+    return 0
+
+
+def cmd_require_codex(args: list) -> int:
+    if len(args) != 1:
+        raise Refuse("usage: require-codex <close-id>")
+    recs = records(receipt(args[0]))
+    if not any(row[0] == "codex" for row in recs):
+        raise Refuse("this close ID was not started as a Codex close")
+    require_codex_approval(recs)
+    return 0
+
+
 def cmd_policy(args: list) -> int:
     if len(args) != 1:
         raise Refuse("usage: policy <close-id>")
     p = receipt(args[0])
+    require_codex_approval(records(p))
     policy, source = read_policy(top_level())
     if not policy:
         raise Refuse(source)
@@ -657,12 +758,47 @@ def record_reviewed(p: Path, branch: str, sha: str) -> None:
     append(p, "reviewed", branch, sha, utc())
 
 
+def checked_out(branch: str) -> bool:
+    """Whether the checkout this runs in has `refs/heads/<branch>` checked out."""
+    g = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], capture_output=True, env=GIT_ENV)
+    return g.returncode == 0 and os.fsdecode(g.stdout).strip() == f"refs/heads/{branch}"
+
+
 def cmd_reviewed(args: list) -> int:
-    if len(args) not in (2, 3) or args[2:] not in ([], ["--own-commit"]):
-        raise Refuse("usage: reviewed <close-id> <branch> [--own-commit]")
+    rest = args[2:]
+    if len(args) < 2 or not (rest in ([], ["--own-commit"])
+                             or (len(rest) == 2 and rest[0] == "--expect")):
+        raise Refuse("usage: reviewed <close-id> <branch> [--own-commit | --expect <sha>]")
     p = receipt(args[0])
     sha = branch_commit(args[1])
-    if args[2:]:
+    if rest[:1] == ["--expect"]:
+        recs = records(p)
+        unpushed_main = any(r[0] == "codex" for r in recs) and checked_out(args[1])
+        problem = ""
+        if sha != rest[1]:  # a short or mistyped SHA never equals the full one
+            problem = f"{args[1]} is at {sha}, not the reviewed {rest[1]}"
+        elif unpushed_main:
+            pins = set()
+            for row in recs:
+                if row[:2] == ["codex-review-reset", "unpushed-main"]:
+                    pins.clear()
+                elif row[:2] == ["codex-review", "unpushed-main"]:
+                    pins.add(row[2])
+            if not pins:
+                problem = "no review of unpushed-main was recorded in this pass"
+            elif pins != {rest[1]}:
+                problem = f"the unpushed-main reviewers did not all review {rest[1]}"
+        if problem:
+            if unpushed_main:
+                append(p, "codex-review-reset", "unpushed-main")
+            raise Refuse(f"{problem}: review it again at its current commit")
+        rest = []
+    elif not rest and checked_out(args[1]) and any(r[0] == "codex" for r in records(p)):
+        # The unpushed default-branch group: its reviewers are pinned at HEAD, and the branch
+        # can move between that pin and this record, so the record must name the pinned commit.
+        raise Refuse(f"a Codex close records the checked-out {args[1]} only with "
+                     "--expect <the SHA its review read>")
+    if rest:
         was = [r[2] for r in records(p) if r[0] == "reviewed" and r[1] == args[1]]
         g = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{sha}^1"],
                            capture_output=True, env=GIT_ENV)
@@ -881,7 +1017,8 @@ def cmd_unchecked(args: list) -> int:
     return 0
 
 
-COMMANDS = {"begin": cmd_begin, "policy": cmd_policy, "read-policy": cmd_read_policy, "arm": cmd_arm,
+COMMANDS = {"begin": cmd_begin, "approve-codex": cmd_approve_codex,
+            "require-codex": cmd_require_codex, "policy": cmd_policy, "read-policy": cmd_read_policy, "arm": cmd_arm,
             "conflicts": cmd_conflicts, "notes": cmd_notes, "reviewed": cmd_reviewed,
             "tip": cmd_tip, "exited": cmd_exited,
             "loaded": cmd_loaded, "check": cmd_check, "unchecked": cmd_unchecked}
@@ -893,7 +1030,7 @@ def main(argv: list) -> int:
         return 2
     try:
         return COMMANDS[argv[0]](argv[1:])
-    except Refuse as e:
+    except (Refuse, Vanished) as e:
         print(f"close_arms: {e}", file=sys.stderr)
         return 2
 

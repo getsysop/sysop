@@ -17,6 +17,7 @@ Sites in Sysop that this guard covers:
 | `/review-close` Step 4d (`direct` policy) | safe push to the default branch (Rule B) | the default branch |
 | `/review-close` Step 4d (`pr` policy, integration-branch shape) | push the integration branch + open the PR | `merge/review-close-<close-id>`, written out |
 | `/review-close` Step 4d (`pr` policy, PR-reuse shape) | push onto the existing PR's head branch | the literal approved branch name |
+| `/review-close` Step 7 (`direct` policy) | the friction-log commit | the default branch |
 | `/claim-task` Step 4d | claim-flip commit (`open → in_progress`) | the default branch |
 | `/auto-build` Step 5.4 | per-task claim-flip commit (in a loop) | the default branch |
 | `/release` Step 2 + Step 8.3 | release preconditions and the pre-tag re-assert | the default branch (or a `CLAUDE.md`-named release branch) |
