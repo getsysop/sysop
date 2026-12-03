@@ -263,9 +263,11 @@ def test_the_matrix_sizes_match_what_the_record_claims():
 
 
 @pytest.mark.parametrize("line,is_finding", [
-    # exercises the RIGHT boundary `(?![-\w])` — without it this is cleared
+    # exercises the RIGHT boundary (the lookahead after the token) — without
+    # it this is cleared
     ('window.open(u, "_blank", "resizable,noopenerX");', True),
-    # exercises the LEFT boundary `(?<![-\w])` independently of the backref:
+    # exercises the LEFT boundary (the lookbehinds before the token)
+    # independently of the backref:
     # a closed literal whose content is the rule id must NOT clear the call
     ('window.open(u, "window-open-noopener");', True),
 ])
@@ -280,6 +282,147 @@ def test_window_open_negative_boundaries_are_load_bearing(line, is_finding):
     c = _check("nextjs-react", "window-open-noopener")
     hit = re.search(c["pattern"], line) and not re.search(c["negative_pattern"], line)
     assert bool(hit) is is_finding, line
+
+
+# (line, is_a_real_finding). The token must carry a TRUE value, read the way
+# the HTML spec's features tokenizer reads it: separators are whitespace, `=`
+# and `,`; names and values are lowercased; the value is true when empty,
+# `yes`, `true` or a non-zero integer; after `=` the word is a value. The
+# semgrep twin uses the same token. Kept apart from WINDOW_OPEN_CASES,
+# whose size the shipped notes quote.
+WINDOW_OPEN_VALUE_CASES = [
+    ("window.open(u, '_blank', 'noopener=0');", True),
+    ("window.open(u, '_blank', 'noopener=no');", True),
+    ("window.open(u, '_blank', 'noopener=false');", True),
+    ("window.open(u, '_blank', 'noopener = 0');", True),
+    ("window.open(u, '_blank', 'noopener=-0');", True),
+    ("window.open(u, '_blank', 'x.noopener');", True),
+    # after `=` the word is another feature's value, not the feature
+    ("window.open(u, '_blank', 'x=noopener');", True),
+    ("window.open(u, '_blank', 'noreferrer = noopener');", True),
+    ("window.open(u, '_blank', 'x==noopener');", True),
+    ("window.open(u, '_blank', 'x= noopener');", True),
+    ("window.open(u, '_blank', 'x=  noopener');", True),
+    # only ASCII whitespace separates: NBSP and VT are part of a name
+    ("window.open(u, '_blank', 'x\u00a0noopener');", True),
+    ("window.open(u, '_blank', 'x\x0bnoopener');", True),
+    ("window.open(u, '_blank', 'rel=noopener');", True),
+    ("window.open(u, '_blank', 'noopener=noopener');", True),
+    ("window.open(u, '_blank', 'NOOPENER');", False),
+    ("window.open(u, '_blank', 'noopener noreferrer');", False),
+    ("window.open(u, '_blank', 'noopener=1');", False),
+    ("window.open(u, '_blank', 'noopener = 1');", False),
+    ("window.open(u, '_blank', 'NoOpener=YES,noreferrer');", False),
+    ("window.open(u, '_blank', 'noopener=true');", False),
+    ("window.open(u, '_blank', 'noopener=');", False),
+    ("window.open(u, '_blank', 'width=200,noopener');", False),
+    ("window.open(u, '_blank', 'width=200 noopener');", False),
+    ("window.open(u, '_blank', 'x=1, noopener');", False),
+    ("window.open(u, '_blank', 'noopener=+1');", False),
+    ("window.open(u, '_blank', 'noopener=01');", False),
+    ("window.open(u, '_blank', 'noopener=1abc');", False),
+    ("window.open(u, '_blank', 'noopener = = 1');", False),
+    ("window.open(u, '_blank', 'noopener=1=');", False),
+]
+
+
+@pytest.mark.parametrize("line,is_finding", WINDOW_OPEN_VALUE_CASES)
+def test_window_open_noopener_reads_the_token_value(line, is_finding):
+    """`noopener=0` grants nothing, and `'NOOPENER'` grants the feature.
+
+    The whole-token form cleared any `noopener` however it was valued, so a
+    features string that switched the feature off cleared the line; and it
+    was case-sensitive where the spec lowercases, so the uppercase spelling
+    was a finding.
+    """
+    c = _check("nextjs-react", "window-open-noopener")
+    hit = re.search(c["pattern"], line) and not re.search(c["negative_pattern"], line)
+    assert bool(hit) is is_finding, line
+
+
+def _spec_noopener_is_true(features: str) -> bool:
+    """WHATWG HTML, window.open(): "tokenize the features argument", then
+    "parse a boolean feature" for `noopener`.
+
+    Feature separators are ASCII whitespace, `=` and `,`. Names and values are
+    ASCII-lowercased. A value is true when empty, `yes` or `true`, or when it
+    parses as a non-zero integer (leading sign and ASCII digits; anything after
+    the digits is ignored). A later duplicate name replaces an earlier one. This oracle models
+    `noopener`'s own value only; a true `noreferrer` also implies it in the
+    spec, which neither layer credits.
+    """
+    sep = set(" \t\n\f\r=,")
+    lower = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+    s, i, feats = features.translate(lower), 0, {}
+    while i < len(s):
+        while i < len(s) and s[i] in sep:
+            i += 1
+        j = i
+        while j < len(s) and s[j] not in sep:
+            j += 1
+        name, i, value = s[i:j], j, ""
+        while i < len(s) and s[i] != "=":
+            if s[i] == "," or s[i] not in sep:
+                break
+            i += 1
+        if i < len(s) and s[i] in sep:
+            while i < len(s) and s[i] in sep:
+                if s[i] == ",":
+                    break
+                i += 1
+            j = i
+            while j < len(s) and s[j] not in sep:
+                j += 1
+            value, i = s[i:j], j
+        if name:
+            feats[name] = value
+    if "noopener" not in feats:
+        return False
+    v = feats["noopener"]
+    if v in ("", "yes", "true"):
+        return True
+    m = re.match(r"[+-]?([0-9]+)", v)
+    return bool(m) and int(m.group(1)) != 0
+
+
+def test_window_open_negative_never_clears_what_the_spec_reads_as_unsafe():
+    """Every features string of up to three parts, judged by the spec oracle.
+
+    The direction asserted is the security one: a line the negative pattern
+    CLEARS must be one whose features grant `noopener`. The repeated-name case
+    (`noopener,noopener=0`, last wins) is the one accepted miss the rule
+    comment names, so strings that name `noopener` twice are skipped. Flagging
+    a spec-safe string is allowed: the comment names those shapes too.
+    """
+    import itertools
+
+    c = _check("nextjs-react", "window-open-noopener")
+    parts = ["noopener", "NOOPENER", "x", "=", "0", "1", "no", "yes", " ", ",",
+             ".", "-1", "x="]
+    cleared_unsafe = []
+    for n in range(1, 4):
+        for combo in itertools.product(parts, repeat=n):
+            body = "".join(combo)
+            if body.lower().count("noopener") > 1:
+                continue
+            line = f"window.open(u, '_blank', '{body}');"
+            cleared = bool(re.search(c["negative_pattern"], line))
+            if cleared and not _spec_noopener_is_true(body):
+                cleared_unsafe.append(body)
+    assert not cleared_unsafe, (
+        f"{len(cleared_unsafe)} features strings the spec reads as NOT granting "
+        f"noopener clear the line, e.g. {cleared_unsafe[:5]}"
+    )
+
+
+@pytest.mark.parametrize("body,expected", [
+    ("noopener", True), ("noopener=0", False), ("x=noopener", False),
+    ("noopener noreferrer", True), ("NOOPENER=YES", True), ("noopener=1abc", True),
+    ("noopener = 0", False), ("noopener=-1", True), ("noopener=no", False),
+])
+def test_the_spec_oracle_reads_known_strings(body, expected):
+    """The oracle above is itself checked against hand-read spec cases."""
+    assert _spec_noopener_is_true(body) is expected
 
 
 def test_the_negative_pattern_does_not_backtrack_catastrophically():

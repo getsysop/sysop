@@ -7,6 +7,178 @@ a check that now runs. Each entry is dated by the snapshot's publication and nam
 private development phases it carries. The per-phase journal those phases were recorded in is the
 maintainer's working record and is not in the public tree.
 
+## 2026-12-03 — v0.2.10, private phases 496–513
+
+- **`v0.2.10`.** This snapshot is tagged `v0.2.10`, with a GitHub Release carrying this entry.
+  The next bullet is an instruction; the rest are what changed. `--ref` pins to it as it does to
+  the earlier tags, once the tag is fetched into your clone.
+- **Update the plugin and the scripts together: a close on one without the other stops at its
+  first command.** `/review-close`'s arm set changed (one arm retired, below), and
+  `close_arms.py begin` refuses a skill whose arms differ from its own, naming
+  `sysop/scripts/sysop-update.sh`. That holds in both directions, so run `install.sh --update` (or
+  `sysop-update.sh`) when the plugin updates. The stop comes before anything changes. An `--update`
+  from `v0.2.9` keeps your Codex review links, which your lock records as on unless you opted out,
+  and adds no Antigravity file and no Codex lifecycle link unless you pass `--antigravity` or
+  `--codex-lifecycle` (measured: a `v0.2.9` install updated to this snapshot exits 0 with the same
+  two links and no `AGENTS.md`).
+- **Full installs can opt into an attended Codex lifecycle preview.** Pass `--codex-lifecycle`
+  to register `next-task`, `claim-task`, `document-work` and `review-close` with Codex. This also
+  enables the two review links unless you pass `--no-codex-links`, which turns the lifecycle links
+  off too. Loop mode suspends the lifecycle links until you return to full mode.
+  `--no-codex-lifecycle` removes them. It is a preview: it has run end to end, attended, only on a
+  throwaway project with a documentation-only task. A Claude Code
+  close behaves as before, including in a session that inherited Codex's `CODEX_THREAD_ID`; set
+  `SYSOP_CODEX_LIFECYCLE=1` (Codex) or `0` (Claude Code) to choose explicitly, and any other value
+  stops the close with a message naming the variable.
+- **Re-adopting a lock keeps your Codex-links and Antigravity choices.** `install.sh --adopt` over
+  a lock with no anchor, the rebuild `--update` tells you to run, recorded both turned back on, so
+  the next `--update` re-created the links and files you had opted out of. It now carries both
+  choices forward from the lock, as it does your packs; a flag still overrides. An opt-out given to
+  `--adopt` keeps Sysop's own links and files in the lock, so the next `--update` removes them
+  instead of leaving them on disk unmanaged.
+- **The Codex skill links are now opt-in.** A new install no longer creates the two
+  `.agents/skills/` links that register the review skills with the Codex CLI; pass
+  `--codex-links` to get them. An existing install keeps its links: its lock records
+  `"codex_links": true` unless you opted out, and `--update` honors that; a lock that was lost
+  or cannot be read keeps Sysop's links it finds on disk. `--no-codex-links` still removes them.
+- **The installer can set up Google Antigravity (`agy`), so your rules and skills load there
+  too.** Pass `--antigravity`; it is off unless you ask. It writes a two-line `AGENTS.md` that
+  includes `CLAUDE.md`, only when you have no `AGENTS.md`, and adds a `.claude/skills` entry to
+  `.agents/skills.json` unless it already has one, which it leaves as written, as it does your
+  other entries. The files are added untracked, and the lock records `"antigravity": true`, so
+  later updates keep it; commit them with the rest (the install commands add `AGENTS.md` on its
+  own line, which fails harmlessly when there is none). `--no-antigravity` removes only what
+  Sysop added, which the lock records. A `skills.json` that is a symlink, or under an
+  `.agents` outside your repository, is never written; one the installer cannot write when it
+  needs to add its entry stops it before anything changes. An `AGENTS.md` you wrote, or one you edited
+  after Sysop wrote it, is never changed or removed. Agy cuts a rule file at 24,000 bytes after
+  including `CLAUDE.md`, so a `CLAUDE.md` longer than about 23,900 bytes is truncated there.
+  Agy gets no Sysop hooks, and the full-mode skills still spawn agents the Claude Code way.
+- **A manual smoke an executor ran is recorded in the task body, and `/review-close` shows it.**
+  An executor that ran a task's smoke procedure could leave its evidence only in the claim's run
+  directory, which `/review-close` Step 4c deletes before any PR exists. `/claim-task` and
+  `/auto-build` executors now write it under `## Smoke result` in the body: `PASS` or
+  `FAIL — <the failing step>` on the first line, then the date, what ran, and its output
+  (`tasks/schema.md` § *Smoke result*). Step 3c's question quotes it with an
+  `EXECUTOR RESULT:` line. You are still asked, and "Already ran it manually" covers accepting
+  a quoted PASS. An older `smoke_detect.py` prints no such line, and the question is asked as before.
+- **`/review-close`'s convention gate reads every rule section of `CLAUDE.md`, not two.** Step 2b
+  handed the gate `## Prevention Conventions` and `## Testing Patterns` only, so a section of your
+  own (a `## Conventions` holding evidence rules, say) was never reviewed against.
+  `convention_size.py` with no argument now derives the set: every `##` section except the ones
+  `WORKFLOW.md` § 6.1 names as describing the project or configuring a skill, each printed as
+  `EXCLUDED`. A section opens at a `##` heading at the start of its line; a line another reader may take as a heading (a `##` indented one to three spaces, a `---` or `===` under a line of text, a `##` inside a fence or comment) is read as text and named in a `NOTE:` the close reports, since its rules are counted with the section above. A byte-order mark no longer hides the first heading. Expect a larger set if you keep rules or notes outside those two sections. Above
+  10,000 characters the shared copy is now cut by `convention_size.py --write`, never retyped.
+  A recorded convention verdict is not reused across this update. An older `convention_size.py`
+  refuses the new call, and the step stops there: run `install.sh --update` with the plugin.
+- **`/review-close` commits the friction entry it writes under `direct`.** Step 7 left its
+  `SYSOP_ISSUES.md` append uncommitted, so the next close's Step 1b read it as a person's edit and
+  asked. Under `direct`, Step 7 now checks that `HEAD` is the default branch and no tracked file is
+  edited, appends, and commits the log alone, unpushed; the next close pushes it, and `/release`
+  waits for that push. Under `pr` it still commits nothing: an unattended land never carries a
+  change under `sysop/`, so the entry waits for the next attended close, and an unattended one
+  stops at Step 1b first, as before. With no entries marker, an entry goes above the newest entry
+  heading, never after a bare `---`, and Step 4a skips a branch whose friction log conflicts.
+  `/report-issues`, `/share-wins` and `/contribute-convention` still leave their edits for you to
+  commit, and their report lines now say a headless or unattended close stops on them.
+- **`/review-close` gives its verification commands ten minutes, and has a way past a suite that
+  needs longer.** Steps 3 and 4a-post, and the pre-scan, now pass the Bash tool `timeout: 600000`,
+  as `/auto-fix` and `/auto-judge` already did; with no timeout named, a runner could leave them at
+  the tool's 120 s default, which a full suite outlasts. `/claim-task` and `/auto-build` pass it to
+  their own verification run too. A command killed before it answered is still neither a pass nor
+  a failure: `TIMEOUT` for the timeout, and a new `KILLED: <command> — <cause>` for any other kill,
+  such as low memory. Step 3 records a kill and continues, since 4a-post runs the command again.
+  At 4a-post, a killed pytest command may be re-run as one marker expression and its negation
+  (`-m "X"` and `-m "not (X)"`, joined with any `-m` the command, `PYTEST_ADDOPTS` or `addopts`
+  already sets), and only when the legs' `--collect-only` sets together equal the command's. When
+  every leg exits 0 the close continues and Step 8 reports `PARTITIONED:`. No other split counts,
+  and a test that alone outlasts the timeout still stops the close. A killed pre-scan is reported
+  as not run, and the close continues. Step 3 also asks what to run, before the merges, when no
+  detected surface would arm a command for the run's code files: a pytest-only repo closing a
+  `.go` change stopped at 4a-post instead, after merging.
+- **A verification command fails by its own exit status.** `/review-close` Steps 3 and 4a-post say
+  to run each command bare, never piped into `tail`, `head` or `grep`, whose exit status would
+  replace the command's, and as written, never with a command of the runner's own appended.
+- **`/review-close` hands every reviewer its diff by retrieval, never by paste.** Step 2b pasted a
+  target's diff into each reviewer's prompt at or under 1,000 lines. The paste went through the
+  closing session's context once per reviewer fleet, and a prose-heavy diff passed the tool-output
+  byte cap below 1,000 lines, so consumers' closes were already taking the retrieval form by
+  hand. Every reviewer already reads a checkout pinned at its target, so each now gets the `--stat`
+  summary and one retrieval command, must read the hunks before its verdict, and pages a long
+  diff one path at a time. The fix re-check at Step 4a and the security twin follow the same rule.
+- **Step 2d shows the claim's run artifacts when it asks about an owed, missing test record.** When
+  the claim lock says a test-decision record was owed and the branch has none, the question now
+  carries Step 2e's report for that branch — whether the claim's run left its plan and review files
+  — so waive-or-hold is decided with it in view. It adds no answer: an owed record is still never
+  "not owed".
+- **A file with no dot in its name counts as code at `/review-close`'s doc-only skips.** Git hooks
+  (`pre-commit`) and `bin/` scripts carry no extension, so a diff touching only them was called
+  doc-only, and Step 2b could skip its convention reviewer, Step 2d its check of a `no test`
+  record and Step 3 its pre-merge run. Now those three skips count such a file as code, and
+  Step 8's `Unverified surfaces:` line lists one. That also catches a `LICENSE`, `Makefile` or
+  `Dockerfile` edit, which now gets the same gates; a dotfile such as `.gitignore` does not count.
+  The stops that ask what to run still count a code file by extension, so a `LICENSE` edit never
+  halts a close.
+- **Step 3 auto-detects pytest from `[tool.pytest.ini_options]` or `[tool.pytest]`.** With no declared
+  `## Pre-merge verification` list, `/review-close` ran `python -m pytest tests/` only when
+  `pyproject.toml` declared pytest in `[project.optional-dependencies]`, so a project configuring
+  pytest the common modern way got none. Any of those forms now turns it on, and only where a
+  `tests/` directory exists, since the command fails without one.
+- **The plan reviewer no longer reads "config-only" as a sound reason to skip a test on its own.**
+  The adversarial review's missing-test check, and the task schema's list of rationales, now say
+  that a semgrep rule, `checks.yml` entry, CI workflow, lockfile pin or lint config is behaviour
+  a project checks, so a `no test because` for one has to say why that behaviour needs none.
+- **The evidence pages now read the review history through November 2026, and the claim changed
+  with it.** `docs/analysis/gdp_review_metrics.json` covers 80 review rounds, 5,164 findings and 88
+  conventions to 2026-11-17, and the landing page's § II (its chart, data table and figures), the
+  monograph's § IV and Fig. 7, README and `docs/analysis/REPORT.md` now say so. The new months
+  changed what the evidence says. August's critical share was 13.1%, after the project's first full
+  review round under a newer reviewing model with a repository-wide scope found a backlog in tests,
+  data scripts, migrations and CI that earlier rounds had not covered. After that the share moved
+  with the reviewer: a stricter, refute-by-default severity check in September, and from October a
+  newer model generation filing about 2% critical where the same vendor's previous model had filed
+  11–13% as late as September. So the pages no longer say severity "held low" after May. They claim
+  the early fall (21% critical in February to 5% in April) and report the later months without
+  claiming them. The pages also say that from August some rounds were run by a second vendor's
+  reviewer. The covered-class study is still the July 2026 study, and says so. Three July-era
+  figures move under the dataset's counting rule (March 1,549 → 1,546, April 1,089 → 1,090, Round
+  74 37 → 36 findings). The script that builds the dataset follows the source project's move of its
+  conventions into a rule catalog, counts every filed finding whatever its status, credits each to
+  the round heading it sits under, and stops with a message instead of returning a wrong count
+  when the source is not in a shape it can read. A test now checks the pages' counts, tables, chart
+  marks and labels, and the main figures in their prose against the dataset; figures that come from
+  the source project's private archive cannot be checked there.
+- **Five pack semgrep rules reach shapes they passed, so an update can raise new findings.** A
+  consumer reported four with probes, and the fifth was found while fixing them; each fix was
+  re-measured against fixtures and a consumer tree (two for the Python rules).
+  - `llm-cost-abuse` (llm) checks `GenerateContentConfig(...)` through any module alias
+    (`gt.GenerateContentConfig`), and an inline `config={...}` dict at `generate_content` and
+    `generate_content_stream`, `"max_output_tokens": None` included; the SDK's camelCase
+    `maxOutputTokens` counts as the bound, and its `None` does not.
+  - `sql-fstring` (postgres) adds `.exec_driver_sql(...)`, `%`- and `.format()`-built strings handed
+    to `.execute()`, `.exec_driver_sql()` or `text()`, and `text(...)` built on its own and executed
+    later; another library's `.text()` (`st.text(f"...")`) is not matched. `sql-fstring-multiline`
+    adds a CTE's `WITH name AS (`, but not prose such as "With the following context…".
+  - `missing-fetch-redirect` (nextjs-react) flags options passed by name (`fetch(url, opts)`),
+    which its comment had called a false positive while the rule passed it, and checks
+    `window.fetch`, `globalThis.fetch` and `self.fetch`.
+  - `missing-encode-uri` (nextjs-react) matched only a one-argument `fetch`: it now checks a
+    template URL passed with options, and the same three receivers. It also stops flagging a value
+    that opens the template when its name reads as a base URL (`` `${BACKEND_URL}/api/...` ``,
+    any name containing url, base, origin, host, endpoint or server), which encoding would break;
+    a base URL under another name is still flagged.
+  - `window-open-noopener` (nextjs-react), the semgrep rule and its blocking grep twin, reads
+    `noopener`'s own value as the HTML spec does: `noopener=0`, `noopener=no` and `x.noopener` no
+    longer pass, and `'NOOPENER'` no longer fires. The semgrep rule also checks
+    `window?.open`, `globalThis.open`, `self.open`, `const w = window; w.open(...)`, a features
+    argument split across lines, and the bare `open(url, target)` unless `open` was brought in
+    by `import { open }`, `import open`, a `const` destructure or assignment, or a `function
+    open` declared before the call. After `=`, `noopener` is another feature's value, so
+    `'x=noopener'` is flagged by both.
+
+  If you carry a local sibling rule for one of these, it now reports what the shipped rule does
+  too; retire it after you update.
+
 ## 2026-11-18 — v0.2.9, private phases 491–495
 
 - **`v0.2.9`.** This snapshot is tagged `v0.2.9`, with a GitHub Release carrying this entry.

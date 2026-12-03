@@ -276,6 +276,18 @@ deliberate (a secret, a large corpus) and committing past it is the human's call
 Why the script reads only files a file pattern ignores, and skips prose, is in
 `review-close/REFERENCE.md` § *Step 2a — provenance*; the same script serves both.
 
+## Step 7e item 6b — a smoke the executor ran is recorded in the body
+
+The run directory under `sysop/runtime/claim/` is gitignored, and `/review-close` Step 4c deletes
+it before any PR exists, so a smoke's evidence left there is lost with it. That happened to a
+consumer's FAIL→PASS history. The body is on the branch, so the record reaches the PR and the
+archive. The item records a smoke and does not ask the executor to run one, because a procedure
+can have side effects the plan never weighed. Output is redacted because it moves from an ignored
+directory into a tracked file and a PR. It is indented four spaces because the gate's heading
+pattern reads raw lines, fenced or not, and a pasted `# … smoke test` line would raise a new
+signal. Why `/review-close` shows the record and never counts it is in `review-close/REFERENCE.md`
+§ *Step 3c — provenance*.
+
 ## Step 8 — the auto-mode chain names UI-verify catalogue rows, not a summary of them
 
 **The rule.** Step 8's auto-mode chaining skips `/document-work` on two rows of

@@ -134,10 +134,17 @@ def test_an_h3_heading_stays_out_of_spec(tmp_path):
     assert total == 0
 
 
-def test_an_indented_heading_line_is_not_a_heading_here(tmp_path):
-    """Kept as the old program had it: only a column-0 `## ` opens a section."""
-    rows, total, _ = measure(tmp_path, "   ## Prevention Conventions\n\n- r\n")
-    assert total == 0
+def test_an_indented_heading_line_is_read_as_text_and_named(tmp_path):
+    """Only a column-0 `## ` opens a section. Phase 504's round 1 (lens A) read 1-3 spaces as a
+    heading, as CommonMark does outside a list; round 2 (lens C) found that reading cut a list
+    item's `  ## Commands` out as an excluded section. On Wade's answer the line is read as text
+    and named on stderr, so nothing is dropped and nothing is silent."""
+    text = "   ## Prevention Conventions\n\n- r\n"
+    (tmp_path / "CLAUDE.md").write_text(text, encoding="utf-8")
+    r = subprocess.run([sys.executable, str(SCRIPT), "Prevention Conventions"], cwd=tmp_path,
+                       capture_output=True, text=True)
+    assert r.stdout.splitlines()[-1].split() == ["0", "TOTAL"], r.stdout
+    assert "NOTE: CLAUDE.md line 1 may be a heading to another reader" in r.stderr, r.stderr
 
 
 @pytest.mark.parametrize("text", [

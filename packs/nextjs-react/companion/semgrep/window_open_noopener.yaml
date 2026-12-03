@@ -1,7 +1,7 @@
 rules:
   - id: window-open-noopener
     message: >
-      window.open(...) without `noopener` in the features string. The opened
+      window.open(...) without a true `noopener` in the features string. The opened
       document keeps a live `window.opener` handle back to this origin and can
       navigate the opener to a phishing page (reverse tabnabbing). Pass
       'noopener,noreferrer' as the third (features) argument.
@@ -21,22 +21,138 @@ rules:
     # text, so a call that passes a features *variable* flags — accepted, the
     # rule cannot see through the binding and the safe spelling is a literal.
     #
-    # `noopener` is matched as a WHOLE TOKEN, not as a substring. The bare
-    # substring form the extraction source ships lets unsafe feature strings
-    # through: `"width=200,noopenerX"` and `"my-noopener-thing"` both contain
-    # the letters and neither grants `noopener`. Both were demonstrated passing
-    # by the Phase 217 review round. The boundary spelling here matches the one
-    # the pack's grep twin already uses in its `negative_pattern`, so the two
-    # layers agree on what counts as the token.
+    # `noopener` counts only as a whole feature TOKEN with a TRUE value, read
+    # the way the HTML spec's window.open() features tokenizer reads it:
+    #
+    #   * The separators are ASCII whitespace (space, tab, LF, FF, CR), `=`
+    #     and `,`, so the token is bounded
+    #     by a separator, a quote or the string's edge. `"width=200,noopenerX"`,
+    #     `"my-noopener-thing"` and `"x.noopener"` name other features.
+    #   * A name starts after a quote, after a comma (and any whitespace), or
+    #     after whitespace that follows a name or value. After `=` it is a
+    #     VALUE: `'x=noopener'` and `'noreferrer = noopener'` set no noopener.
+    #   * Names and values are lowercased first, so `'NOOPENER'` is safe.
+    #   * The value is true when it is empty (`noopener`, `noopener=`), `yes`,
+    #     `true`, or parses as a non-zero integer (`1`, `+2`, `1abc`).
+    #     `noopener=0`, `noopener=no` and `noopener=false` are false: the
+    #     opened document keeps its opener.
+    #   * `'noopener noreferrer'` is two true features, as is
+    #     `'noopener,noreferrer'`.
+    #
+    # The pack's grep twin's negative_pattern uses the same token definition,
+    # so the two layers agree on what counts as the token. Where the two
+    # differ from the spec:
+    #
+    #   * Accepted as safe though it is not: `noopener` repeated with a false
+    #     value last (`'noopener,noopener=0'`).
+    #   * Flagged though the spec reads it safe: a string that opens with `=`,
+    #     chains them, or follows a comma with one (`'x=x=noopener'`,
+    #     `'x,=noopener'`), and a true
+    #     `noreferrer` without `noopener` — the spec then sets noopener too,
+    #     but this rule asks for `noopener` itself.
+    #
+    # The call is `window.open` or `globalThis.open` — with `?.`, in
+    # parentheses (`(window).open`, `(window.open)`), through a cast
+    # (`(window as Window).open`), or wrapped across lines — `self.open`
+    # unless `const`, `let` or `var self` is declared in an enclosing scope
+    # before it, a `const` alias of window (`const w = window; w.open(...)`),
+    # or the bare global `open(url, target, ...)`. The receiver is matched by
+    # metavariable-pattern, which searches inside the callee, so the callee's
+    # text must also hold no call's parentheses and end in `.open`:
+    # `w.open(u).focus()` and `window.open(u)?.document.open()` are one call
+    # each, not two. A `let w = window` alias is not matched, so its call is
+    # not flagged. A `self` parameter or a destructured `self` is not seen as
+    # local, so `self.open(a, b)` on it is flagged.
+    #
+    # The features argument is read across lines (`(?s)`), so a features
+    # string concatenated over several lines is judged whole.
+    #
+    # The bare form needs at least two arguments and is skipped where a name
+    # `open` is bound before the call: imported (`import { open }`,
+    # `import open`), destructured from anything (`const { open } = ...`),
+    # declared as a function, or assigned to a `const` — `fs/promises`'
+    # `open(path, "r")`, the npm `open` package and a hook's `open` are not
+    # window.open. Not seen, so flagged: a function declared after its call,
+    # and a parameter named `open` (`({ open }) => open(a, b)`). Not flagged:
+    # a module importing `open` under an alias (`import { open as o }`) that
+    # also calls the global `open`. The other receivers are still judged in
+    # such a module.
+    #
+    # Both blocks below bind the same `$OPEN`, so the arity block judges the
+    # call the receiver block matched. With a separate metavariable there, the
+    # arity block also matched the call ENCLOSING a safe window.open — a
+    # `useCallback(() => { window.open(u, '_blank', 'noopener'); }, [])` —
+    # and reported the safe call.
     patterns:
       - pattern-either:
-          - pattern: window.open()
-          - pattern: window.open($EXPR)
-          - pattern: window.open($EXPR, $TARGET)
           - patterns:
-              - pattern: window.open($EXPR, $TARGET, $FEATURES)
+              - pattern: $OPEN(...)
+              - metavariable-pattern:
+                  metavariable: $OPEN
+                  pattern-either:
+                    - pattern: window.open
+                    - pattern: globalThis.open
+                    - pattern: window?.open
+                    - pattern: globalThis?.open
+              - metavariable-regex:
+                  metavariable: $OPEN
+                  regex: '^(?![\s\S]*[\w$)\]]\s*\()[\s\S]*\.\s*open[\s)]*$'
+          - patterns:
+              - pattern: $OPEN(...)
+              - metavariable-pattern:
+                  metavariable: $OPEN
+                  pattern: self.open
+              - metavariable-regex:
+                  metavariable: $OPEN
+                  regex: '^(?![\s\S]*[\w$)\]]\s*\()[\s\S]*\.\s*open[\s)]*$'
+              - pattern-not-inside: |
+                  const self = $X;
+                  ...
+              - pattern-not-inside: |
+                  let self = $X;
+                  ...
+              - pattern-not-inside: |
+                  var self = $X;
+                  ...
+          - patterns:
+              - pattern: $OPEN($EXPR, $TARGET, ...)
+              - metavariable-regex:
+                  metavariable: $OPEN
+                  regex: ^open$
+              - pattern-not-inside: |
+                  import { ..., open, ... } from "$MOD";
+                  ...
+              - pattern-not-inside: |
+                  import open from "$MOD";
+                  ...
+              - pattern-not-inside: |
+                  const { ..., open, ... } = $X;
+                  ...
+              - pattern-not-inside: |
+                  const open = $X;
+                  ...
+              - pattern-not-inside: |
+                  function open(...) { ... }
+                  ...
+          - patterns:
+              - pattern-inside: |
+                  const $W = window;
+                  ...
+              - pattern: $OPEN(...)
+              - metavariable-pattern:
+                  metavariable: $OPEN
+                  pattern: $W.open
+              - metavariable-regex:
+                  metavariable: $OPEN
+                  regex: '^(?![\s\S]*[\w$)\]]\s*\()[\s\S]*\.\s*open[\s)]*$'
+      - pattern-either:
+          - pattern: $OPEN()
+          - pattern: $OPEN($EXPR)
+          - pattern: $OPEN($EXPR, $TARGET)
+          - patterns:
+              - pattern: $OPEN($EXPR, $TARGET, $FEATURES)
               - metavariable-regex:
                   metavariable: $FEATURES
-                  regex: '^(?!.*(?<![-\w])noopener(?![-\w])).*$'
+                  regex: '(?s)^(?!.*(?:(?<=[,''"`])[ \t\n\f\r]*|(?<=[^ \t\n\f\r=,''"`])[ \t\n\f\r]+)(?i:noopener)(?:[ \t\n\f\r]*=[ \t\n\f\r=]*(?:(?i:yes|true|[+-]?0*[1-9][^ \t\n\f\r=,''"`]*)(?=[ \t\n\f\r=,''"`]|$)|(?=[,''"`]|$))|(?![ \t\n\f\r]*=)(?=[ \t\n\f\r,''"`]|$))).*$'
     # paths: intentionally omitted. Path scoping is declared in the pack's
     # checks.yml.fragment stub entry (see core/companion/semgrep/README.md).

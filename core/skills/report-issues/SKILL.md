@@ -419,11 +419,13 @@ Filed:       <N> (<title> → <url>, one per line)
 Skipped:     <N> not selected · <N> possible-duplicate · <N> failed-to-file
 Ineligible:  <N> already Filed/Fixed (unchanged)
 
-SYSOP_ISSUES.md edited: <N status flips> (uncommitted — commit the flips when ready)
+SYSOP_ISSUES.md edited: <N status flips> (uncommitted — commit them before a headless or unattended /review-close, which stops on them)
 ```
 
-The log edits are left uncommitted, same contract as every other Sysop skill: the
-human reviews and commits the status flips intentionally.
+The log edits are left uncommitted: the human reviews and commits the status flips
+intentionally. The report line says why they should not wait: a
+`/review-close` under `--prepare`, `--headless` or `--unattended` stops at its Step 1b on a
+tracked file left edited, and an attended close asks.
 
 ## Design notes (reference)
 

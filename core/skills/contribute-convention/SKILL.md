@@ -609,11 +609,13 @@ Already sent: <N> candidates carrying a prior Contributed-upstream marker (uncha
  auto-generalized>
 
 Overlay annotated: <N candidates> marked Contributed upstream (uncommitted —
-commit the annotations when ready)
+commit them before a headless or unattended /review-close, which stops on them)
 ```
 
-The overlay edits are left uncommitted, same contract as every other Sysop skill:
-the human reviews and commits the annotations intentionally.
+The overlay edits are left uncommitted: the human reviews and commits the annotations
+intentionally. The report line says why they should not wait: a
+`/review-close` under `--prepare`, `--headless` or `--unattended` stops at its Step 1b on a
+tracked file left edited, and an attended close asks.
 
 ## Design notes (reference)
 

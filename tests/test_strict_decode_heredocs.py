@@ -308,9 +308,13 @@ def test_document_work_3b_an_unreadable_index_is_exit_2(tmp_path):
 def test_review_close_section_measure_names_claude_md(tmp_path):
     (tmp_path / "CLAUDE.md").write_bytes(BAD)
     # Step 2b's measurement became `convention_size.py` in Phase 387 (`Q-409` P3), with the
-    # sections as arguments.
-    path = invoked_script_containing(SKILLS / "review-close/SKILL.md", 'SECTIONS = sys.argv[1:]')
+    # sections as arguments. Phase 504 (`Q-473`): the step passes none, and `--write` cuts the copy;
+    # all three forms refuse a CLAUDE.md that is not UTF-8, and the write writes nothing.
+    path = invoked_script_containing(SKILLS / "review-close/SKILL.md", "def derive(text: str")
+    _refused(_run_script(path, [], tmp_path), 1, "CLAUDE.md")
     _refused(_run_script(path, ["Prevention Conventions", "Testing Patterns"], tmp_path), 1, "CLAUDE.md")
+    _refused(_run_script(path, ["--write", "out.md"], tmp_path), 1, "CLAUDE.md")
+    assert not (tmp_path / "out.md").exists()
 
 
 def test_review_close_4c_round_trip_refuses_before_writing(tmp_path):

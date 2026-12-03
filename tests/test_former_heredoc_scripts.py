@@ -55,7 +55,8 @@ INVOCATIONS = [
     ("review-close", 'python3 sysop/scripts/feature_branch.py landed "<branch>" "<default branch>"'),
     ("review-close", 'python3 sysop/scripts/feature_branch.py keep-ignored "<workspace>" "<path>" '
                      '"<commit or copy>"'),
-    ("review-close", 'python3 sysop/scripts/convention_size.py "Prevention Conventions" "Testing Patterns"'),
+    ("review-close", 'python3 sysop/scripts/convention_size.py'),  # Phase 504: the set is derived
+    ("review-close", 'python3 sysop/scripts/convention_size.py --write sysop/runtime/2b-conventions.md'),
     ("review-close", 'python3 sysop/scripts/claim_artifacts.py "<branch 1>" "<branch 2>" '
                      '"<...one argument per branch under review...>"'),
     ("review-close", 'python3 sysop/scripts/workspace_locate.py "<branch name>"'),  # Phase 422: one operand
@@ -314,14 +315,15 @@ def test_review_close_runs_no_python_heredoc_and_its_preflight_does_not_ask_for_
 
 # ── Step 2b's sections, as arguments ────────────────────────────────────────
 
-@pytest.mark.parametrize("argv", [[], ["<section>"], ["Prevention Conventions", ""], [" "],
-                                  ["## Testing Patterns"], ["Testing <section> Patterns"]],
-                         ids=["none", "placeholder", "empty-after-a-real-one", "blank",
-                              "with-its-hashes", "placeholder-inside"])
+@pytest.mark.parametrize("argv", [["<section>"], ["Prevention Conventions", ""], [" "],
+                                  ["## Testing Patterns"], ["Testing <section> Patterns"],
+                                  ["--writ", "x.md"]],
+                         ids=["placeholder", "empty-after-a-real-one", "blank",
+                              "with-its-hashes", "placeholder-inside", "a-mistyped-flag"])
 def test_convention_size_refuses_an_argument_that_is_not_a_section_name(tmp_path, argv):
-    """The runner used to edit SECTIONS in the program; a measurement of no section, or of
-    an unsubstituted one, would put the paste on the wrong arm, so it is refused before
-    CLAUDE.md is read."""
+    """The runner used to edit SECTIONS in the program; a measurement of an unsubstituted
+    section would put the paste on the wrong arm, so it is refused before CLAUDE.md is read.
+    No argument is the derived set (Phase 504), and a flag it does not know is no section."""
     r = subprocess.run([sys.executable, str(script("convention_size.py")), *argv], cwd=tmp_path,
                        capture_output=True, text=True)
     assert r.returncode == 1, (r.returncode, r.stdout, r.stderr)

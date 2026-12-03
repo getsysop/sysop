@@ -169,6 +169,10 @@ KNOWN_OUT_OF_RANGE = {
     # pre-Phase-387 line.)
     # Phase 423 moved CLAUDE.md's Phase log rows for Phases 1-379 to REVIEW_ARCHIVE.md.
     ("CLAUDE.md", 278): "a Phase 194-era table row; the row is in REVIEW_ARCHIVE.md since Phase 423",
+    # Phase 504 (`Q-473`) rewrote the zero-total arm's check for a derived set and dropped its
+    # history paragraph, so the step file ends before the line Phases 464-465 cited.
+    ("review-close/steps/2b-no-conventions.md", 13): "pre-Phase-504 line; the arm is 11 lines",
+    ("core/skills/review-close/steps/2b-no-conventions.md", 13): "pre-Phase-504 line; the arm is 11 lines",
 }
 
 

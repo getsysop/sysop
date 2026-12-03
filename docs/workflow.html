@@ -2945,27 +2945,36 @@
 
         <h3>Does it actually get quieter?</h3>
         <p>
-          Measured, not asserted — 71 review rounds and 3,298 findings from the upstream project's review archive,
-          February through July 2026. The honest version first: <em>raw findings per round go up,</em> not down. The
+          Measured, not asserted — 80 review rounds and 5,164 findings from the upstream project's review archive,
+          February to mid-November 2026. The honest version first: <em>raw findings per round go up,</em> not down. The
           rubric grows with every promoted convention, and later rounds file one task per call site where early rounds
           bundled. Many findings are process-induced — total findings track the rubric's size, not the code's health.
         </p>
         <p>
-          What falls is severity — and then it <em>stays</em> down. The cleanest metrics need no denominator at
-          all: the <em>critical share</em> of findings fell from 21% in February to 5% in April — the last full month
-          before Round 70's retro-application sweep — and then, that sweep aside, held in the low single digits
-          through partial July (17% in May during the sweep, 0% in June, 5% in July) while the rubric kept growing. It is not a monotonic
-          decline; the point of the claim is that the <em>severe</em> share dropped from roughly one-in-five to the
-          low single digits and has stayed there. The share of low-severity findings mirrors it, rising from 22% in
-          February to a 75% peak in June, 65% in July. Activity-normalized rates agree on direction: criticals per
-          10,000 effective lines changed fell roughly 3× from the March peak to May, lower still through June and
-          partial July. Reviews don't get smaller; they stop <em>reporting</em> things that matter — and the archive
+          What falls is severity — early, while the convention map grew; after that, the share follows the
+          reviewer. The cleanest metrics need no denominator at all: the <em>critical share</em> of findings fell
+          from 21% in February to 5% in April — the last full month before Round 70's retro-application sweep.
+          Then it moved with the instrument: to 17% in May, when the sweep filed already-promoted rules one task per
+          call site; 0% in June and 5% in July; 13% in August, when the first full round under a newer model
+          generation, scanning a scope derived from the repository rather than from the convention map, found a
+          backlog — 30 of that round's 50 criticals cite tests, data scripts, migrations or CI rather than the
+          application code, and part of the round is the per-site enumeration of rules it promoted the same day;
+          2.8% in September, after a refute-by-default verifier re-checked every high-severity finding (the same
+          vendor's own arms had filed 11.3%); and 1.7% and 2.3% in October and partial November, under a newer
+          model generation again. Each later move lines up with a change of reviewer, not of rules, so the claim
+          stops at the early fall. August is not excused the way May is: much of its backlog was real, so the quiet
+          June and July were partly what that era's reviewer did not see. The share of
+          low-severity findings moves the other way: 22% in February, a 75% peak in June, 29% in August, 60% in
+          partial November. Activity-normalized rates agree on the early fall: criticals per 10,000 effective
+          lines changed fell roughly 3× from the March peak to May. Reviews don't get smaller; they stop <em>reporting</em> things that matter — and the archive
           cannot distinguish &ldquo;not there&rdquo; from &ldquo;not seen,&rdquo; which is why the limits below name
           the reviewer itself as an instrument, and why every round is now required to carry a coverage ledger.
         </p>
         <p>
-          Two confounds were checked rather than assumed. Commit size shrank ~5× across the interior of the period
-          (median 65 → 13 lines per commit by May), which inflates any per-commit rate — hence the headline rests on
+          Two confounds were checked rather than assumed. Commit size shrank ~5× from February to May
+          (median 65 → 13 lines per commit), which inflates any per-commit rate, and then grew roughly tenfold
+          from July (154 lines in July) as the project moved to one squash-merged commit per pull request, so
+          per-commit rates do not compare across that break — hence the headline rests on
           denominator-free shares, corroborated per-line. And severity labels are the reviewer's own; the rubric is impact-categorical
           (security, data integrity, crash potential), and the late rounds labeled map-enforcement findings critical
           rather than discounting them as known — but the direction of any labeling drift can't be fully pinned, so
@@ -2976,26 +2985,29 @@
           the loop's author ran it, ran the reviews, and adjudicated every severity — n&nbsp;=&nbsp;1 and self-graded,
           which no re-analysis of the same archive can fix. The labels have moved at least once: June's lone critical
           was reclassified out during a later archive consolidation, so June's 0% is one bookkeeping decision away
-          from ~1.5%. The tail is thin — 68 findings in June, 37 in partial July — so a single bad round would move the
-          late shares by double digits. And the strongest rival explanation is ordinary maturation: young codebases
+          from ~1.5%. June and July were thin — 68 and 62 findings — so a single round could move
+          their shares by double digits, and August showed what they had missed. And the strongest rival explanation is ordinary maturation: young codebases
           surface their worst findings early and harden over time with or without a convention loop, so some of the
           21% → 5% fall was coming anyway. Nothing in Fig. 7 separates the two hypotheses. One more instrument
-          belongs in this list: the reviewing model itself. Every finding in the archive was filed by the same era of
-          model, and a review is a sample, not a census — when two frontier reviewers later scanned one identical
-          tree, their finding sets mostly did not overlap. Just past this chart's window (August 2026), the
-          measurement arrived: the first full round run under a newer model generation, with a scan scope derived
-          from the repository rather than from the convention map, filed 358 findings against the 23–45 a single
-          round filed in the months before — and an unrelated second vendor on the identical baseline filed 132,
-          itself several times the &ldquo;usual,&rdquo; confirming the backlog was real rather than the new reviewer
-          over-filing. Most of the surge was scope and lens growth, and the mechanized-class signal held through it
-          (zero new blocking findings; the promoted baselines unmoved) — but it means the thin tail above was thin
-          partly because of what that era's reviewer looked at and could see. &ldquo;Held low&rdquo; is also three
-          review rounds — June's two and July's one — not three months of scrutiny; and without a coverage ledger, a
+          belongs in this list: the reviewing model itself. A review is a sample, not a census — when two frontier
+          reviewers scanned one identical tree, their finding sets mostly did not overlap. August is that
+          measurement, now inside Fig. 7: the first full round run under a newer model generation, with a scan
+          scope derived from the repository rather than from the convention map, filed 358 code-quality findings
+          against the 23–45 a single round filed in June and July — and an unrelated second vendor on the identical
+          baseline filed 132, itself several times the &ldquo;usual,&rdquo; confirming the backlog was real rather
+          than the new reviewer over-filing (both counts are from the project's two-vendor comparison; the
+          archive's Round 76, with its security leg and carry-over, holds 400). Most of the surge was scope and lens
+          growth, and in that round the mechanized-class signal held (zero new blocking findings; the promoted
+          baselines unmoved) — and most of its criticals were real, so the quiet June and July were quiet partly because of
+          what that era's reviewer looked at and could see. From August the reviewer is not one instrument either:
+          Round 78 ingests the second vendor's findings, Round 79 is a union of both, and Rounds 81–83 were run by
+          it, so the low autumn shares come from a mixed panel and, from October, a newer model generation. The quiet before August was also four review
+          rounds — two in June, two in July — not two months of scrutiny; and without a coverage ledger, a
           declining total is unauditable, the reason every round is now required to carry one.
         </p>
         <p>
           What would separate them is specified in the method notes (<code>docs/analysis/REPORT.md</code>) and has now
-          been run (Phase 112): partition findings into classes covered by an already-promoted convention at the time of the round
+          been run (Phase 112, on the archive through July 2026): partition findings into classes covered by an already-promoted convention at the time of the round
           versus classes nothing covered, separate new-code findings from retro-application backfill (Round 70 files
           covered-class findings <em>by design</em>), and track both per line of diff. Maturation depresses both
           classes together; the loop selectively suppresses the covered ones. That analysis needs the upstream
@@ -3004,7 +3016,7 @@
           instrument — the scan tooling — changed twice mid-history, inflating then collapsing every class), the mechanized-convention
           signal confirms the claim but is partly true by construction, and prose-only conventions show no separable
           effect from maturation. The claim this section makes stays the narrow, defensible one: the severe share fell
-          early and stayed low while the rubric grew, and where a convention is mechanized, its machine check makes
+          early while the rubric grew (what it did after July tracks the reviewer and is not claimed), and where a convention is mechanized, its machine check makes
           silent recurrence of that finding class structurally harder — a prose-only convention's gate is the reviewer
           re-armed with the map. What would falsify it: covered classes recurring in new code at the uncovered
           classes' rate, or a fresh project that starts with the map pre-loaded and still produces February's
@@ -3013,7 +3025,7 @@
 
         <figure class="fig">
           <div class="fig-frame">
-            <svg viewBox="0 0 1000 440" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Critical share of findings falls from 21 percent in February to 5 percent in April, bumps to 17 percent in May during Round 70's convention retro-application sweep, drops to 0 percent in June, and sits at 5 percent in partial July; the share of low-severity findings rises from 22 percent in February to a 75 percent peak in June and 65 percent in partial July.">
+            <svg viewBox="0 0 1000 494" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Critical share of findings falls from 21 percent in February to 5 percent in April, rises to 17 percent in May during Round 70's convention retro-application sweep, reads 0 percent in June and 5 percent in July, rises to 13 percent in August under a newer reviewer with a repository-wide scope, and reads 2.8, 1.7 and 2.3 percent from September to partial November, September's after a stricter severity check and October's and November's under a newer reviewing model; the share of low-severity findings rises from 22 percent in February to a 75 percent peak in June, falls to 29 percent in August, and reads 60 percent in partial November.">
               <!-- legend -->
               <rect x="120" y="28" width="14" height="14" class="fill-accent" style="stroke:var(--accent)"/>
               <text x="144" y="39" class="diag-caption" style="text-anchor:start">critical share of findings (%)</text>
@@ -3025,53 +3037,77 @@
               <line x1="100" y1="330" x2="940" y2="330" stroke="var(--rule)"/>
 
               <!-- both series share ONE scale: 3.2px per percentage point from the y=330 baseline -->
-              <!-- bars: critical share of findings (%) — Jun is 0%, no bar -->
+              <!-- bars: critical share of findings (%) — Jun is 0%, no bar; derived from docs/analysis/gdp_review_metrics.json -->
               <g class="node">
-                <rect x="140" y="263" width="70" height="67" class="fill-accent"/>
-                <rect x="280" y="298" width="70" height="32" class="fill-accent"/>
-                <rect x="420" y="314" width="70" height="16" class="fill-accent"/>
-                <rect x="560" y="276" width="70" height="54" class="fill-accent"/>
-                <rect x="840" y="314" width="70" height="16" class="fill-accent"/>
+                <rect x="117" y="262" width="50" height="68" class="fill-accent"/>
+                <rect x="201" y="296" width="50" height="34" class="fill-accent"/>
+                <rect x="285" y="313" width="50" height="17" class="fill-accent"/>
+                <rect x="369" y="277" width="50" height="53" class="fill-accent"/>
+                <rect x="537" y="315" width="50" height="15" class="fill-accent"/>
+                <rect x="621" y="288" width="50" height="42" class="fill-accent"/>
+                <rect x="705" y="321" width="50" height="9" class="fill-accent"/>
+                <rect x="789" y="325" width="50" height="5" class="fill-accent"/>
+                <rect x="873" y="323" width="50" height="7" class="fill-accent"/>
               </g>
-              <text x="175" y="251" class="diag-caption" style="fill:var(--accent-ink)">21%</text>
-              <text x="315" y="286" class="diag-caption" style="fill:var(--accent-ink)">11%</text>
-              <text x="455" y="302" class="diag-caption" style="fill:var(--accent-ink)">5%</text>
-              <text x="595" y="264" class="diag-caption" style="fill:var(--accent-ink)">17% *</text>
-              <text x="735" y="320" class="diag-caption" style="fill:var(--accent-ink)">0%</text>
-              <text x="875" y="302" class="diag-caption" style="fill:var(--accent-ink)">5%</text>
+              <text x="142" y="250" class="diag-caption" style="fill:var(--accent-ink)">21.4%</text>
+              <text x="226" y="284" class="diag-caption" style="fill:var(--accent-ink)">10.5%</text>
+              <text x="310" y="301" class="diag-caption" style="fill:var(--accent-ink)">5.4%</text>
+              <text x="394" y="265" class="diag-caption" style="fill:var(--accent-ink)">16.7% *</text>
+              <text x="478" y="320" class="diag-caption" style="fill:var(--accent-ink)">0.0%</text>
+              <text x="562" y="303" class="diag-caption" style="fill:var(--accent-ink)">4.8%</text>
+              <text x="646" y="276" class="diag-caption" style="fill:var(--accent-ink)">13.1% †</text>
+              <text x="730" y="309" class="diag-caption" style="fill:var(--accent-ink)">2.8% ‡</text>
+              <text x="814" y="313" class="diag-caption" style="fill:var(--accent-ink)">1.7%</text>
+              <text x="898" y="311" class="diag-caption" style="fill:var(--accent-ink)">2.3%</text>
 
               <!-- line: low-severity share, same 3.2px-per-point scale as the bars -->
-              <polyline points="175,260 315,237 455,141 595,192 735,90 875,122"
+              <polyline points="142,258 226,239 310,142 394,192 478,90 562,155 646,236 730,175 814,167 898,137"
                         fill="none" stroke="var(--steel)" stroke-width="2"/>
-              <circle cx="175" cy="260" r="4" fill="var(--steel)"/>
-              <circle cx="315" cy="237" r="4" fill="var(--steel)"/>
-              <circle cx="455" cy="141" r="4" fill="var(--steel)"/>
-              <circle cx="595" cy="192" r="4" fill="var(--steel)"/>
-              <circle cx="735" cy="90" r="4" fill="var(--steel)"/>
-              <circle cx="875" cy="122" r="4" fill="var(--steel)"/>
-              <text x="214" y="250" class="diag-caption" style="fill:var(--steel); text-anchor:start">22%</text>
-              <text x="354" y="235" class="diag-caption" style="fill:var(--steel); text-anchor:start">29%</text>
-              <text x="455" y="129" class="diag-caption" style="fill:var(--steel)">59%</text>
-              <text x="634" y="190" class="diag-caption" style="fill:var(--steel); text-anchor:start">43%</text>
-              <text x="735" y="78" class="diag-caption" style="fill:var(--steel)">75%</text>
-              <text x="875" y="110" class="diag-caption" style="fill:var(--steel)">65%</text>
+              <circle cx="142" cy="258" r="4" fill="var(--steel)"/>
+              <circle cx="226" cy="239" r="4" fill="var(--steel)"/>
+              <circle cx="310" cy="142" r="4" fill="var(--steel)"/>
+              <circle cx="394" cy="192" r="4" fill="var(--steel)"/>
+              <circle cx="478" cy="90" r="4" fill="var(--steel)"/>
+              <circle cx="562" cy="155" r="4" fill="var(--steel)"/>
+              <circle cx="646" cy="236" r="4" fill="var(--steel)"/>
+              <circle cx="730" cy="175" r="4" fill="var(--steel)"/>
+              <circle cx="814" cy="167" r="4" fill="var(--steel)"/>
+              <circle cx="898" cy="137" r="4" fill="var(--steel)"/>
+              <text x="172" y="262" class="diag-caption" style="fill:var(--steel); text-anchor:start">22%</text>
+              <text x="218" y="231" class="diag-caption" style="fill:var(--steel); text-anchor:end">29%</text>
+              <text x="310" y="132" class="diag-caption" style="fill:var(--steel)">59%</text>
+              <text x="394" y="214" class="diag-caption" style="fill:var(--steel)">43%</text>
+              <text x="478" y="80" class="diag-caption" style="fill:var(--steel)">75%</text>
+              <text x="562" y="145" class="diag-caption" style="fill:var(--steel)">55%</text>
+              <text x="646" y="258" class="diag-caption" style="fill:var(--steel)">29%</text>
+              <text x="730" y="165" class="diag-caption" style="fill:var(--steel)">48%</text>
+              <text x="814" y="157" class="diag-caption" style="fill:var(--steel)">51%</text>
+              <text x="898" y="127" class="diag-caption" style="fill:var(--steel)">60%</text>
 
               <!-- month labels -->
-              <text x="175" y="354" class="diag-caption">Feb 2026</text>
-              <text x="315" y="354" class="diag-caption">Mar</text>
-              <text x="455" y="354" class="diag-caption">Apr</text>
-              <text x="595" y="354" class="diag-caption">May</text>
-              <text x="735" y="354" class="diag-caption">Jun</text>
-              <text x="875" y="354" class="diag-caption">Jul (partial)</text>
+              <text x="142" y="354" class="diag-caption">Feb 2026</text>
+              <text x="226" y="354" class="diag-caption">Mar</text>
+              <text x="310" y="354" class="diag-caption">Apr</text>
+              <text x="394" y="354" class="diag-caption">May</text>
+              <text x="478" y="354" class="diag-caption">Jun</text>
+              <text x="562" y="354" class="diag-caption">Jul</text>
+              <text x="646" y="354" class="diag-caption">Aug</text>
+              <text x="730" y="354" class="diag-caption">Sep</text>
+              <text x="814" y="354" class="diag-caption">Oct</text>
+              <text x="898" y="354" class="diag-caption">Nov (partial)</text>
 
-              <!-- May annotation -->
-              <text x="500" y="400" class="diag-caption italic">* May's bump is Round 70, the first broad sweep after /codebase-review became language-server-driven (LSP): ~25 of its</text>
-              <text x="500" y="420" class="diag-caption italic">45 criticals are promoted conventions amplified one task per call site — a sharper instrument, not a Feb-level defect rate.</text>
+<!-- May, August and September annotations -->
+              <text x="500" y="384" class="diag-caption italic">* May's bump is Round 70, the first broad sweep after /codebase-review became language-server-driven (LSP): ~25 of its</text>
+              <text x="500" y="402" class="diag-caption italic">45 criticals are promoted conventions amplified one task per call site — a sharper instrument, not a Feb-level defect rate.</text>
+              <text x="500" y="424" class="diag-caption italic">† August is Round 76, the first full round under a newer model with a repository-wide scope — a real backlog, part of it the</text>
+              <text x="500" y="442" class="diag-caption italic">per-site enumeration of rules promoted that day — plus Round 78, a second vendor's survivors and a close-review residue.</text>
+              <text x="500" y="464" class="diag-caption italic">‡ September's high-severity findings were re-checked by a refute-by-default verifier; the same vendor's own arms filed 11.3%.</text>
+              <text x="500" y="482" class="diag-caption italic">October and November come from a newer model generation again, so the later months track the reviewer. Nov is partial.</text>
             </svg>
           </div>
           <figcaption>
             <span class="fig-num">Fig. 7</span>
-            <span class="fig-cap">Severity fell, then held low, while the rubric grew — a correlation on one self-graded project; limits in the text. Bars are denominator-free shares; activity-normalized rates (per-commit, per-line) agree on direction — see <code>docs/analysis/REPORT.md</code>. Mined from the upstream project's <code>review_tasks</code> archive (71 rounds, 3,298 findings) and its convention history (78 entries, all dated). The mined dataset ships alongside (<code>docs/analysis/gdp_review_metrics.json</code>), and the miner that produced it is included for provenance — re-mining needs the upstream repo's private archive, so verify against the dataset.</span>
+            <span class="fig-cap">Severity fell early while the rubric grew; after July the share tracks the reviewer, and that part is not claimed — a correlation on one self-graded project; limits in the text. Bars are denominator-free shares; the per-line rate agrees with the early fall, and per-commit rates do not compare across July's change in commit size — see <code>docs/analysis/REPORT.md</code>. Mined from the upstream project's <code>review_tasks</code> archive (80 rounds, 5,164 findings, to 17 November 2026) and its convention history (88 entries, all dated). The mined dataset ships alongside (<code>docs/analysis/gdp_review_metrics.json</code>), and the miner that produced it is included for provenance — re-mining needs the upstream repo's private archive, so verify against the dataset.</span>
           </figcaption>
         </figure>
       </div>
@@ -3445,12 +3481,12 @@
           silence.</span>
         </p>
 
-        <h3 id="off-claude-code">One concrete step off Claude Code</h3>
+        <h3 id="off-claude-code">Off Claude Code: two review skills, and a lifecycle preview</h3>
         <p class="muted">
           The companion layer — checks, hooks, maps, scripts, workflow docs — has always been plain files with no
           Claude dependency. The <em>skills</em> are the part that was Claude-Code-shaped, and portability there was
           design intent rather than a track record. Phase 142 made two of them natively selectable in a second
-          harness: on install, Sysop registers the review skills with Codex as two relative symlinks.
+          harness: on request (<code>--codex-links</code>; the default until Phase 511), Sysop registers the review skills with Codex as two relative symlinks.
         </p>
         <div class="listing" data-label="consumer repo &middot; codex registration">
 <pre>.agents/skills/codebase-review <span class="cm">-&gt;</span> ../../.claude/skills/codebase-review
@@ -3461,14 +3497,24 @@
           native selectors no instruction-file prose can provide. In a verification run, a fresh isolated Codex
           session given an ordinary request — no Sysop filename, no kickoff phrasing — selected the right installed
           workflow on its own. That run was against a loop-mode install; full mode links the same two paths, so the
-          same behavior is expected rather than measured. The ownership boundary is narrow on purpose: Sysop owns exactly two directory
+          same behavior is expected rather than measured. The ownership boundary is narrow on purpose: the links are exactly two directory
           entries, so a consumer's root <code>AGENTS.md</code>, other <code>.agents/</code> content, and sibling
-          skills all survive install, update, and uninstall untouched. A path Sysop does not own is never adopted,
-          a collision is a hard error rather than a silent skip, and <code>--no-codex-links</code> opts out
-          permanently (the choice is recorded in the lock, so it survives later updates).
+          skills all survive install, update, and uninstall untouched. (The separate Antigravity setup, also on request, adds a
+          <code>.claude/skills</code> entry to <code>.agents/skills.json</code> and, only where none exists, a
+          two-line <code>AGENTS.md</code>; an <code>AGENTS.md</code> of the consumer's is never touched.) A path Sysop does not own is never adopted,
+          a collision is a hard error rather than a silent skip, and the choice
+          is recorded in the lock, so it survives later updates.
         </p>
         <p class="muted">
-          The honest limit, stated here as it is in the README: one step is not a track record. Claude Code is where
+          A second step is a preview. A full install can opt into the whole task lifecycle in Codex
+          (<code>--codex-lifecycle</code>), which also links <code>next-task</code>, <code>claim-task</code>,
+          <code>document-work</code> and <code>review-close</code> and loads a Codex adapter,
+          <code>_shared/codex-lifecycle.md</code>, in place of Claude Code's agent spawns, menus and permission
+          list. It is attended only, and it has run end to end only on a throwaway project with a
+          documentation-only task, so most of the close's branches have not yet run under Codex.
+        </p>
+        <p class="muted">
+          The honest limit, stated here as it is in the README: neither step is a track record. Claude Code is where
           this has been driven day to day, and portability has at least one measured hard edge — the security-audit
           refusal &sect; III describes. Treat the two review skills as portable to different degrees, not equally.
         </p>
@@ -3546,9 +3592,13 @@
 │   ├── checks.yml                 <span class="cm"># concat of pack check fragments</span>
 │   ├── served_models.yml          <span class="cm"># role → model mapping · override via served_models.local.yml (Phase 69)</span>
 │   └── <span class="ph">*.project.{md,yml}</span>          <span class="cm"># consumer-authored extensions (Phase 24a) · promotion writes land here (Phase 78)</span>
-├── <span class="key">.agents/skills/</span>                <span class="cm"># Phase 142 · two relative symlinks into .claude/skills/</span>
-│   ├── codebase-review            <span class="cm"># → ../../.claude/skills/codebase-review</span>
-│   └── security-audit             <span class="cm"># → ../../.claude/skills/security-audit</span>
+├── AGENTS.md                      <span class="cm"># Antigravity bridge · --antigravity · @[CLAUDE.md](CLAUDE.md) · written only where none exists</span>
+├── <span class="key">.agents/</span>
+│   ├── skills.json                <span class="cm"># Antigravity manifest · --antigravity · a .claude/skills entry, excluding _shared</span>
+│   └── <span class="key">skills/</span>                    <span class="cm"># Phase 142 · --codex-links · relative symlinks into .claude/skills/</span>
+│       ├── codebase-review        <span class="cm"># → ../../.claude/skills/codebase-review</span>
+│       ├── security-audit         <span class="cm"># → ../../.claude/skills/security-audit</span>
+│       └── <span class="ph">next-task, claim-task, document-work, review-close</span>  <span class="cm"># --codex-lifecycle · full mode only</span>
 ├── <span class="key">sysop/</span>                         <span class="cm"># the vendor dir — everything Sysop owns (Phase 128)</span>
 │   ├── <span class="key">scripts/</span>
 │   │   ├── claim_task.sh          <span class="cm"># lock + worktree + branch creation</span>

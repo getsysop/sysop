@@ -264,6 +264,29 @@ def extract_sections(text):
                 end = m.end() + nm.start(); break
         yield text[start:end].rstrip()
 
+# An executor that ran a task's procedure records it in the body under `## Smoke result`
+# (tasks/schema.md § Smoke result): the claim's run directory is deleted at Step 4c, before
+# any PR exists. It is evidence shown beside the ask, never an answer: heading_re does not
+# match it, so it raises no signal of its own. A heading inside a closed fence is not read.
+result_re = re.compile(r'^ {0,3}(#{1,6})[ \t]+smoke[ \t]+result\b', re.IGNORECASE | re.MULTILINE)
+
+def result_sections(text):
+    masked = unfenced(text)
+    for m in result_re.finditer(masked):
+        depth, end = len(m.group(1)), len(text)
+        for nm in re.finditer(r'^ {0,3}(#{1,6})[ \t]+', masked[m.end():], re.MULTILINE):
+            if len(nm.group(1)) <= depth:
+                end = m.end() + nm.start(); break
+        yield text[m.start():end].rstrip()
+
+def verdict_of(sec):
+    """`PASS` when the section's first non-blank line is that word alone; `FAIL` when it starts with
+    that word; anything else is `UNREADABLE`, never a pass: `PASS or FAIL — …` is the template."""
+    first = next((ln.strip() for ln in sec.split("\n")[1:] if ln.strip()), "")
+    if re.fullmatch(r'PASS', first, re.IGNORECASE):
+        return "PASS"
+    return "FAIL" if re.match(r'FAIL\b', first, re.IGNORECASE) else "UNREADABLE"
+
 def label(md):
     # main-relative when possible; absolute for a worktree-authored doc
     try:
@@ -600,6 +623,7 @@ signals = []     # (source, read, held note or None, carrier doc label or None, 
                  #  approved branch or None, how that branch landed or None)
 answered = []    # (source, first line, decision, date, key, carrier doc label)
 not_in_run = []
+results = {}     # task id -> {`## Smoke result` section: (body path, READ label)}
 
 def emit(src, read, carrier, sec, branch=None):
     """One signal. A signal carried by a pending doc gets a KEY naming that doc; an answer
@@ -791,6 +815,10 @@ for tid in sorted(smoke_ids):
                           f" — could NOT be read at {tried}, so this may not be the text "
                           "that is merging" if failed
                           else " — no approved branch in this run claims this task")))
+    # The executor's record, read from the same texts as the procedure: the body as it merges.
+    for _, rbody, rtexts, rread in reads:
+        for rsec in (x for t in rtexts for x in result_sections(t)):
+            results.setdefault(tid, {}).setdefault(rsec, (rbody, rread))
     if not reads:
         if dec:
             emit(src, f"nothing — `{body_git}` not found", carrier_of(tid, rev),
@@ -824,7 +852,26 @@ if origin_note:
     print(origin_note)
 for line in tip_notes:
     print(line)
+doc_by_label = {label(md): md for md in pending_files}
+
+def tids_of(src):
+    """The tasks a signal speaks for: its own for a body or index signal; for a doc's, the doc's
+    ids, or with none, every task its approved branch links. A doc that restates a body's
+    procedure hides the body's signal, so the doc's carries it."""
+    if src.startswith("tasks/index.yml § "):
+        return [src[len("tasks/index.yml § "):]]
+    md = doc_by_label.get(src)
+    if md is None:
+        return []
+    b = branch_of(fms[md])
+    return doc_ids(fms[md]) or sorted(t for t, r in smoke_ids.items() if r and r == b)
+
 for src, read, note, carrier, k, sec, branch, how in signals:
+    tids = tids_of(src)
+    recs = [(tid, rsec, where_) for tid in tids for rsec, where_ in results.get(tid, {}).items()]
+    # A signal that speaks for several tasks names each one with no record, so "every line reads
+    # PASS" cannot hold while one of them was never run.
+    none = [tid for tid in tids if not results.get(tid)] if recs else []
     print("---SIGNAL---")
     print(f"SOURCE: {src}")
     print(f"READ: {read}")
@@ -837,4 +884,11 @@ for src, read, note, carrier, k, sec, branch, how in signals:
         print(f"NOT MERGING: {note}")
     if carrier:
         print(f"KEY: {k} (record in {carrier})")
+    for tid, rsec, (rbody, rread) in recs:
+        print(f"EXECUTOR RESULT: {verdict_of(rsec)} — {tid}, recorded in `{rbody}`, read from {rread}")
+    for tid in none:
+        print(f"EXECUTOR RESULT: NONE — {tid}, no `## Smoke result` read for it")
     print(sec)
+    for tid, rsec, _ in recs:
+        print(f"---EXECUTOR RESULT {tid}---")
+        print(rsec)

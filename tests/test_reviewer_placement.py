@@ -308,11 +308,13 @@ def retrieval_basis_problems(text: str) -> list[str]:
     and only one was safe, so which the agent copied decided whether the gate ran.
     """
     problems: list[str] = []
+    # Phase 496 (`Q-485` leg 3): the rule is now Step 2b step 1's for every target, not
+    # an above-threshold bullet; the span runs from its lead to the baseline item.
     span = _slice(
         text,
-        r"\*\*Above 1,000 lines:\*\*",
-        r"^\s*> \*\*Why a threshold",
-        "the above-threshold retrieval bullet",
+        r"\*\*Hand every agent its diff by retrieval",
+        r"^\s*2\. \*\*Capture the primary-tree baseline",
+        "the diff-by-retrieval rule",
     )
     if "EXPLICIT refs" not in span:
         problems.append("the retrieval bullet does not require explicit refs on both sides")
@@ -926,7 +928,7 @@ def test_the_venv_numbers_going_universal_again_is_caught() -> None:
 
 def test_a_HEAD_based_retrieval_command_is_caught() -> None:
     prescribed = ('`python3 sysop/scripts/git_ro.py "<absolute path to the pinned checkout>" diff '
-                  '<base> refs/heads/<branch>`')  # Phase 472 (`Q-734`): from the branch's base
+                  '<base> <PIN>`')  # Phase 472 (`Q-734`): from the branch's base; Phase 496: to the pin
     assert prescribed in _rc(), "control anchor is stale -- this control would prove nothing"
     mutated = _rc().replace(prescribed, "`git diff origin/<default branch>...HEAD`").replace(
         "**Write the retrieval command with EXPLICIT refs on both sides, run through "
@@ -982,8 +984,8 @@ def test_the_slicer_fails_CLOSED_when_an_end_anchor_moves() -> None:
 def test_a_second_retrieval_form_offered_beside_the_correct_one_is_caught() -> None:
     """Three of the round's mutations walked the first predicate this way: a fallback
     paragraph, a form named before the word `Emit`, and a variable command word."""
-    span = _slice(_rc(), r"\*\*Above 1,000 lines:\*\*", r"^\s*> \*\*Why a threshold",
-                  "the above-threshold retrieval bullet")
+    span = _slice(_rc(), r"\*\*Hand every agent its diff by retrieval",
+                  r"^\s*2\. \*\*Capture the primary-tree baseline", "the diff-by-retrieval rule")
     marker = "**Emit exactly one of these to the agent, and no other diff command:**"
     for extra, why in (
         ("`git diff origin/<default branch>...HEAD`", "a HEAD-resolving fallback"),

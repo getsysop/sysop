@@ -197,9 +197,9 @@ CITATION_ANCHORS = {
     # The anchor kept line-precision and lost site-discrimination. This one is a
     # sentence only Step 7f's copy carries. Phase 386 moved Step 7f's block into
     # `claim_record.py`, so its citation names the script and its sibling's line moved up.
-    ("core/skills/review-close/SKILL.md", "claim_record.py:80"):
+    ("core/skills/review-close/SKILL.md", "claim_record.py:93"):
         'emits `fence + "markdown"` below',
-    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1673"):
+    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1679"):
         "and not line.strip().strip(mark[0])",
     ("core/skills/auto-fix/SKILL.md", "archive_review_tasks.py:175"):
         "Merged|Complete",

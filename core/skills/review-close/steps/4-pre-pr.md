@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 4-pre-pr 3fbbecae5404339a "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 4-pre-pr e6e89014d000d487 "<skill directory>"
 ```
 
 It prints `LOADED: 4-pre-pr`. **Exit 2**: stop and show its stderr.
@@ -144,7 +144,9 @@ git checkout -b "merge/review-close-<close-id>" <default branch>
 # Distinguish it from a real conflict by `git status`: a conflict leaves MERGING.
 #
 # A conflict means origin/<default branch> advanced over the same lines (rare — Dependabot
-# touches deps, not tasks/index.yml); resolve it in place. Do NOT `git merge --abort` and
+# touches deps, not tasks/index.yml); resolve it in place. In sysop/SYSOP_ISSUES.md at the
+# entries marker it is two entries given one number: keep both, renumber yours to the next
+# free number, and grep the repo for the old id. Do NOT `git merge --abort` and
 # fall back to cutting from origin/<default branch> plus a cherry-pick: that is the shape
 # that collapses the merge-base, and its damage is silent.
 git merge --no-edit origin/<default branch>

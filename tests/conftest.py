@@ -21,8 +21,31 @@ for _var in (
     "PAGERDUTY_ROUTING_KEY",
     "OPENAI_API_KEY",
     "ANTHROPIC_API_KEY",
+    # Clear these before collection: several CLI helpers capture os.environ at import time.
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CODEX_THREAD_ID",
+    "SYSOP_CODEX_LIFECYCLE",
 ):
     os.environ.pop(_var, None)
+
+
+@pytest.fixture(params=[
+    (claude, thread, override, auto if override is None else forced)
+    for claude, thread, auto in [
+        (None, None, "claude"), (None, "thread", "CODEX_THREAD_ID"),
+        ("1", None, "claude"), ("1", "thread", "claude"),
+        ("0", "", "claude"), ("0", "thread", "CODEX_THREAD_ID"),
+    ]
+    for override, forced in [
+        (None, None), ("0", "claude"), ("1", "SYSOP_CODEX_LIFECYCLE=1"),
+        ("invalid", "error"), ("", "error"),
+    ]
+], ids=lambda case: f"claude={case[0]!r}-thread={case[1]!r}-override={case[2]!r}")
+def harness_case(request):
+    claude, thread, override, expected = request.param
+    selectors = {"CLAUDECODE": claude, "CODEX_THREAD_ID": thread, "SYSOP_CODEX_LIFECYCLE": override}
+    return {k: v for k, v in selectors.items() if v is not None}, expected
 
 
 # --------------------------------------------------------------------------------------

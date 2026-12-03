@@ -32,8 +32,8 @@ Subcommands (each prints one line per fact, and exits 0 unless it says otherwise
         At the end of Step 3c. Re-reads origin `<default-branch>` (Step 3c fetched
         it), copies `sysop/runtime/2b-conventions.md` and `2b-security.md` into
         `2b/`, records the commit the prepare's Step 2a read for each branch (the last
-        `reviewed` record in the prepare's own `close_arms.py` receipt, `<close-id>`), and
-        marks the run finished. Prints `QUESTIONS: <n>` and one
+        `reviewed` record in the prepare's own `close_arms.py` receipt, `<close-id>`, and in
+        a Codex prepare the default branch's too), and marks the run finished. Prints `QUESTIONS: <n>` and one
         `MOVED DURING PREPARE:` line per input that moved since `begin`.
         Exit 1, marking nothing: a branch has no state file, or `questions.md`
         is missing. Exit 2: the close id has no receipt.
@@ -61,7 +61,10 @@ Subcommands (each prints one line per fact, and exits 0 unless it says otherwise
         after it and back reads `CURRENT` to `check`. A branch that Step 2a re-runs for records
         its own tip again, and the later record wins. Prints `REVIEWED: <branch> <sha>` per
         branch, and `NOT REVIEWED: <branch>` for one the prepare's Step 2a did not record,
-        which Step 4a's `tip` then reads `UNRECORDED:`. Exit 2: the close id has no receipt.
+        which Step 4a's `tip` then reads `UNRECORDED:`. A Codex run also records the default
+        branch's carried commit while the branch is still at it, and prints `NOT REVIEWED:
+        <default> moved from the reviewed <sha> to <sha>` when it is not, recording nothing for
+        it. Exit 2: the close id has no receipt.
 
     consume <run-id> [--restore-2b]
         Before Step 3b at resume. Marks the run consumed, so it cannot be resumed
@@ -510,8 +513,18 @@ def well_formed(m) -> bool:
 
 
 def resumable(run: Path, manifest: dict) -> None:
+    import close_arms
+
     if not manifest.get("finished"):
         raise Refuse(f"run {run.name} never finished its prepare: run a fresh close")
+    try:
+        source = close_arms.codex_source()
+    except close_arms.Refuse as e:
+        raise Refuse(str(e)) from e
+    current = "codex" if source else "claude"
+    if manifest.get("harness", "claude") != current:
+        hint = close_arms.codex_hint(source) if source else "For a Codex resume, set SYSOP_CODEX_LIFECYCLE=1"
+        raise Refuse(f"run {run.name} was prepared under a different harness. {hint}, or run a fresh close")
     if (run / "halted.md").exists():
         raise Refuse(f"run {run.name} halted (see {run / 'halted.md'}): run a fresh close")
     if manifest.get("consumed") or (run / "consumed").exists():
@@ -600,7 +613,13 @@ def cmd_finish(root: Path, run_id: str, close_id: str) -> int:
         recs = close_arms.records(close_arms.receipt(close_id, root=root))
     except (close_arms.Refuse, close_arms.Vanished) as e:
         raise Refuse(f"the prepare's receipt for {close_id!r}: {e}") from None
-    reviewed = {r[1]: r[2] for r in recs if r[0] == "reviewed" and r[1] in manifest["branches"]}
+    codex = [row[1] for row in recs if row[0] == "codex"]
+    if codex and codex != ["prepare"]:
+        raise Refuse("finish requires a Codex prepare receipt")
+    # A Codex close also records the unpushed default-branch group it reviewed, which the
+    # resume re-records only while that branch has not moved.
+    keep = set(manifest["branches"]) | ({manifest["default_branch"]} if codex else set())
+    reviewed = {r[1]: r[2] for r in recs if r[0] == "reviewed" and r[1] in keep}
     missing = [b for b in sorted(manifest["branches"])
                if not state_path(run, b).is_file() or state_path(run, b).stat().st_size == 0]
     for b in missing:
@@ -620,12 +639,15 @@ def cmd_finish(root: Path, run_id: str, close_id: str) -> int:
             print(f"COPIED: {name}")
     manifest["run"]["origin"] = ref_sha(root, "refs/remotes/origin/" + manifest["default_branch"])
     manifest["reviewed"] = reviewed  # the last record per branch: a later one overwrote
+    if codex:
+        manifest["harness"] = "codex"
     manifest["finished"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     write_json(run / "manifest.json", manifest)
     print(f"QUESTIONS: {count_questions(run / 'questions.md')}")
     agent = manifest.get("agent")
     tail = f" --request-review --agent {agent} --unattended" if isinstance(agent, str) and AGENT.fullmatch(agent) else ""
-    print(f"RESUME: /review-close --resume {run_id}{tail}")
+    skill = "$review-close" if codex else "/review-close"
+    print(f"RESUME: {skill} --resume {run_id}{tail}")
     return 0
 
 
@@ -721,6 +743,15 @@ def cmd_reviewed(root: Path, run_id: str, close_id: str) -> int:
                 continue
             close_arms.record_reviewed(p, b, sha)
             print(f"REVIEWED: {b} {sha}")
+        default = manifest["default_branch"]
+        sha = done.get(default) if manifest.get("harness") == "codex" else None
+        if isinstance(sha, str):
+            now = close_arms.branch_commit(default)
+            if now == sha:
+                close_arms.record_reviewed(p, default, sha)
+                print(f"REVIEWED: {default} {sha}")
+            else:
+                print(f"NOT REVIEWED: {default} moved from the reviewed {sha} to {now}")
     except close_arms.Refuse as e:
         raise Refuse(str(e)) from None
     return 0

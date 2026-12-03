@@ -425,7 +425,8 @@ def test_the_spec_keeps_the_second_conjunct_by_name():
     conjunct that makes the sentence true, and evaded the verbatim-string screen."""
     line = next(ln for ln in WORKFLOW.read_text(encoding="utf-8").splitlines()
                 if "Skipped for a doc-only diff" in ln)
-    assert "## Prevention Conventions" in line, (
+    # Phase 504's round 1 (lens B L5): the conjunct reads three sources now, not one section.
+    assert "that no convention rule governs" in line and "the convention map" in line, (
         "WORKFLOW.md's Step 2b gloss dropped its second conjunct — the extension test alone "
         "silences conventions that govern non-code files"
     )

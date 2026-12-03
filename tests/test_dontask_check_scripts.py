@@ -906,6 +906,11 @@ CHAINED_SITES = {
         '— <N> task(s)"',
         'python3 sysop/scripts/git_check.py head-is "<merge target>" && git commit -m "docs: '
         'consolidate documentation for <N> merged branches"',
+        # Step 7 under `direct` (Phase 497, `Q-057`): the check before the append, and the commit.
+        'python3 sysop/scripts/git_check.py head-is "<default branch>" && python3 '
+        'sysop/scripts/git_check.py tracked-clean',
+        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git commit -m "docs: '
+        'review-close friction capture" -- "<log path>"',
     ],
     # Step 1b's dirty-primary arm (Phase 470, `Q-747`): a person's tracked edits, on their answer.
     "review-close/steps/1b-dirty-primary.md": [
@@ -986,7 +991,7 @@ def _prepare_span() -> str:
     return span
 
 
-PREPARE_ARMS = ("prepare-resume", "2a-ignored-refs", "2b-large-diff", "2b-leak", "2b-no-conventions", "2b-twin-spawn",
+PREPARE_ARMS = ("prepare-resume", "2a-ignored-refs", "2b-leak", "2b-no-conventions", "2b-twin-spawn",
                 "3c-signals")
 
 #: A command that reaches another worktree's git the way `dontAsk` denies (Phase 421's probes).

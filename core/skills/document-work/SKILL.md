@@ -5,6 +5,8 @@ model: opus
 ---
 <!-- sysop:model-roles frontmatter=reasoning -->
 
+**In Codex:** read `.claude/skills/_shared/codex-lifecycle.md` before proceeding.
+
 The "I'm done" skill. Commits code changes, writes documentation to the right files, and prepares everything for `/review-close`.
 
 > **Helper names** referenced in this skill (e.g., `_sanitize_log`, `useAbortableFetch`, `getDisplayError`, `redact_api_keys`, `shared_cli.py`) are placeholders — substitute the equivalent helpers from your project's `convention_map.md`. Worked examples may also reference specific batch numbers, file paths, or env-var names from the originating project; treat those as illustrations, not literal requirements.

@@ -8,12 +8,42 @@ rules:
       upstream sources change.
     severity: WARNING
     languages: [typescript]
-    # Matches fetch() calls with a template literal argument that contains an
-    # interpolation ${$EXPR} where $EXPR is NOT already wrapped in
+    # Matches fetch() calls — bare, or through window., globalThis. or self.,
+    # with or without an options argument — whose template-literal URL
+    # contains an interpolation ${$EXPR} where $EXPR is NOT already wrapped in
     # encodeURIComponent(). Regex version (missing-encode-uri) flags any
     # fetch(`...`) including static template literals with no interpolation.
+    # A project's own fetch wrapper (useAbortableFetch and the like) is not
+    # matched: its name is the project's, not this rule's.
+    #
+    # An interpolation that OPENS the template is skipped when its text names
+    # a base URL — it contains url, base, origin, host, endpoint or server, in
+    # any case (`${BACKEND_URL}/api/...`, `${config.apiOrigin}/...`) —
+    # because encodeURIComponent would break a base URL. Any other opening
+    # interpolation (`${id}/items`) is judged, and so is every later one. The
+    # name test is a heuristic: a base URL held in some other name is
+    # flagged, and a path segment held in a base-like name is not. The skip
+    # is structural, not a regex over the template: metavariable-regex does
+    # not see a template literal's source text (in a probe, the bound text of
+    # `/api/a/${encodeURIComponent(id)}` read `/api/a/encodeURIComponent(id)`).
     patterns:
-      - pattern: "fetch(`...${$EXPR}...`)"
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: "$F(`...${$EXPR}...`)"
+                  - pattern: "$F(`...${$EXPR}...`, $OPTS)"
+              - pattern-not: "$F(`${$EXPR}...`)"
+              - pattern-not: "$F(`${$EXPR}...`, $OPTS)"
+          - patterns:
+              - pattern-either:
+                  - pattern: "$F(`${$EXPR}...`)"
+                  - pattern: "$F(`${$EXPR}...`, $OPTS)"
+              - metavariable-regex:
+                  metavariable: $EXPR
+                  regex: '^(?!.*(?i:url|base|origin|host|endpoint|server)).*$'
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(fetch|(window|globalThis|self)\??\.fetch)$
       - metavariable-pattern:
           metavariable: $EXPR
           patterns:

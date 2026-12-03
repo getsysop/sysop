@@ -14,7 +14,8 @@ The key is a sha256 over, in order:
                `origin/<default branch>` (`branch_base`); for `unpushed-main`, the merge-base
                with `origin/<default branch>`: the two ends of the diff basis
     sources    sha256 of what the agent can be handed: for `convention`, the whole of
-               `CLAUDE.md`, the section names given, and the convention map and its overlay
+               `CLAUDE.md`, the section names (given, or else derived by `convention_size.py`'s
+               `derive`, the set Step 2b hands the agent), and the convention map and its overlay
                (Step 2b's `TOTAL` 0 arm hands the map); for `security`, the security map and
                its overlay, and `security_map_filter.py` and `security_partition.py` beside
                this script, which cut the target's copy of them (`Q-666`). An absent file is hashed as absent. Whole files, not sections:
@@ -53,12 +54,15 @@ checkout either way):
         input moved after the lookup, so the agent reviewed other inputs), the spawn line names
         no effort, or the key could not be computed.
 
-`<section>` arguments are the `convention` gate's, the same set Step 2b step 1 measured, and
-the `security` gate takes none. `unpushed-main` names the unpushed-main group, so a branch of
+`<section>` arguments are the `convention` gate's and optional: with none, the set is the one
+`convention_size.py` derives from `CLAUDE.md`, which is what Step 2b passes. The `security`
+gate takes none. `unpushed-main` names the unpushed-main group, so a branch of
 that name is refused: its verdict and the group's would share one record.
 """
+import contextlib
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
@@ -66,6 +70,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from close_arms import Refuse, codex_hint, codex_source
 
 GATES = {"convention": "convention-gate", "security": "security-gate"}
 UNPUSHED = "unpushed-main"
@@ -81,10 +87,6 @@ SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 GIT_ENV = {k: v for k, v in os.environ.items()
            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
-
-
-class Refuse(Exception):
-    """Exit 2 with the message."""
 
 
 def utc() -> str:
@@ -185,8 +187,27 @@ def sources(gate: str, sections: list) -> str:
         cut = ",".join("absent" if d is None else sha256(d) for d in map(read_bytes, FILTER))
         return f"security:{hash_files(SOURCES['security'])}:{cut}"
     bad = [s for s in sections if not s.strip() or re.match(r"#+\s", s) or re.search(r"<[^<>]*>", s)]
-    if not sections or bad:
-        raise Refuse(f"pass each section's name as one argument, without its `## `: {bad or sections!r}")
+    if bad:
+        raise Refuse(f"pass each section's name as one argument, without its `## `, or none: {bad!r}")
+    if not sections:
+        # The set `convention_size.py` derives and hands the agent, by the same function. Imported
+        # here: it imports `security_map_filter`, which imports this module.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            # An older `convention_size.py` measures its arguments when imported: keep its
+            # output out of this script's.
+            with contextlib.redirect_stdout(io.StringIO()):
+                from convention_size import Unreadable, derive, load
+        except (ImportError, SystemExit) as e:
+            raise Refuse(f"convention_size.py beside this script is older than it ({e}): run "
+                         "`install.sh --update`") from e
+        path = top_level() / "CLAUDE.md"
+        try:
+            sections = derive(load(path))[0] if path.exists() else []
+        except Unreadable as e:
+            if isinstance(e.__cause__, UnicodeDecodeError):
+                raise Refuse(f"CLAUDE.md is not UTF-8 ({e.__cause__})") from e
+            raise Refuse(str(e)) from e
     names = sha256("\0".join(sections).encode())
     return f"convention:{names}:" + hash_files(SOURCES["convention"])
 
@@ -281,6 +302,10 @@ def record_path(gate: str, target: str) -> Path:
 
 
 def cmd_lookup(args: list) -> int:
+    source = codex_source()
+    if source:
+        print(f"MISS: Codex does not reuse Claude Code gate verdicts. {codex_hint(source)}")
+        return 3
     target, fields, _ = key_fields(args, with_echo=False)
     key = key_of(fields)
     if not fields["effort"]:
@@ -312,6 +337,9 @@ def cmd_lookup(args: list) -> int:
 
 
 def cmd_record(args: list) -> int:
+    source = codex_source()
+    if source:
+        raise Refuse(f"Codex cannot write Claude Code gate verdicts. {codex_hint(source)}")
     target, fields, (echo, given) = key_fields(args, with_echo=True)
     echo = echo.strip().lower()
     if not SHA.fullmatch(echo) or echo != fields["tip"]:

@@ -47,20 +47,19 @@ CLAIM_TASK = REPO_ROOT / "core/skills/claim-task/SKILL.md"
 def _measurement_command():
     """Step 1's conventions-threshold measurement, lifted out of the skill.
 
-    Since Phase 387 (`Q-409` P3) the fence runs `convention_size.py` with one argument
-    per section; it used to carry a heredoc whose `SECTIONS = [` list the runner edited.
-    Anchored on the invocation and its two section arguments, so rewording the
-    surrounding prose does not detach the guard from its subject. Returns the dedented
-    shell command, pointed at this tree's script.
+    Since Phase 387 (`Q-409` P3) the fence runs `convention_size.py`; it used to carry a
+    heredoc whose `SECTIONS = [` list the runner edited. Since Phase 504 (`Q-473`) it names
+    no section: the script derives the set. Anchored on the sentence before the fence and the
+    bare invocation, so rewording elsewhere does not detach the guard from its subject.
+    Returns the dedented shell command, pointed at this tree's script.
     """
     text = text_of(REVIEW_CLOSE)
     m = re.search(
-        r"```bash\n(   # Measure the WIDENED set.*?\n)   ```", text, re.S,
+        r"Measure it, do not estimate it\..*?```bash\n(.*?\n)   ```", text, re.S,
     )
-    assert m, "step 1's widened-set measurement fence is gone"
+    assert m, "step 1's measurement fence is gone"
     body = textwrap.dedent(m.group(1))
-    inv = 'python3 sysop/scripts/convention_size.py "Prevention Conventions" "Testing Patterns"'
-    assert inv in body, body
+    assert body.strip() == "python3 sysop/scripts/convention_size.py", body
     scripts = Path(__file__).resolve().parents[1] / "core" / "companion" / "scripts"
     return body.replace("python3 sysop/scripts/", f"python3 {scripts}/")
 
@@ -76,60 +75,60 @@ def _run_measure(tmp_path, claude_md):
 def test_the_measurement_counts_every_convention_section_not_just_the_first(tmp_path):
     """The defect, expressed as arithmetic.
 
-    Two rule-bearing sections with distinguishable sizes and a decoy `##
-    Architecture` between them. A command that measures `## Prevention
-    Conventions` alone reports the first number; the widened one reports the sum
-    and must not swallow the decoy.
+    Two rule-bearing sections § 6.1 names, a consumer's own section § 6.1 does not
+    (`Q-473`: the one the two-name set never handed the gate), and a decoy `##
+    Architecture` between them. The derived set is the three, and the decoy is printed
+    as excluded rather than counted.
     """
-    pc = "x" * 500
-    tp = "y" * 300
-    arch = "z" * 900
+    pc, tp, own, arch = "x" * 500, "y" * 300, "w" * 200, "z" * 900
     doc = (
         "# CLAUDE.md\n\n"
         f"## Prevention Conventions\n\n{pc}\n\n"
         f"## Architecture\n\n{arch}\n\n"
-        f"## Testing Patterns\n\n{tp}\n"
+        f"## Testing Patterns\n\n{tp}\n\n"
+        f"## Evidence rules\n\n{own}\n"
     )
     out = _run_measure(tmp_path, doc)
     nums = [int(n) for n in re.findall(r"^\s*(\d+)", out, re.M)]
-    assert len(nums) == 3, out                       # two sections + TOTAL
-    per_section, total = nums[:2], nums[2]
+    assert len(nums) == 4, out                       # three sections + TOTAL
+    per_section, total = nums[:3], nums[3]
     assert total == sum(per_section), out
-    assert total > 500 + 300, out                    # both bodies counted
-    # The decoy is descriptive, not rule-bearing, and must not be in the paste.
-    assert total < 500 + 300 + 900, (
-        f"`## Architecture` was counted -- the set must be the rule-bearing "
-        f"sections, not every section\n{out}"
+    assert total > 500 + 300 + 200, out              # every kept body counted
+    assert total < 500 + 300 + 200 + 900, (
+        f"`## Architecture` was counted -- § 6.1 names it as describing the project\n{out}"
     )
-    assert "## Testing Patterns" in out, out
+    assert "## Testing Patterns" in out and "## Evidence rules" in out, out
+    assert re.search(r"^EXCLUDED  ## Architecture ", out, re.M), out
 
 
-def test_an_absent_section_contributes_zero_rather_than_crashing(tmp_path):
-    """A consumer with no `## Testing Patterns` has no testing conventions to
-    route against, which is not the same as a broken read. The command must say
-    `(absent)` and keep going -- a crash here would strand the close at step 1."""
-    doc = "# CLAUDE.md\n\n## Prevention Conventions\n\n" + "x" * 400 + "\n"
+def test_a_file_of_descriptive_sections_alone_measures_zero_and_exits_0(tmp_path):
+    """A project whose `CLAUDE.md` holds only sections § 6.1 names as descriptive keeps
+    its rules in the convention map. The command must print a `TOTAL` of 0 and exit 0, so
+    the close reaches the zero-total arm instead of stopping at step 1."""
+    doc = "# CLAUDE.md\n\n## Commands\n\nmake\n\n## Task Workflow (pointer)\n\nsee it\n"
     out = _run_measure(tmp_path, doc)
-    assert "(absent)" in out, out
-    nums = [int(n) for n in re.findall(r"^\s*(\d+)", out, re.M)]
-    assert nums[-1] == nums[0], out                  # TOTAL == the one section
-    assert nums[1] == 0, out
+    assert out.splitlines()[-1].split() == ["0", "TOTAL"], out
+    assert out.count("EXCLUDED  ") == 2, out
 
 
 def test_the_paste_and_the_prompt_agree_on_the_widened_set():
     """`Q-342`'s actual failure was a DISAGREEMENT between what step 1 measured,
     what it wrote, and what the prompt told the agent it had. All three move
-    together or the guard is worthless."""
+    together or the guard is worthless. Since `Q-473` one program does all three."""
     text = text_of(REVIEW_CLOSE)
     assert carries(text, "not `## Prevention Conventions` alone")
     # The prompt block is no longer named after one section...
     assert "     ## Project conventions\n" in text
-    # ...and the write-once arm writes the whole set, not "the section".
-    assert "write **every section in the set, verbatim" in text
+    # ...it names the set the measurement printed...
+    assert "Your authority is these CLAUDE.md sections: <every `## <name>` step 1's\n     measurement printed" in text
+    # ...and the write-once arm has the script cut the set, never a hand copy.
+    assert "python3 sysop/scripts/convention_size.py --write sysop/runtime/2b-conventions.md" in text
+    assert "with the `Write` tool" not in text[text.index("**For each remaining target:**"):text.index("3b. **Spawn the security twin")]
     # The reviewer is told there is more than one and that any of them binds.
     assert "there is more than one, and a rule in\n     any of them binds" in text
     # Refusal of the filing's own preferred option is recorded, not silent.
-    assert "option (c)" in text and "refused here" in text
+    ref = text_of(REVIEW_CLOSE.with_name("REFERENCE.md"))
+    assert "Still refused: moving `## Testing Patterns` under `## Prevention Conventions`" in ref
 
 
 def test_the_security_twin_is_a_second_fleet_with_its_own_gate():

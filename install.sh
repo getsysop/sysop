@@ -90,7 +90,7 @@ LOOP_EXCLUDE_SKILLS="intake add-task claim-task auto-build auto-fix auto-judge n
 # _shared/ partials NOT in the five loop skills' closure (leg-1 audit). Kept:
 # adversarial-review, permission-guard, promotion-write-target, test-assessment-rubric,
 # fanout-evidence (Phase 138), upstream-repo (Phase 147).
-LOOP_EXCLUDE_SHARED="decomposition-rubric guided-mode main-push-guard plan-review-preference ui-verify"
+LOOP_EXCLUDE_SHARED="codex-lifecycle decomposition-rubric guided-mode main-push-guard plan-review-preference ui-verify"
 # Companion scripts excluded from loop mode (lifecycle-coupled). Kept: run_checks*
 # (+ run_checks/ dir), _log.py, review_index.py, archive_review_tasks.py and the
 # _tracker_lock.py it imports,
@@ -99,7 +99,7 @@ LOOP_EXCLUDE_SHARED="decomposition-rubric guided-mode main-push-guard plan-revie
 # _git_lib.sh (Phase 368, `Q-376`: the pre-merge-commit hook, armed in both
 # modes, sources it to resolve the protected branch) and default_branch.sh (the
 # command that hook's fallback warning tells the operator to run).
-LOOP_EXCLUDE_SCRIPTS="backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py feature_branch.py convention_size.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py _closed_tasks.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_check.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
+LOOP_EXCLUDE_SCRIPTS="backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py codex_lifecycle.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py feature_branch.py convention_size.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py _closed_tasks.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_check.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
 # `Q-671`: set when `--update --mode loop` runs over a full install's lock. The
 # sweep then removes the lifecycle paths (they leave MANAGED_PATHS), and
 # install_permissions strips the full-only allow rules and Sysop's hooks, since
@@ -132,11 +132,13 @@ SYSOP_SRC_CLONE=""
 # installs the same two skill dirs at the same paths, so splitting on mode would
 # buy nothing.
 #
-# Default on; --no-codex-links opts out and the choice is PERSISTED in the lock
-# (codex_links), so the documented one-line `sysop/scripts/sysop-update.sh`
-# honors a prior opt-out without retyping the flag. CODEX_LINKS_PROVIDED
+# Opt-in (Phase 511; on by default from Phase 142): --codex-links turns them on
+# and the choice is PERSISTED in the lock (codex_links), so the documented
+# one-line `sysop/scripts/sysop-update.sh` honors it without retyping the flag.
+# A recorded boolean keeps the choice. With no recorded choice, an existing
+# Sysop review link keeps the links on. CODEX_LINKS_PROVIDED
 # distinguishes "a flag was given this run" from "inherit the lock".
-CODEX_LINKS=1
+CODEX_LINKS=0
 CODEX_LINKS_PROVIDED=0
 # Set by preflight_codex_links when the capability probe fails: link CREATION is
 # disabled for this run, but links that already exist and are still ours stay
@@ -146,10 +148,34 @@ CODEX_LINKS_PROVIDED=0
 CODEX_LINKS_CREATE_DISABLED=0
 # Target-local probe dir; cleaned inline and by the EXIT trap.
 CODEX_PROBE_TMP=""
-# The skills exposed natively. Deliberately just the two review skills: the other
-# loop-mode skills have no Codex activation/runtime evidence, and adding one is a
-# separate decision, not a default.
+# --codex-links registers the review skills. The full-mode preview adds the lifecycle skills.
 CODEX_SKILLS=(codebase-review security-audit)
+CODEX_LIFECYCLE_SKILLS=(next-task claim-task document-work review-close)
+CODEX_LIFECYCLE=0
+CODEX_LIFECYCLE_PROVIDED=0
+
+# Google Antigravity CLI (`agy`) integration. Emits/merges:
+#   - AGENTS.md (minimal `@[CLAUDE.md](CLAUDE.md)` bridge when absent; never
+#     overwrites a consumer-authored AGENTS.md)
+#   - .agents/skills.json (points Antigravity at `.claude/skills`, excluding
+#     `_shared`, so every installed skill is discovered with zero duplicated
+#     SKILL.md files and stays in sync across loop/full mode switches; added
+#     only when no `.claude/skills` entry exists, and an existing one is left
+#     as it is)
+#
+# Opt-in (Phase 511; on by default from Phase 506): --antigravity turns it on and
+# the choice is PERSISTED in the lock (antigravity), mirroring CODEX_LINKS above:
+# a recorded boolean keeps the choice. With no recorded choice,
+# _resolve_setup_choices checks for evidence of an existing Sysop setup.
+ANTIGRAVITY=0
+ANTIGRAVITY_PROVIDED=0
+ANTIGRAVITY_AGENTS_MD_MARKER="<!-- sysop:managed:agents-md -->"
+# Who owns .agents/skills.json (see the Antigravity section): read from the lock
+# before the run (PRIOR), and recorded for the lock this run writes (OWN).
+AGY_MANIFEST_PRIOR=""
+AGY_MANIFEST_OWN=""
+AGY_AGENTS_MD_DONE=0
+AGY_SKILLS_JSON_DONE=0
 
 # Location of the install manifest, relative to <target>.
 LOCK_REL=".claude/sysop.lock"
@@ -349,15 +375,30 @@ Options:
                         --update: skip the pre-update snapshot step (overwrite directly).
   --no-arm-hooks        Don't copy hook templates into .git/hooks/. (Templates still land
                         in <target>/sysop/scripts/hooks/; run sysop/scripts/install_hooks.sh later.)
-  --no-codex-links      Skip the two .agents/skills/ symlinks that register the review
-                        skills natively with the Codex CLI. They are created by default
-                        in both modes (they point at .claude/skills/, so there are no
-                        duplicated files). The choice is RECORDED IN THE LOCK, so a later
-                        plain `sysop/scripts/sysop-update.sh` honors it without the flag.
-                        Use --codex-links to turn them back on. If a path already exists
-                        there and isn't ours, the install stops rather than clobber it.
-  --codex-links         Re-enable the Codex skill links after a prior --no-codex-links
-                        (the links reappear on the next install/update).
+  --codex-links         Create the two .agents/skills/ symlinks that register the review
+                        skills natively with the Codex CLI, in either mode (they point at
+                        .claude/skills/, so there are no duplicated files). Off unless
+                        asked for. The choice is RECORDED IN THE LOCK, so a later plain
+                        `sysop/scripts/sysop-update.sh` honors it without the flag; an
+                        install whose lock already records them keeps them. If a path
+                        already exists there and isn't ours, the install stops rather
+                        than clobber it.
+  --no-codex-links      Turn the Codex skill links off; links still exactly Sysop's are
+                        removed on that run (under --adopt, by the next --update).
+                        This also skips any opted-in lifecycle links.
+  --antigravity         Set up Antigravity CLI (`agy`): the AGENTS.md bridge and the
+                        .agents/skills.json discovery manifest, in either mode (never
+                        overwriting a consumer-authored AGENTS.md or consumer skills.json
+                        fields). Off unless asked for. The choice is RECORDED IN THE LOCK,
+                        so a later plain `sysop/scripts/sysop-update.sh` honors it without
+                        the flag.
+  --no-antigravity      Turn Antigravity setup off; removes only what Sysop added, as the
+                        lock records it (under --adopt, on the next --update).
+  --codex-lifecycle     Preview the attended Codex lifecycle in full mode. Register
+                        next-task, claim-task, document-work and review-close. This also
+                        turns on the review links unless --no-codex-links is given.
+                        The lock remembers the choice; loop mode suspends the links.
+  --no-codex-lifecycle  Disable the preview links. Keep the two review links if they are on.
   --update              Upgrade a tracked install. Reads .claude/sysop.lock, snapshots
                         any dirty managed paths into a commit (so the user can git-diff
                         against it later), overwrites managed files with this checkout's
@@ -482,6 +523,10 @@ while [[ $# -gt 0 ]]; do
                    shift 2 ;;
     --no-codex-links) CODEX_LINKS=0; CODEX_LINKS_PROVIDED=1; shift ;;
     --codex-links)    CODEX_LINKS=1; CODEX_LINKS_PROVIDED=1; shift ;;
+    --codex-lifecycle) CODEX_LIFECYCLE=1; CODEX_LIFECYCLE_PROVIDED=1; shift ;;
+    --no-codex-lifecycle) CODEX_LIFECYCLE=0; CODEX_LIFECYCLE_PROVIDED=1; shift ;;
+    --no-antigravity) ANTIGRAVITY=0; ANTIGRAVITY_PROVIDED=1; shift ;;
+    --antigravity)    ANTIGRAVITY=1; ANTIGRAVITY_PROVIDED=1; shift ;;
     -y|--yes)      ASSUME_YES=1; shift ;;
     --packs)       PACKS_ARG="${2:-}"; PACKS_PROVIDED=1; shift 2 ;;
     --packs=*)     PACKS_ARG="${1#--packs=}"; PACKS_PROVIDED=1; shift ;;
@@ -1406,9 +1451,11 @@ probe_source_tree_state() {
 }
 
 # Read a top-level field from the target lock file. Echoes empty on miss.
-# Usage: lock_field <key>
+# Usage: lock_field <key> [list member]. A membership query returns
+# True/False for a readable lock, or empty for an absent or malformed lock.
+# lock_field --unlisted <key> <paths...> prints only the given paths missing
+# from a readable list field. Setup has already diagnosed a malformed lock.
 lock_field() {
-  local key="$1"
   local lock_path="$TARGET/$LOCK_REL"
   [[ -f "$lock_path" ]] || return 0
   # Phase 148: a truncated or hand-mangled lock used to abort the whole install
@@ -1429,24 +1476,39 @@ lock_field() {
   # read failure refuses HERE -- which is also what stops `write_lock_file`'s
   # later refusal from leaving a half-applied install behind it.
   local rc=0
-  python3 - "$lock_path" "$key" <<'LOCKPY' || rc=$?
+  python3 - "$lock_path" "$@" <<'LOCKPY' || rc=$?
 import json, sys
+unlisted = sys.argv[2] == "--unlisted"
 try:
     with open(sys.argv[1]) as f:
         data = json.load(f)
 except FileNotFoundError:
     raise SystemExit(0)
 except ValueError:
-    print(f"lock: {sys.argv[1]} is malformed - treating it as absent", file=sys.stderr)
+    if not unlisted:
+        print(f"lock: {sys.argv[1]} is malformed - treating it as absent", file=sys.stderr)
     raise SystemExit(0)
 except OSError as exc:
     print(f"lock: cannot read {sys.argv[1]}: {exc}", file=sys.stderr)
     raise SystemExit(3)
 if not isinstance(data, dict):
-    print(f"lock: {sys.argv[1]} is not a JSON object — treating it as absent",
-          file=sys.stderr)
+    if not unlisted:
+        print(f"lock: {sys.argv[1]} is not a JSON object — treating it as absent",
+              file=sys.stderr)
+    raise SystemExit(0)
+if unlisted:
+    paths = data.get(sys.argv[3])
+    for path in sys.argv[4:]:
+        if not isinstance(paths, list) or path not in paths:
+            print(path)
     raise SystemExit(0)
 val = data.get(sys.argv[2])
+if len(sys.argv) == 4:
+    val = isinstance(val, list) and sys.argv[3] in val
+elif sys.argv[2] == "codex_lifecycle":
+    # This opt-in is stored only when true. An empty result is reserved for
+    # an absent or malformed lock, where the installer consults the links.
+    val = val is True
 if val is None:
     pass
 elif isinstance(val, list):
@@ -1536,10 +1598,13 @@ write_lock_file() {
   if (( ${#MANAGED_PATHS[@]} > 0 )); then
     paths_nl="$(printf '%s\n' "${MANAGED_PATHS[@]}")"
   fi
-  # Phase 142: persist the Codex-links choice so a --no-codex-links opt-out
-  # survives into the plain one-line `sysop-update.sh` (no retyped flag).
+  # Phase 142: persist the Codex-links and Antigravity choices so the plain
+  # one-line `sysop-update.sh` honors them with no retyped flag. Both are written
+  # every run, true or false: since Phase 511 a missing field reads as off.
   local codex_links_json="true"
   [[ "$CODEX_LINKS" -eq 1 ]] || codex_links_json="false"
+  local antigravity_json="true"
+  [[ "$ANTIGRAVITY" -eq 1 ]] || antigravity_json="false"
 
   # Phase 306 (`Q-539`): written ONLY when true, never as an explicit false.
   # Phase 148's contract is that a no-op re-install leaves a clean consumer tree
@@ -1552,6 +1617,9 @@ write_lock_file() {
 
   SYSOP_SOURCE_DIRTY="$source_dirty_json" \
   SYSOP_CODEX_LINKS="$codex_links_json" \
+  SYSOP_CODEX_LIFECYCLE="$CODEX_LIFECYCLE" \
+  SYSOP_ANTIGRAVITY="$antigravity_json" \
+  SYSOP_AGY_MANIFEST="$AGY_MANIFEST_OWN" \
   SYSOP_LOCK_PATH="$lock_path" \
   SYSOP_LOCK_VERSION="$LOCK_VERSION" \
   SYSOP_COMMIT="$commit" \
@@ -1571,11 +1639,23 @@ data = {
     "sysop_commit": os.environ["SYSOP_COMMIT"],
     "packs": packs,
     "mode": os.environ.get("SYSOP_MODE", "full"),
-    "codex_links": os.environ.get("SYSOP_CODEX_LINKS", "true") == "true",
+    "codex_links": os.environ.get("SYSOP_CODEX_LINKS", "false") == "true",
+    **({"codex_lifecycle": True} if os.environ.get("SYSOP_CODEX_LIFECYCLE") == "1" else {}),
+    "antigravity": os.environ.get("SYSOP_ANTIGRAVITY", "false") == "true",
     "installed_at": os.environ["SYSOP_INSTALLED_AT"],
     "updated_at": os.environ["SYSOP_UPDATED_AT"],
     "managed_paths": managed,
 }
+
+# Who owns .agents/skills.json: `created` or `entry`, written only when Sysop owns
+# something there, so an install that added nothing keeps the key out of the lock.
+_agy_manifest = os.environ.get("SYSOP_AGY_MANIFEST", "")
+if _agy_manifest in ("created", "entry"):
+    data = {
+        **{k: v for k, v in data.items() if k not in ("installed_at", "updated_at", "managed_paths")},
+        "antigravity_manifest": _agy_manifest,
+        **{k: data[k] for k in ("installed_at", "updated_at", "managed_paths")},
+    }
 
 # Phase 306 (`Q-539`): exception marker, present only when the source tree was
 # dirty. Inserted before `managed_paths` so the human-readable head of the lock
@@ -1893,7 +1973,7 @@ detect_committed_divergence() {
   local shadow="$1"; shift
   local mp consumer_content shadow_content added removed
   for mp in "$@"; do
-    [[ "$mp" == ".claude/settings.json" ]] && continue
+    [[ "$mp" == ".claude/settings.json" || "$mp" == ".agents/skills.json" || "$mp" == "AGENTS.md" ]] && continue
     # If the managed path isn't tracked in HEAD, skip (it's a fresh add the
     # consumer hasn't committed yet — Phase 7 snapshot handles uncommitted).
     if ! git -C "$TARGET" cat-file -e "HEAD:./$mp" 2>/dev/null; then
@@ -2784,14 +2864,71 @@ install_skills() {
 _codex_link_want() { printf '../../.claude/skills/%s' "$1"; }
 _codex_link_rel()  { printf '.agents/skills/%s' "$1"; }
 
+_codex_lifecycle_active() {
+  [[ "$CODEX_LINKS" -eq 1 && "$CODEX_LIFECYCLE" -eq 1 && "$INSTALL_MODE" == full ]]
+}
+
+_codex_link_selection() {
+  printf '%s\n' "${CODEX_SKILLS[@]}"
+  if _codex_lifecycle_active; then
+    printf '%s\n' "${CODEX_LIFECYCLE_SKILLS[@]}"
+  fi
+}
+
+# A re-adopt preserves the choice carried by the old lock, like the review links.
+# --codex-lifecycle given this run also turns the review links on, since its skills
+# register beside them; a --no-codex-links on the same run wins and leaves both off.
+# Recovery from a lifecycle link also restores the review links if neither the
+# command line nor the lock supplied a links choice.
+_load_codex_lifecycle_choice() {
+  local links_choice="$1"
+  if [[ "$CODEX_LIFECYCLE_PROVIDED" -eq 0 ]]; then
+    local choice name
+    choice="$(lock_field codex_lifecycle)"
+    case "$choice" in
+      True) CODEX_LIFECYCLE=1 ;;
+      "") for name in "${CODEX_LIFECYCLE_SKILLS[@]}"; do
+            if _codex_link_is_ours "$(_codex_link_rel "$name")"; then
+              CODEX_LIFECYCLE=1
+              if [[ "$CODEX_LINKS" -eq 1 ]]; then
+                note "a Sysop lifecycle link is present, so the lifecycle stays on"
+              elif [[ "$CODEX_LINKS_PROVIDED" -eq 0 && "$links_choice" != False && "$links_choice" != false ]]; then
+                CODEX_LINKS=1
+                note "a Sysop lifecycle link is present; turning on the review links too"
+              fi
+              break
+            fi
+          done ;;
+    esac
+  fi
+  if [[ "$CODEX_LIFECYCLE_PROVIDED" -eq 1 && "$CODEX_LIFECYCLE" -eq 1 && "$CODEX_LINKS_PROVIDED" -eq 0 ]]; then
+    CODEX_LINKS=1
+  fi
+  if [[ "$CODEX_LIFECYCLE" -eq 1 && "$CODEX_LINKS" -eq 0 ]]; then
+    note "the Codex lifecycle is recorded but its links are off"
+  fi
+}
+
+# Check both physical parents, even when one is a valid consumer symlink.
+_codex_link_parents_inside() {
+  local parent physical
+  for parent in .agents .agents/skills; do
+    [[ -e "$TARGET/$parent" || -L "$TARGET/$parent" ]] || continue
+    physical="$(cd -P -- "$TARGET/$parent" 2>/dev/null && pwd)" || return 1
+    [[ "$physical" == "$TARGET"/* ]] || return 1
+  done
+}
+
 # 0 = the entry at <target>/$1 is exactly Sysop's link. Non-zero for absent,
 # foreign symlink, file, or directory.
 _codex_link_is_ours() {
   local relp="$1" name want
   name="${relp#.agents/skills/}"
   want="$(_codex_link_want "$name")"
+  _codex_link_parents_inside || return 1
   [[ -L "$TARGET/$relp" ]] || return 1
-  [[ "$(readlink "$TARGET/$relp" 2>/dev/null || true)" == "$want" ]]
+  # Keep trailing newlines in a consumer's target through command substitution.
+  [[ "$(readlink -n "$TARGET/$relp" 2>/dev/null && printf .)" == "$want." ]]
 }
 
 # Sweep guard for the .agents/ namespace. Returns 0 ("leave it alone") for
@@ -2809,6 +2946,12 @@ _codex_link_not_ours() {
   local relp="$1" name
   # Outside .agents/ entirely — not our namespace, normal sweep rules apply.
   [[ "$relp" == .agents/* ]] || return 1
+  # Antigravity-managed manifest under .agents/ — sweep only when the file holds
+  # exclusively Sysop's exact default entry.
+  if [[ "$relp" == ".agents/skills.json" ]]; then
+    _agy_skills_json_is_ours_only && return 1
+    return 0
+  fi
   name="${relp#.agents/skills/}"
   # Anything that is not exactly a depth-1 .agents/skills/<name> entry — a path
   # through a link, `.agents/skills` itself, `.agents/anything-else` — is not
@@ -2902,6 +3045,36 @@ ensure_relative_symlink() {
 }
 
 install_codex_links() {
+  local name relp unlisted why explicit_opt_out=0
+  # With a readable lock, an exact link outside managed_paths belongs to
+  # the consumer unless this run explicitly disables either set of links.
+  if ! _codex_lifecycle_active; then
+    if [[ ( "$CODEX_LIFECYCLE_PROVIDED" -eq 1 && "$CODEX_LIFECYCLE" -eq 0 ) ||
+          ( "$CODEX_LINKS_PROVIDED" -eq 1 && "$CODEX_LINKS" -eq 0 ) ]]; then
+      explicit_opt_out=1
+    fi
+    if [[ "$CODEX_LIFECYCLE" -eq 1 && "$CODEX_LINKS" -eq 1 ]]; then
+      why="Codex lifecycle suspended in loop mode"
+    else
+      why="Codex lifecycle off"
+    fi
+    for name in "${CODEX_LIFECYCLE_SKILLS[@]}"; do
+      relp="$(_codex_link_rel "$name")"
+      _codex_link_is_ours "$relp" || continue
+      if [[ "$explicit_opt_out" -eq 0 ]]; then
+        if [[ -z "${unlisted+x}" ]]; then
+          unlisted="$(lock_field --unlisted managed_paths "${CODEX_LIFECYCLE_SKILLS[@]/#/.agents/skills/}")" || exit "$?"
+        fi
+        [[ $'\n'"$unlisted"$'\n' != *$'\n'"$relp"$'\n'* ]] || continue
+      fi
+      if [[ "$ADOPT_MODE" -eq 1 ]]; then
+        record_managed_path "$TARGET/$relp"
+      elif [[ "$DRY_RUN" -eq 0 ]]; then
+        note "remove: $relp ($why)"
+        git -C "$TARGET" rm -f --quiet -- "$relp" 2>/dev/null || rm -f -- "$TARGET/$relp"
+      fi
+    done
+  fi
   if [[ "$CODEX_LINKS" -eq 0 ]]; then
     # Opt-out on a tree that still carries the links. Under --update the
     # obsolete-path sweep owns this (it has the old lock to diff against), but a
@@ -2909,6 +3082,16 @@ install_codex_links() {
     # sit on disk forever, dropped from managed_paths yet still registering with
     # Codex: exactly the state the consumer opted out of, now unmanaged.
     # Guarded by raw target, so only ever our own link is removed.
+    # --adopt removes nothing: it keeps Sysop's own links in the lock, so the next
+    # --update's sweep removes them rather than leaving them unmanaged.
+    if [[ "$ADOPT_MODE" -eq 1 ]]; then
+      local _an
+      for _an in "${CODEX_SKILLS[@]}"; do
+        _codex_link_is_ours "$(_codex_link_rel "$_an")" \
+          && record_managed_path "$TARGET/$(_codex_link_rel "$_an")"
+      done
+      return 0
+    fi
     if [[ "$DRY_RUN" -eq 0 ]] && [[ "$UPDATE_MODE" -eq 0 ]]; then
       local _n _relp _removed=0
       for _n in "${CODEX_SKILLS[@]}"; do
@@ -2924,18 +3107,22 @@ install_codex_links() {
     return 0
   fi
   hdr "codex skill links"
-  local name
-  for name in "${CODEX_SKILLS[@]}"; do
+  if [[ "$CODEX_LIFECYCLE" -eq 1 && "$INSTALL_MODE" == loop ]]; then
+    note "Codex lifecycle links are suspended in loop mode; the lock keeps your choice."
+  fi
+  local count=0
+  while IFS= read -r name; do
     ensure_relative_symlink "$name"
-  done
+    count=$((count + 1))
+  done < <(_codex_link_selection)
   if [[ "$DRY_RUN" -eq 0 ]] && [[ "$CODEX_LINKS_CREATE_DISABLED" -eq 1 ]]; then
     record "Codex: skipped (no symlink support — see docs/install-and-update.md § Codex)"
   elif [[ "$DRY_RUN" -eq 1 ]]; then
     # The house dry-run annotation: the capability probe is apply-time, so this
-    # is a plan, not an outcome — both links may still be skipped at apply time.
-    record "Codex: ${#CODEX_SKILLS[@]} native skill links (.agents/skills/) (planned; probed at apply time)"
+    # is a plan, not an outcome — new links may still be skipped at apply time.
+    record "Codex: $count native skill links (.agents/skills/) (planned; probed at apply time)"
   else
-    record "Codex: ${#CODEX_SKILLS[@]} native skill links (.agents/skills/)"
+    record "Codex: $count native skill links (.agents/skills/)"
   fi
 }
 
@@ -2967,6 +3154,10 @@ preflight_codex_links() {
       exit 1
     fi
   done
+  if ! _codex_link_parents_inside; then
+    err ".agents or .agents/skills resolves outside the target. Move it or re-run with --no-codex-links."
+    exit 1
+  fi
   # Writability of the deepest existing ancestor — a read-only or 555 parent
   # is the other way `ln` dies mid-pipeline.
   local anchor="$TARGET"
@@ -2987,12 +3178,12 @@ preflight_codex_links() {
   # workflow while a skipped install still claims Sysop is set up — the silent-
   # divergence shape the fan-out and pre-scan work exists to kill. The consumer
   # must acknowledge it, not discover it later.
-  for name in "${CODEX_SKILLS[@]}"; do
+  while IFS= read -r name; do
     relp="$(_codex_link_rel "$name")"
     _codex_link_is_ours "$relp" && continue          # already ours
     [[ -L "$TARGET/$relp" || -e "$TARGET/$relp" ]] || continue   # absent
     err "$relp already exists and isn't Sysop's link."
-    err "  Sysop registers its two review skills for Codex by linking:"
+    err "  Sysop registers this skill for Codex by linking:"
     err "    $relp → $(_codex_link_want "$name")"
     err "  Leaving your entry in place would route ordinary Codex requests to it"
     err "  while this install reported success. Pick one:"
@@ -3000,7 +3191,7 @@ preflight_codex_links() {
     err "    • re-run with --no-codex-links (recorded in the lock, so you only"
     err "      say it once — future sysop-update.sh runs honor it)."
     exit 1
-  done
+  done < <(_codex_link_selection)
 
 }
 
@@ -3015,9 +3206,9 @@ probe_codex_link_capability() {
   [[ "$CODEX_LINKS" -eq 1 ]] || return 0
   [[ "$DRY_RUN" -eq 1 ]] && return 0
   local name need=0
-  for name in "${CODEX_SKILLS[@]}"; do
+  while IFS= read -r name; do
     _codex_link_is_ours "$(_codex_link_rel "$name")" || { need=1; break; }
-  done
+  done < <(_codex_link_selection)
   (( need == 1 )) || return 0
 
   # Target-local so the probe tests the CONSUMER's filesystem (the WSL / /mnt/c /
@@ -3049,18 +3240,432 @@ probe_codex_link_capability() {
     (( probe_ok == 1 )) || CODEX_LINKS_CREATE_DISABLED=1
   fi
 
-  # Warn loudly and keep going. A default-on garnish must not brick an install on
+  # Warn loudly and keep going. An optional garnish must not brick an install on
   # a filesystem that can't symlink — but it must never be silent either.
   if [[ "$CODEX_LINKS_CREATE_DISABLED" -eq 1 ]]; then
     hdr "⚠  Codex skill links skipped"
-    note "this filesystem rejected a relative directory symlink, so the two"
+    note "this filesystem rejected a relative directory symlink, so the"
     note "  .agents/skills/ entries can't be created here."
-    note "What is lost: native Codex discovery of the two review skills (and"
-    note "  their \$codebase-review / \$security-audit selectors). The rest of the"
-    note "  install is unaffected, and Claude Code reads .claude/skills/ directly."
-    note "Because .agents/ was NOT created, drop it from the documented install"
-    note "  commit line — 'git add .agents/' fails on a path that doesn't exist."
+    note "What is lost: native Codex discovery for the links that are missing."
+    note "  The rest of the install is unaffected; Claude Code reads .claude/skills/ directly."
+    if [[ "$ANTIGRAVITY" -eq 0 && ! -e "$TARGET/.agents" ]]; then
+      note "Because .agents/ was NOT created, the documented install commit line's own"
+      note "  'git add .agents/' fails harmlessly; keep .agents/ out of any combined 'git add'."
+    fi
     note "Manual alternative: the AGENTS.md recipe in docs/install-and-update.md § Codex"
+  fi
+}
+
+# ─── Google Antigravity CLI (`agy`) integration ───
+# Bridges Sysop rules (`AGENTS.md`) and skill discovery (`.agents/skills.json`)
+# for Antigravity without clobbering consumer-authored files or conflicting with
+# Codex's `.agents/skills/*` links.
+#
+# Who owns the manifest is recorded, never inferred from its content: the lock's
+# `antigravity_manifest` is `created` when Sysop wrote the file, `entry` when it
+# added its entry to a file the consumer already had, and absent when it added
+# nothing (the consumer already had a `.claude/skills` entry). A consumer's own
+# `{}` or own copy of Sysop's entry is byte-identical to what Sysop writes, so
+# content alone cannot tell the opt-out what it may delete or strip.
+
+_agy_agents_md_is_ours() {
+  local dst="$TARGET/AGENTS.md"
+  [[ -f "$dst" && ! -L "$dst" ]] || return 1
+  printf '%s\n@[CLAUDE.md](CLAUDE.md)\n' "$ANTIGRAVITY_AGENTS_MD_MARKER" | cmp -s - "$dst"
+}
+
+# 0 when `.agents` is absent (Sysop would create it here) or resolves inside the
+# target; 1 when it resolves outside it through a symlink, or cannot be resolved.
+_agy_agents_dir_inside() {
+  [[ -e "$TARGET/.agents" || -L "$TARGET/.agents" ]] || return 0
+  local phys tphys
+  phys="$(cd -P -- "$TARGET/.agents" 2>/dev/null && pwd)" || return 1
+  tphys="$(cd -P -- "$TARGET" && pwd)"
+  [[ -n "$phys" && "$phys" == "$tphys"/* ]]
+}
+
+# 0 when the manifest is a regular file Sysop may write: not a symlink, and in an
+# `.agents` that resolves inside the target.
+_agy_skills_json_writable_here() {
+  [[ ! -L "$TARGET/.agents/skills.json" ]] && _agy_agents_dir_inside
+}
+
+# 0 only for a file Sysop created that still holds exactly Sysop's entry.
+_agy_skills_json_is_ours_only() {
+  local dst="$TARGET/.agents/skills.json"
+  [[ "$AGY_MANIFEST_PRIOR" == "created" ]] || return 1
+  [[ -f "$dst" ]] && _agy_skills_json_writable_here || return 1
+  python3 - "$dst" <<'AGYSKPY'
+import json, sys
+# RecursionError: nesting json.load cannot decode (about 1,000 deep on Python 3.9).
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        data = json.load(f)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(1)
+expected = {"entries": [{"path": ".claude/skills", "exclude": ["_shared"]}]}
+raise SystemExit(0 if data == expected else 1)
+AGYSKPY
+}
+
+# Pre-mutation preflight (pinned right after preflight_codex_links in main()).
+# Ensures `.agents` is not a regular file and its parent is writable, and that a
+# manifest Sysop would write is a JSON object (with list `entries` if set) and
+# writable when the merge would change it, so the install never aborts
+# mid-pipeline after partial writes or a pre-update snapshot. A manifest Sysop
+# will not write (a symlink, or under an `.agents` outside the target) is skipped.
+preflight_antigravity() {
+  # `shape`: --adopt writes nothing, so it checks only what the merge cannot read,
+  # not what it could not write.
+  local mode="${1:-}"
+  [[ "$ANTIGRAVITY" -eq 1 ]] || return 0
+
+  if [[ -e "$TARGET/.agents" || -L "$TARGET/.agents" ]] && [[ ! -d "$TARGET/.agents" ]]; then
+    err ".agents exists and is not a directory."
+    err "  Sysop needs .agents/ for Antigravity configuration (.agents/skills.json)."
+    err "  Move your .agents aside, or re-run with --no-antigravity."
+    exit 1
+  fi
+  _agy_skills_json_writable_here || return 0
+
+  local anchor="$TARGET"
+  [[ -d "$TARGET/.agents" ]] && anchor="$TARGET/.agents"
+  if [[ "$mode" != "shape" && ! -w "$anchor" ]]; then
+    err "$(rel "$anchor") is not writable, so Antigravity configuration can't be written."
+    err "  Fix its permissions, or re-run with --no-antigravity."
+    exit 1
+  fi
+
+  local relf=".agents/skills.json"
+  local p="$TARGET/$relf"
+  [[ -e "$p" ]] || return 0
+  if [[ -d "$p" ]]; then
+    err "$relf exists and is a directory (expected a JSON file)."
+    err "  Move it aside, or re-run with --no-antigravity."
+    exit 1
+  fi
+  local writable=0 rc=0
+  [[ -w "$p" || "$mode" == "shape" ]] && writable=1
+  python3 - "$p" "$writable" <<'AGYJSONPY' || rc=$?
+import copy, json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        data = json.load(f)
+    # Nesting the merge could not copy or write back is refused here, before any write.
+    copy.deepcopy(data)
+    json.dumps(data)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(1)
+if not isinstance(data, dict):
+    raise SystemExit(1)
+entries = data.get("entries")
+if entries is not None and not isinstance(entries, list):
+    raise SystemExit(1)
+has_entry = any(isinstance(e, dict) and e.get("path") == ".claude/skills" for e in entries or [])
+raise SystemExit(0 if has_entry or sys.argv[2] == "1" else 2)
+AGYJSONPY
+  if (( rc == 2 )); then
+    err "$relf is not writable, so Sysop can't add its .claude/skills entry."
+    err "  Fix its permissions, or re-run with --no-antigravity."
+    exit 1
+  elif (( rc != 0 )); then
+    err "$relf exists but is not a valid skills.json object."
+    err "  Fix $relf so Sysop can merge safely, or re-run with --no-antigravity."
+    exit 1
+  fi
+}
+
+_install_agy_agents_md() {
+  local dst="$TARGET/AGENTS.md"
+  AGY_AGENTS_MD_DONE=0
+  if [[ ! -e "$dst" && ! -L "$dst" ]]; then
+    note "write: AGENTS.md (Antigravity bridge → CLAUDE.md)"
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+      printf '%s\n@[CLAUDE.md](CLAUDE.md)\n' "$ANTIGRAVITY_AGENTS_MD_MARKER" > "$dst"
+    fi
+    record_managed_path "$dst"
+    AGY_AGENTS_MD_DONE=1
+    return 0
+  fi
+
+  if _agy_agents_md_is_ours; then
+    note "AGENTS.md (unchanged)"
+    record_managed_path "$dst"
+    AGY_AGENTS_MD_DONE=1
+    return 0
+  fi
+
+  # Consumer-owned AGENTS.md — never overwrite, never record in managed_paths.
+  if [[ -L "$dst" ]]; then
+    note "skip: AGENTS.md (a symlink — left as it is)"
+  else
+    note "skip: AGENTS.md (yours — left untouched; add '@[CLAUDE.md](CLAUDE.md)' to it to load CLAUDE.md in Antigravity)"
+  fi
+}
+
+_install_agy_skills_json() {
+  local dst="$TARGET/.agents/skills.json"
+  AGY_MANIFEST_OWN=""
+  AGY_SKILLS_JSON_DONE=0
+  if [[ -L "$dst" ]]; then
+    note "skip: .agents/skills.json (a symlink — not written; add {\"path\": \".claude/skills\"} to it yourself)"
+    return 0
+  fi
+  if ! _agy_agents_dir_inside; then
+    note "skip: .agents/skills.json (.agents resolves outside the target through a symlink — not written)"
+    return 0
+  fi
+  local verb="write" rc=0
+  [[ -f "$dst" ]] && verb="merge"
+  [[ "$DRY_RUN" -eq 1 ]] || ensure_dir "$(dirname "$dst")"
+  # Exit 10 = the merge changed nothing, so the file is left byte-for-byte as the
+  # consumer wrote it: no reformatting of their indent, key order or escapes. A
+  # dry run computes the same answer and writes nothing.
+  python3 - "$dst" "$DRY_RUN" <<'AGYSKWRITEPY' || rc=$?
+import copy, json, os, sys
+dst, dry = sys.argv[1], sys.argv[2] == "1"
+data = {}
+original = None
+if os.path.isfile(dst):
+    try:
+        with open(dst, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        sys.exit(f"{dst}: could not be read ({type(exc).__name__}: {exc})")
+    try:
+        original = copy.deepcopy(data)
+    except RecursionError:
+        sys.exit(f"{dst}: not a valid skills.json object (nested too deeply to merge)")
+    # The shapes preflight_antigravity refuses, refused here too. Every route runs that
+    # preflight first today (--adopt its shape checks); this keeps the merge from ever
+    # coercing a file to empty, which --adopt would record as no owner.
+    if not isinstance(data, dict):
+        sys.exit(f"{dst}: not a valid skills.json object (expected a JSON object)")
+    if data.get("entries") is not None and not isinstance(data.get("entries"), list):
+        sys.exit(f"{dst}: not a valid skills.json object ('entries' must be a list)")
+entries = list(data.get("entries") or [])
+sysop_entry = {"path": ".claude/skills", "exclude": ["_shared"]}
+# An existing `.claude/skills` entry is left exactly as it is, Sysop's own or the
+# consumer's: Sysop adds its entry only where there is none.
+if not any(isinstance(e, dict) and e.get("path") == ".claude/skills" for e in entries):
+    entries.append(sysop_entry)
+data["entries"] = entries
+if original is not None and data == original:
+    sys.exit(10)
+try:
+    try:
+        out = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        # A lone surrogate (`\ud800`) has no UTF-8 form: write it escaped, as the file had it.
+        out = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+except RecursionError:
+    sys.exit(f"{dst}: not a valid skills.json object (nested too deeply to merge)")
+except UnicodeEncodeError as exc:
+    sys.exit(f"{dst}: could not be written as UTF-8 ({exc})")
+if dry:
+    sys.exit(0)
+# Serialized and encoded first: opening for write truncates, so a failure after it
+# would leave the consumer's file empty.
+with open(dst, "wb") as f:
+    f.write(out)
+AGYSKWRITEPY
+  # The owner is what this run does, never what it would do: `created` only for a
+  # file this run writes from nothing, `entry` for an entry added to a file that
+  # exists (even one Sysop once created: the consumer may have replaced it), and
+  # the prior value when nothing changes. `--adopt` writes nothing, so it keeps
+  # the prior value (none, for a lost lock) rather than infer one, and only for a
+  # file that still holds a `.claude/skills` entry (exit 10): where the merge would
+  # add one, the file is gone or holds nothing of Sysop's, and an owner carried onto
+  # it would let a later opt-out delete a consumer's own identical file.
+  if (( rc == 10 )); then
+    note ".agents/skills.json (unchanged)"
+    AGY_MANIFEST_OWN="$AGY_MANIFEST_PRIOR"
+  elif (( rc == 0 )); then
+    note "$verb: .agents/skills.json (expose .claude/skills to Antigravity)"
+    if [[ "$ADOPT_MODE" -eq 1 ]]; then
+      AGY_MANIFEST_OWN=""
+    elif [[ "$verb" == "write" ]]; then
+      AGY_MANIFEST_OWN="created"
+    else
+      AGY_MANIFEST_OWN="entry"
+    fi
+  else
+    err ".agents/skills.json: merge failed (exit $rc); fix it or re-run with --no-antigravity."
+    exit 1
+  fi
+  # Managed, and named in the summary, only while Sysop owns something in it.
+  if [[ -n "$AGY_MANIFEST_OWN" ]]; then
+    record_managed_path "$dst"
+    AGY_SKILLS_JSON_DONE=1
+  fi
+}
+
+_strip_agy_on_opt_out() {
+  local removed=0 dry="$DRY_RUN" tag=""
+  [[ "$dry" -eq 1 ]] && tag=" (planned)"
+
+  # --adopt writes nothing, so it removes nothing either: it keeps what Sysop owns
+  # on disk in the lock, and the next --update, reading the opt-out from that lock,
+  # removes or strips it. Planning a removal here would drop the record of a file
+  # nothing removed, and no later run could find it.
+  if [[ "$ADOPT_MODE" -eq 1 ]]; then
+    _agy_agents_md_is_ours && record_managed_path "$TARGET/AGENTS.md"
+    # The manifest keeps its owner only while it still holds a `.claude/skills`
+    # entry: a file that is gone, or holds none, has nothing for an opt-out to remove.
+    local ask="$TARGET/.agents/skills.json"
+    if [[ -n "$AGY_MANIFEST_PRIOR" && -f "$ask" ]] && _agy_skills_json_writable_here \
+         && python3 - "$ask" <<'AGYADOPTHOLDSPY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        text = f.read()
+    # An empty file holds nothing of Sysop's, as the strip reads it.
+    if not text.strip():
+        sys.exit(1)
+    data = json.loads(text)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    # Unreadable, or nested past what json.loads can decode: what it holds is unknown,
+    # so the record is kept, as the strip's failure arm keeps it, and the next opt-out
+    # retries. An uncaught error would exit 1, which reads as "holds none".
+    sys.exit(0)
+# A shape the strip cannot use (not an object, or `entries` not a list) is read as
+# the strip reads it: unreadable, so the record is kept.
+if not isinstance(data, dict):
+    sys.exit(0)
+entries = data.get("entries")
+if entries is not None and not isinstance(entries, list):
+    sys.exit(0)
+# Any `.claude/skills` entry keeps the owner, as the setup-on merge's exit 10 does
+# (Wade, Phase 508): Sysop's entry edited by the consumer is still Sysop's.
+sys.exit(0 if any(isinstance(e, dict) and e.get("path") == ".claude/skills" for e in entries or []) else 1)
+AGYADOPTHOLDSPY
+    then
+      AGY_MANIFEST_OWN="$AGY_MANIFEST_PRIOR"
+      record_managed_path "$ask"
+    fi
+    return 0
+  fi
+
+  # 1. AGENTS.md — in plain reinstall (UPDATE_MODE=0), remove if still ours.
+  #    In --update mode, the obsolete-path sweep owns removal (with the same guard).
+  if [[ "$UPDATE_MODE" -eq 0 ]] && _agy_agents_md_is_ours; then
+    (( removed == 0 )) && hdr "antigravity setup"
+    removed=1
+    note "remove: AGENTS.md (antigravity disabled)$tag"
+    if [[ "$dry" -eq 0 ]]; then
+      git -C "$TARGET" rm -f --quiet -- "AGENTS.md" 2>/dev/null || rm -f -- "$TARGET/AGENTS.md"
+    fi
+  fi
+
+  # 2. .agents/skills.json — by the recorded ownership, never by content alone:
+  #    a file Sysop created that is still exactly its entry is deleted (on a plain
+  #    reinstall here; under --update the sweep does it); otherwise Sysop's exact
+  #    entry is stripped if Sysop added it, and the file is kept. A file Sysop
+  #    added nothing to, a symlink, or one outside the target is not touched.
+  local sk="$TARGET/.agents/skills.json"
+  if [[ -f "$sk" ]] && _agy_skills_json_writable_here; then
+    if _agy_skills_json_is_ours_only; then
+      if [[ "$UPDATE_MODE" -eq 0 ]]; then
+        (( removed == 0 )) && hdr "antigravity setup"
+        removed=1
+        note "remove: .agents/skills.json (antigravity disabled)$tag"
+        if [[ "$dry" -eq 0 ]]; then
+          git -C "$TARGET" rm -f --quiet -- ".agents/skills.json" 2>/dev/null || rm -f -- "$sk"
+        fi
+      fi
+    elif [[ "$AGY_MANIFEST_PRIOR" == "created" || "$AGY_MANIFEST_PRIOR" == "entry" ]]; then
+      # Exit 0 stripped (or would, dry), 1 nothing to strip, 3 unreadable/unwritable.
+      local src=0
+      python3 - "$sk" "$dry" <<'AGYSKSTRIPPY' || src=$?
+import json, os, sys
+p, dry = sys.argv[1], sys.argv[2] == "1"
+try:
+    with open(p, encoding="utf-8-sig") as f:
+        text = f.read()
+    # An empty file holds no entry of Sysop's, so there is nothing to strip.
+    if not text.strip():
+        raise SystemExit(1)
+    data = json.loads(text)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(3)
+if not isinstance(data, dict):
+    raise SystemExit(3)
+entries = data.get("entries")
+if entries is not None and not isinstance(entries, list):
+    raise SystemExit(3)
+entries = entries or []
+sysop_entry = {"path": ".claude/skills", "exclude": ["_shared"]}
+try:
+    kept = [e for e in entries if e != sysop_entry]
+    if len(kept) == len(entries):
+        raise SystemExit(1)
+    # Serialized and encoded before the dry exit and before opening for write (which
+    # truncates): nesting too deep to write is the failure arm, planned the same in a dry run.
+    stripped = dict(data)
+    if kept:
+        stripped["entries"] = kept
+    else:
+        stripped.pop("entries", None)
+    try:
+        out = (json.dumps(stripped, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        # A lone surrogate (`\ud800`) has no UTF-8 form: write it escaped, as the file had it.
+        out = (json.dumps(stripped, indent=2) + "\n").encode("utf-8")
+except (RecursionError, UnicodeEncodeError):
+    raise SystemExit(3)
+if dry:
+    # Plan what the real run will do: it cannot strip a file it cannot write.
+    raise SystemExit(0 if os.access(p, os.W_OK) else 3)
+try:
+    with open(p, "wb") as f:
+        f.write(out)
+except OSError:
+    raise SystemExit(3)
+raise SystemExit(0)
+AGYSKSTRIPPY
+      if (( src == 0 )); then
+        (( removed == 0 )) && hdr "antigravity setup"
+        removed=1
+        note "strip: Sysop's entry removed from .agents/skills.json (the file and your entries kept)$tag"
+      elif (( src == 3 )); then
+        # Keep the record so the next opt-out retries, and say so: a silent failure
+        # left agy discovering the skills after an opt-out reported as done. The
+        # path stays managed with it: under --update a created file is removed by
+        # the sweep, which reads only paths the previous lock listed.
+        AGY_MANIFEST_OWN="$AGY_MANIFEST_PRIOR"
+        record_managed_path "$sk"
+        note "⚠ .agents/skills.json could not be read or written as a skills manifest (an object with an \`entries\` list), so Sysop's entry was not removed; fix or delete the file and re-run with --no-antigravity$tag"
+      fi
+    fi
+  fi
+
+  if [[ "$dry" -eq 0 && "$UPDATE_MODE" -eq 0 ]] && [[ -d "$TARGET/.agents" && ! -L "$TARGET/.agents" ]]; then
+    rmdir "$TARGET/.agents" 2>/dev/null || true
+  fi
+  (( removed == 1 )) && record "Antigravity: setup removed (--no-antigravity)$tag"
+  return 0
+}
+
+install_antigravity() {
+  AGY_MANIFEST_OWN=""
+  if [[ "$ANTIGRAVITY" -eq 0 ]]; then
+    _strip_agy_on_opt_out
+    return 0
+  fi
+  hdr "antigravity setup (AGENTS.md, .agents/skills.json)"
+  _install_agy_agents_md
+  _install_agy_skills_json
+  local -a parts=()
+  local tag=""
+  [[ "$DRY_RUN" -eq 1 ]] && tag=" (planned)"
+  [[ "$AGY_AGENTS_MD_DONE" -eq 1 ]] && parts+=("AGENTS.md bridge")
+  [[ "$AGY_SKILLS_JSON_DONE" -eq 1 ]] && parts+=(".agents/skills.json")
+  if (( ${#parts[@]} == 0 )); then
+    record "Antigravity: nothing written (AGENTS.md and .agents/skills.json are yours)$tag"
+  elif (( ${#parts[@]} == 1 )); then
+    record "Antigravity: ${parts[0]}$tag"
+  else
+    record "Antigravity: ${parts[0]} + ${parts[1]}$tag"
   fi
 }
 
@@ -4934,6 +5539,7 @@ run_install_pipeline() {
   # Phase 142: strictly after install_skills — the link targets must exist before
   # the read-SKILL.md-through-the-link verification can pass. Both modes.
   install_codex_links
+  install_antigravity
   install_companion_scripts
   install_git_hooks
   install_ci_template
@@ -5052,6 +5658,47 @@ cmd_check() {
 }
 
 # ─── --adopt mode ─────────────────────────────────────────────
+# Resolve the Codex-links and Antigravity choices from what a lock recorded for them
+# (`lock_field` output: True/False, or anything else), unless a flag was given this run.
+# A recorded true turns a setup on and a recorded false leaves it off. Any other value —
+# no field (a lock from before it), a lock that cannot be read, a hand-edited non-boolean
+# — records no choice, and the tree answers: Sysop's own link, or its own AGENTS.md
+# bridge, means the setup was on, as does a manifest owner the lock still records (the
+# third argument, `antigravity_manifest`: `created` or `entry`). Both are off by default since Phase 511, so without
+# this a lost or unreadable lock would turn them off and the run (or, under --adopt, the
+# next --update) would remove links and a bridge the consumer was using.
+_resolve_setup_choices() {
+  local codex_val="$1" agy_val="$2" agy_owner="${3:-}" _an
+  if [[ "$CODEX_LINKS_PROVIDED" -eq 0 ]]; then
+    case "$codex_val" in
+      True|true) CODEX_LINKS=1 ;;
+      False|false) CODEX_LINKS=0 ;;
+      *) CODEX_LINKS=0
+         for _an in "${CODEX_SKILLS[@]}"; do
+           if _codex_link_is_ours "$(_codex_link_rel "$_an")"; then CODEX_LINKS=1; fi
+         done
+         if [[ "$CODEX_LINKS" -eq 1 ]]; then
+           note "the lock records no Codex-links choice; a Sysop link is present, so the links stay on"
+         fi ;;
+    esac
+  fi
+  if [[ "$ANTIGRAVITY_PROVIDED" -eq 0 ]]; then
+    case "$agy_val" in
+      True|true) ANTIGRAVITY=1 ;;
+      False|false) ANTIGRAVITY=0 ;;
+      *) ANTIGRAVITY=0
+         if _agy_agents_md_is_ours; then
+           ANTIGRAVITY=1
+           note "the lock records no Antigravity choice; Sysop's AGENTS.md bridge is present, so setup stays on"
+         elif [[ "$agy_owner" == created || "$agy_owner" == entry ]]; then
+           ANTIGRAVITY=1
+           note "the lock records no Antigravity choice but records Sysop's part in .agents/skills.json, so setup stays on"
+         fi ;;
+    esac
+  fi
+  _load_codex_lifecycle_choice "$codex_val"
+}
+
 cmd_adopt() {
   hdr "Sysop --adopt"
   # Phase 306 (`Q-539`): --adopt runs the pipeline and writes a lock, so it ships
@@ -5064,7 +5711,7 @@ cmd_adopt() {
     note "anchoring lock at ${resolved_anchor:0:12} (override via --anchor=$ANCHOR_OVERRIDE)"
   fi
   local lock_path="$TARGET/$LOCK_REL"
-  local _readopt=0
+  local _readopt=0 _adopt_codex_choice="" _adopt_agy_choice="" _adopt_agy_owner=""
   if [[ -f "$lock_path" ]]; then
     # ISSUE-0047 recovery: a lock whose sysop_commit anchor is missing
     # (empty/"unknown") is malformed — --update fails closed on it (git source),
@@ -5079,7 +5726,15 @@ cmd_adopt() {
     fi
     _readopt=1
     note "re-adopting: existing lock has no valid sysop_commit anchor — rebuilding it in place"
+    # The lock's Codex-links and Antigravity choices are carried forward, as its
+    # packs are below: main()'s re-read of them runs after this dispatch, so
+    # without this a re-adopt would record the defaults (both off since Phase 511)
+    # and drop links and files the lock had on. Resolved below the lock block.
+    _adopt_codex_choice="$(lock_field codex_links)"
+    _adopt_agy_choice="$(lock_field antigravity)"
+    _adopt_agy_owner="$(lock_field antigravity_manifest)"
   fi
+  _resolve_setup_choices "$_adopt_codex_choice" "$_adopt_agy_choice" "$_adopt_agy_owner"
 
   # --adopt only backfills a lock for an install that predates the lock
   # mechanism; such a target already has a populated .claude/ from that install.
@@ -5117,6 +5772,11 @@ cmd_adopt() {
     fi
   fi
   resolve_selected_packs "$packs_input"
+
+  # The manifest's shape checks, which main() runs after this dispatch: without
+  # them the merge would read a directory or a non-directory `.agents` as no file,
+  # and record no owner for it.
+  preflight_antigravity shape
 
   # Compute managed_paths by running the pipeline under DRY_RUN (writes nothing,
   # but copy_file/concat_files still call record_managed_path).
@@ -6095,6 +6755,13 @@ main() {
   fi
 
   # Dispatch read-only and adopt modes.
+  # Who owns .agents/skills.json, as the lock recorded it before this run. Read
+  # before the --adopt dispatch: a re-adopt rebuilds the lock from a dry pipeline,
+  # and an unread value would drop the key from a lock that was otherwise unchanged.
+  if [[ -f "$TARGET/$LOCK_REL" ]]; then
+    AGY_MANIFEST_PRIOR="$(lock_field antigravity_manifest)"
+    [[ "$AGY_MANIFEST_PRIOR" == "created" || "$AGY_MANIFEST_PRIOR" == "entry" ]] || AGY_MANIFEST_PRIOR=""
+  fi
   if [[ "$CHECK_MODE" -eq 1 ]]; then
     cmd_check
     return 0
@@ -6307,22 +6974,16 @@ main() {
 
   fi
 
-  # Phase 142: re-read the Codex-links choice from the lock. Precedence is
-  # CLI flag > lock > default true, with NO --update scoping — a plain
-  # re-install over an existing install is a supported path (see the runtime-
-  # migration comment below), and ignoring the field there would silently
-  # resurrect the links, or worse, hard-error on a collision the consumer
-  # already acknowledged with --no-codex-links. Pre-Codex locks have no field →
-  # empty → true, so the links arrive on the next run (the intended migration).
-  if [[ "$CODEX_LINKS_PROVIDED" -eq 0 ]] && [[ -f "$TARGET/$LOCK_REL" ]]; then
-    local lock_codex; lock_codex="$(lock_field codex_links)"
-    # lock_field renders JSON booleans through python, so it yields True/False.
-    if [[ "$lock_codex" == "False" || "$lock_codex" == "false" ]]; then
-      CODEX_LINKS=0
-    else
-      CODEX_LINKS=1
-    fi
-  fi
+  # Phase 142: re-read the Codex-links and Antigravity choices from the lock. Precedence
+  # is CLI flag > lock > default off (Phase 511), with NO --update scoping — a plain
+  # re-install over an existing install is a supported path (see the runtime-migration
+  # comment below), and ignoring the fields there would silently drop setups the lock has
+  # on, or resurrect ones the consumer turned off. A recorded true turns a setup on and a
+  # recorded false leaves it off; every lock written from Phase 142 to 510 records
+  # codex_links true unless the consumer opted out, so those installs keep their links.
+  # Anything else is read from the tree (`_resolve_setup_choices`).
+  _resolve_setup_choices "$(lock_field codex_links)" "$(lock_field antigravity)" \
+    "$(lock_field antigravity_manifest)"
 
   # Packs (from --packs, lock-derived above, or interactive). PACKS_PROVIDED
   # gates the picker so an explicit `--packs ''` (or a `--packs auto` that
@@ -6341,6 +7002,7 @@ main() {
   # target mutation on both the fresh and update paths. Moving it later would
   # leave a consumer with a half-mutated tree behind a collision error.
   preflight_codex_links
+  preflight_antigravity
 
   # Phase 128 (§5 steps 2–3): detect + prepare a sysop/ namespace migration. Only
   # relevant in --update (a fresh install already writes the new layout). Fire on
@@ -6446,7 +7108,7 @@ main() {
     local -a snap_candidates=()
     local mp
     for mp in "${old_managed[@]}"; do
-      [[ "$mp" == ".claude/settings.json" ]] && continue
+      [[ "$mp" == ".claude/settings.json" || "$mp" == ".agents/skills.json" || "$mp" == "AGENTS.md" ]] && continue
       snap_candidates+=("$mp")
     done
     # Phase 128 (adversarial review Finding 1 — HIGH data-loss guard): a migration
@@ -6763,8 +7425,18 @@ main() {
         _phys="$(cd -P -- "$(dirname -- "$TARGET/$ondisk")" 2>/dev/null && pwd)" || _phys=""
         if [[ -z "$_phys" || ( "$_phys" != "$_tphys" && "$_phys" != "$_tphys"/* ) ]]; then
           note "⚠ keep: $ondisk (its directory resolves outside the target through a symlink — yours to remove)"
+        elif [[ "$ondisk" == "AGENTS.md" ]] && ! _agy_agents_md_is_ours; then
+          note "⚠ keep: $ondisk (edited after Sysop wrote it, so it is yours; no longer managed)"
         elif _codex_link_not_ours "$ondisk"; then
-          note "⚠ keep: $ondisk (no longer Sysop's link — yours to remove)"
+          if [[ "$ondisk" == ".agents/skills.json" ]] && [[ -L "$TARGET/$ondisk" || ! -f "$TARGET/$ondisk" ]]; then
+            note "⚠ keep: $ondisk (a symlink or not a regular file — Sysop does not remove it)"
+          elif [[ "$ondisk" == ".agents/skills.json" && "$AGY_MANIFEST_PRIOR" == "created" ]]; then
+            note "⚠ keep: $ondisk (Sysop created it, but it no longer holds only Sysop's entry, so it is yours — kept)"
+          elif [[ "$ondisk" == ".agents/skills.json" ]]; then
+            note "⚠ keep: $ondisk (not recorded as a file Sysop created — kept)"
+          else
+            note "⚠ keep: $ondisk (no longer Sysop's link — yours to remove)"
+          fi
         else
           to_remove+=("$ondisk")
         fi

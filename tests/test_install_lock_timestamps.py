@@ -193,10 +193,10 @@ def test_update_preserves_installed_at(installed):
 
 def test_installed_at_survives_a_content_changing_reinstall(installed):
     """Preservation is independent of whether anything else changed."""
-    _install(installed, "--no-codex-links")
+    _install(installed, "--codex-links")
     lock = _lock(installed)
     assert lock["installed_at"] == SENTINEL_INSTALLED
-    assert lock["codex_links"] is False
+    assert lock["codex_links"] is True
 
 
 # --- no-op runs leave a clean tree clean ------------------------------------
@@ -245,19 +245,20 @@ def test_noop_update_preserves_updated_at(installed):
 
 
 def test_updated_at_advances_when_a_field_changes(installed):
-    """Flipping codex_links is a real lock change — the stamp must move."""
-    _install(installed, "--no-codex-links")
+    """Flipping codex_links (off by default since Phase 511) is a real lock change —
+    the stamp must move."""
+    _install(installed, "--codex-links")
     lock = _lock(installed)
     assert lock["updated_at"] != SENTINEL_UPDATED, (
         "updated_at froze through a real content change"
     )
-    assert lock["codex_links"] is False
+    assert lock["codex_links"] is True
 
 
 def test_updated_at_advances_when_managed_paths_change(installed):
-    """--no-codex-links also drops two managed paths; the stamp tracks that."""
+    """--codex-links also adds two managed paths; the stamp tracks that."""
     before = set(_lock(installed)["managed_paths"])
-    _install(installed, "--no-codex-links")
+    _install(installed, "--codex-links")
     after = _lock(installed)
     assert set(after["managed_paths"]) != before
     assert after["updated_at"] != SENTINEL_UPDATED
@@ -265,10 +266,10 @@ def test_updated_at_advances_when_managed_paths_change(installed):
 
 def test_update_after_a_change_advances_then_holds(installed):
     """Two-step: a real change bumps the stamp, the next no-op holds it."""
-    _install(installed, "--no-codex-links")
+    _install(installed, "--codex-links")
     bumped = _lock(installed)["updated_at"]
     assert bumped != SENTINEL_UPDATED
-    _commit_all(installed, "opt out")
+    _commit_all(installed, "opt in")
     _install(installed, "--update")
     assert _lock(installed)["updated_at"] == bumped
     assert _status(installed) == ""
@@ -345,7 +346,7 @@ def _serializer_source():
 
 _PRIOR = {
     "version": 3, "sysop_commit": "deadbeef", "packs": [], "mode": "full",
-    "codex_links": True, "installed_at": SENTINEL_INSTALLED,
+    "codex_links": True, "antigravity": True, "installed_at": SENTINEL_INSTALLED,
     "updated_at": SENTINEL_UPDATED, "managed_paths": ["a", "b"],
 }
 _CALLER_STAMP = "2026-09-10T00:00:00Z"
@@ -357,7 +358,8 @@ def _run_serializer(lock_path, fail_read_with=None):
     env = {
         "SYSOP_LOCK_PATH": str(lock_path), "SYSOP_LOCK_VERSION": "3",
         "SYSOP_COMMIT": "deadbeef", "SYSOP_PACKS": "", "SYSOP_MODE": "full",
-        "SYSOP_CODEX_LINKS": "true", "SYSOP_INSTALLED_AT": _CALLER_STAMP,
+        "SYSOP_CODEX_LINKS": "true", "SYSOP_ANTIGRAVITY": "true",
+        "SYSOP_INSTALLED_AT": _CALLER_STAMP,
         "SYSOP_UPDATED_AT": _CALLER_STAMP, "SYSOP_MANAGED_PATHS": "a\nb",
     }
     real_open = builtins.open

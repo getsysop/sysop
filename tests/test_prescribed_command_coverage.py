@@ -209,6 +209,11 @@ def _fenced_lines():
 # passed by luck (the path regex stops at the `:`), but they inflated the
 # population and would have failed the moment the doc illustrated a rule for a
 # script the template does not seed. Found by measuring the round's own fix.
+# This command is prescribed only in the Codex adapter. Giving Claude Code
+# permission to start a second authenticated harness would cross that boundary.
+CODEX_ADAPTER = "core/skills/_shared/codex-lifecycle.md"
+CODEX_COMMAND = ("python3", "sysop/scripts/codex_lifecycle.py")
+
 RULE_DECLARATION = re.compile(r'"Bash\(')
 
 
@@ -373,6 +378,9 @@ def test_every_fenced_invocation_has_a_covering_rule():
         (word, script, sites)
         for (word, script), sites in sorted(_fenced_invocations().items())
         if not _is_covered(word, script, rules)
+        and not ((word, script) == CODEX_COMMAND and all(
+            site.startswith(CODEX_ADAPTER + ":") for site in sites
+        ))
     ]
     assert not missing, (
         "shipped files prescribe these commands in a fenced code block and the "
@@ -384,6 +392,11 @@ def test_every_fenced_invocation_has_a_covering_rule():
             for w, s, sites in missing
         )
     )
+
+
+def test_codex_launcher_has_no_claude_permission_rule():
+    assert CODEX_COMMAND in _fenced_invocations()
+    assert not _is_covered(*CODEX_COMMAND, _template_rules())
 
 
 def test_loop_mode_covers_the_scripts_it_ships():

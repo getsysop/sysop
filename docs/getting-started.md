@@ -64,7 +64,8 @@ cd /path/to/your/project
 bash sysop/scripts/self_check.sh                        # one-command prereq check: bash, PyYAML, hooks
 git status                                              # review everything Sysop wrote
 git add .claude/ sysop/ tasks/ CLAUDE.md .gitignore
-git add .agents/ 2>/dev/null   # only present when the Codex skill links were installed
+git add .agents/ 2>/dev/null   # only present when Codex links or Antigravity setup are enabled
+git add AGENTS.md 2>/dev/null  # Sysop's Antigravity bridge, or your own AGENTS.md if you keep one
 git commit -m "chore: install Sysop"
 ```
 
@@ -77,7 +78,7 @@ git commit -m "chore: install Sysop"
   `bash sysop/install.sh /path/to/your/project --update --mode full` (add `--yes` in a
   non-interactive shell, such as an agent's tool call) — purely additive,
   nothing the loop has learned is touched — commit what it added
-  (`git add .claude/ sysop/ tasks/ .gitignore; git add .agents/ 2>/dev/null`), then skip step 1
+  (`git add .claude/ sysop/ tasks/ .gitignore; git add .agents/ 2>/dev/null; git add AGENTS.md 2>/dev/null`), then skip step 1
   and continue from step 2.
   Loop mode's own day-one walkthrough is [`docs/loop-mode.md`](./loop-mode.md); the guide
   you're reading assumes the full install.
@@ -389,8 +390,11 @@ text with no Claude Code dependency, delivered by the same `bash install.sh`. Ho
 a non-Claude frontier stack ran the review loop and found real issues at a Claude-comparable
 false-positive rate, while a different frontier model refused the security audit outright —
 so treat the two review skills as portable to different degrees, not equally
-(the [README's portability paragraph](../README.md) is the standing statement). The installer
+(the [README's portability paragraph](../README.md) is the standing statement). With `--codex-links`, the installer
 also registers those two review skills natively with the Codex CLI
 ([install-and-update § Codex](./install-and-update.md#codex) — including where Codex's
-default sandbox stops the loop). The guided slash-command experience in this guide is the
+default sandbox stops the loop). A full install can also opt into an attended preview of the
+whole lifecycle in Codex (`--codex-lifecycle`,
+[install-and-update § Preview the full lifecycle in Codex](./install-and-update.md#preview-the-full-lifecycle-in-codex));
+it has run end to end only on a throwaway project. The guided slash-command experience in this guide is the
 Claude Code path; the underlying workflow is not Claude-specific.

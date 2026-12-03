@@ -231,15 +231,49 @@ MARKER = re.compile(r"^<!-- sysop:arm=(\S+) -->[ \t]*$")
 #: Phase 494 (`Q-749`) kept it: Step 6's batch-lock release lives in its `pr` re-sync arm. Its round
 #: raised it to 296_166 (+86): the `review_index.py` rule names Step 6's release, and Step 8's
 #: `Locks cleaned:` row names the `BATCH-<N>` locks Step 6 released, two readers the arm made false.
-CORE_BUDGET_BYTES = 296_166
+#: Phase 496 (`Q-485`) lowered it to 294_390 (-1,776): Step 2b step 1's paste-or-retrieve threshold,
+#: its measure, its arm stub and both rationale blockquotes leave the core (the rationale to
+#: `REFERENCE.md` § *Step 2b — the diff by retrieval*); the retrieval rule the `2b-large-diff` arm
+#: held is now the step, for every target. Step 2d's 2-pre and item 3 carry the `claim_artifacts.py`
+#: block on an owed missing record, and Step 4c 1b's local-ref sentence names Step 4d's deletion.
+#: Its round raised it to 294_441 (+51): the prompt's paging rule lists paths with `--name-status`
+#: (both lenses: `--stat` shortens long paths, and `-- <that>` read nothing at exit 0) and calls an
+#: empty listed path a failed read; step 1's paste-cost reason left for `REFERENCE.md`.
+#: Phase 497 raised it to 296_835 (+2,394, on Wade's answers at its open and at its round): Step 7
+#: under `direct` checks `head-is` and `tracked-clean` before its append, commits the log alone
+#: chained after `head-is`, checks `tracked-clean` again, and under `pr` commits nothing; its
+#: insertion point is never a bare `---`. Step 3 and 4a-post item 4 read a command's failure from
+#: its own exit status (internal tracker #279); 4a item 4 makes a friction-log conflict
+#: abort-and-skip; Step 3's local-only list names the `direct` friction commit.
+#: Phase 498 (`Q-062`) raised it to 297_292 (+457, on Wade's answers at its open): the code-file
+#: set at Steps 2b, 2d and 3 counts a file whose base name has no dot as code, Step 3 item 4 says
+#: that set is what *code file* means skill-wide, and item 3's pytest bullet also reads a
+#: `[tool.pytest.ini_options]` table where a `tests/` directory exists.
+#: Its round raised it to 297_371 (+79, on Wade's answer at the round): the dotless rule decides
+#: the three skips only, so Step 3 item 4 says item 5's stops and `4a-post`'s stop count a code
+#: file by extension alone; the bullet reads `[tool.pytest]` too; `Dockerfile` leaves the
+#: non-code manifest examples.
+#: Phase 503 (`Q-331` + `Q-332` + `Q-788`, on Wade's answers at its open: complementary splits
+#: only; and at its round: collections compared, a kill at Step 3 recorded and continued) raised it
+#: to 299_215 (+1,844): Step 3 passes `timeout: 600000`, forbids appending a command of the
+#: runner's own, records a kill before an answer as `TIMEOUT` or `KILLED` and continues (and so
+#: under `--prepare`), and says a surface detected and gated out produces no command for item 5's
+#: run-level stop; 4a-post item 3 inherits the timeout, 3a passes it and its stub routes a kill,
+#: the arm names the class with its two tokens and points its re-run at item 4, item 4 loads its
+#: arm on either token, and Step 8 gains the pre-merge, `KILLED`, `PARTITIONED`, two-attempts and
+#: killed pre-scan slots. The re-run itself is in `steps/4a-post-failure.md`; the arm's
+#: `run_checks` precedent and its shared-token rationale moved to `REFERENCE.md`. Its round 2 set it
+#: to 299_190 (-25): Step 3's continue drops "as for a denied command" (lens C: attended, a denial
+#: goes to the `!` route, not "not run").
+CORE_BUDGET_BYTES = 299_190
 
 GIT_ENV = {k: v for k, v in os.environ.items()
            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
 
 
-def run(*args, cwd):
+def run(*args, cwd, env=GIT_ENV):
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, capture_output=True,
-                          text=True, env=GIT_ENV)
+                          text=True, env=env)
 
 
 @pytest.fixture
@@ -273,6 +307,37 @@ def receipt(root: Path, cid: str) -> Path:
 
 
 # ── the receipt ─────────────────────────────────────────────────────────────────────────
+
+def test_harness_at_begin_controls_policy_and_request_review(repo, harness_case):
+    selectors, expected = harness_case
+    env = dict(GIT_ENV, **selectors)
+    args = sorted(close_arms.ARMS)
+    plain = run("begin", "", *args, cwd=repo, env=env)
+    (repo / "CLAUDE.md").write_text("## Merge policy\n\npr\n")
+    split = run("begin", "--request-review", *args, cwd=repo, env=env)
+    if expected == "error":
+        for result in (plain, split):
+            assert result.returncode == 2 and "SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex)" in result.stderr
+        assert not list((repo / "sysop/runtime/close-arms").glob("*.tsv"))
+        return
+
+    assert plain.returncode == 0, plain.stderr
+    cid = plain.stdout.split()[1]
+    (repo / "CLAUDE.md").write_text("## Merge policy\n\ndirect\n")
+    # A later shell can have different selectors. The receipt still owns this decision.
+    policy = run("policy", cid, cwd=repo, env=dict(GIT_ENV, SYSOP_CODEX_LIFECYCLE="0"))
+    if expected == "claude":
+        assert split.returncode == 0 and "ARM: request-review-land" in split.stdout
+        assert policy.returncode == 0 and "POLICY: direct" in policy.stdout
+    else:
+        assert split.returncode == 2 and "Codex preview" in split.stderr
+        assert policy.returncode == 2 and "at least one reviewed branch" in policy.stderr
+        for result in (split, policy):
+            assert f"{expected} selected Codex" in result.stderr
+            assert "set SYSOP_CODEX_LIFECYCLE=0" in result.stderr
+            if expected == "CODEX_THREAD_ID":
+                assert "unset CODEX_THREAD_ID" in result.stderr
+
 
 def test_a_direct_close_that_never_loads_its_arm_is_named_and_kept(repo):
     cid = begin(repo)
@@ -1026,13 +1091,13 @@ REQUIRABLE = ({a for arms in close_arms.ARM_FOR.values() for a in arms} | {close
 
 def test_review_close_has_its_arms():
     assert [p.name for p in _arm_files()] == [
-        "1b-dirty-primary.md", "2a-ignored-refs.md", "2b-large-diff.md", "2b-leak.md", "2b-no-conventions.md",
+        "1b-dirty-primary.md", "2a-ignored-refs.md", "2b-leak.md", "2b-no-conventions.md",
         "2b-twin-spawn.md", "3b-collect-exit.md", "3b-rollback.md", "3c-signals.md", "4-pre-pr.md",
         "4a-append.md", "4a-fix.md", "4a-moved.md", "4a-post-failure.md", "4a-post-prescan.md",
         "4a-published.md", "4b-batches.md",
         "4c-check-exit.md", "4c-unmerged.md", "4d-direct.md", "4d-pr.md", "6-direct.md",
         "6-pr-cleanup.md", "6-pr-gate.md", "prepare-resume.md", "request-review-land.md"]
-    assert set(close_arms.ARMS) == {"1b-dirty-primary", "2a-ignored-refs", "2b-large-diff", "2b-leak", "2b-no-conventions", "2b-twin-spawn",
+    assert set(close_arms.ARMS) == {"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-no-conventions", "2b-twin-spawn",
                                     "3b-collect-exit", "3b-rollback", "3c-signals", "4-pre-pr",
                                     "4a-append",
                                     "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan",
@@ -1140,7 +1205,7 @@ def test_every_step_file_names_its_own_loaded_line_and_its_stop():
 
 def test_the_close_runs_each_receipt_command():
     text = text_of(CLOSE_CORE)
-    for cmd in ('python3 sysop/scripts/close_arms.py begin "<flags>" 1b-dirty-primary 2a-ignored-refs 2b-large-diff '
+    for cmd in ('python3 sysop/scripts/close_arms.py begin "<flags>" 1b-dirty-primary 2a-ignored-refs '
                 '2b-leak 2b-no-conventions 2b-twin-spawn 3b-collect-exit 3b-rollback 3c-signals '
                 '4-pre-pr 4a-append 4a-fix 4a-moved 4a-post-failure 4a-post-prescan 4a-published 4b-batches '
                 '4c-check-exit '
@@ -1155,9 +1220,9 @@ def test_the_close_runs_each_receipt_command():
                 '   python3 sysop/scripts/close_arms.py tip "<close-id>" "<branch>"\n',
                 # Phase 430 (P5): Step 2a step 3a's check, with its exit code.
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 2a-ignored-refs <code>\n',
-                # Phase 406: Step 2b's four, each a printed value passed on as a literal `1`.
+                # Phase 406: Step 2b's arms, each a printed value passed on as a literal `1`
+                # (four until Phase 496 retired `2b-large-diff`).
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-no-conventions 1\n',
-                'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-large-diff 1\n',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-twin-spawn 1\n',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-leak 1\n',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 3b-collect-exit <code>\n',
@@ -1206,8 +1271,8 @@ def test_the_close_runs_each_receipt_command():
         "### 2b. Prevention Convention Check",
         'close_arms.py exited "<close-id>" 2b-no-conventions 1\n',
         'close_arms.py loaded "<close-id>" 2b-no-conventions ', "   **At or below 10,000, paste it",
-        'close_arms.py exited "<close-id>" 2b-large-diff 1\n',
-        'close_arms.py loaded "<close-id>" 2b-large-diff ', "   > **Why a threshold and not a rule",
+        # Phase 496 (`Q-485` leg 3): the diff by retrieval replaced the `2b-large-diff` arm.
+        "   **Hand every agent its diff by retrieval, never by paste",
         "2. **Capture the primary-tree baseline", "**Gate and copy",
         'close_arms.py exited "<close-id>" 2b-twin-spawn 1\n',
         'close_arms.py loaded "<close-id>" 2b-twin-spawn ', "Spawn one Agent per surviving target",
@@ -1689,7 +1754,7 @@ def test_step_8s_template_carries_the_arms_row():
 def test_exiteds_help_names_each_2b_trigger():
     """Phase 406's round (lens B, P01): the help's thresholds survived every module."""
     doc = " ".join(close_arms.__doc__.split())
-    for clause in ("(`2b-no-conventions`, on a `TOTAL` of `0`)", "(`2b-large-diff`, above 1,000 lines)",
+    for clause in ("(`2b-no-conventions`, on a `TOTAL` of `0`)",
                    "(`2b-twin-spawn`, on `SPAWN`)",
                    "(`2b-leak`, any of the five commands printing other than its clean line)",
                    # Phase 411 (P5): Step 3c's, and the resume's second trigger for it; and the
@@ -1714,8 +1779,10 @@ def test_exiteds_help_names_each_2b_trigger():
                    # Phase 470 (`Q-747`): Step 1b's.
                    "Step 1b's tracked-file check (`1b-dirty-primary`, on any non-zero exit of "
                    "`git_check.py tracked-clean`);",
-                   "Today nine steps' fifteen arms (`EXIT_ARMS`)"):
+                   # Phase 496 (`Q-485`): fourteen, with `2b-large-diff` retired.
+                   "Today nine steps' fourteen arms (`EXIT_ARMS`)"):
         assert clause in doc, clause
+    assert len(close_arms.EXIT_ARMS) == 14
 
 
 def test_policys_help_names_the_arm_it_makes_due():
@@ -1755,8 +1822,7 @@ def test_workflow_names_begins_arm_list():
            "`git worktree remove` refuses, `steps/3b-rollback.md`;" in text
     # Phase 406 (P5): Step 2b's four (its battery's W01 deleted the clause unseen).
     assert "Step 2b's `exited` when the conventions measure prints a `TOTAL` of `0`, " \
-           "`steps/2b-no-conventions.md`, a target's diff is above 1,000 lines, " \
-           "`steps/2b-large-diff.md`, the security gate prints `SPAWN`, `steps/2b-twin-spawn.md`, " \
+           "`steps/2b-no-conventions.md`, the security gate prints `SPAWN`, `steps/2b-twin-spawn.md`, " \
            "or one of the leak assertion's five commands prints other than its clean line, " \
            "`steps/2b-leak.md`;" in text
     # Phase 411 (P5): Step 3c's signal arm and both of its triggers.

@@ -9,17 +9,28 @@ rules:
       that wrapper for new client-side fetches.
     severity: WARNING
     languages: [typescript]
-    # Matches fetch() calls whose 2nd-arg options literal does NOT include
-    # `redirect: 'error'`. One-arg fetch(url) is also flagged (no options
-    # = no redirect). Variable-passed options (`fetch(url, opts)` where
-    # opts is a name reference) will FP — the convention text directs
-    # callers to a project fetch wrapper (e.g., useAbortableFetch) for
-    # hook fetches.
+    # Matches fetch() — bare, or through window., globalThis. or self. (with
+    # or without `?.`) — whose
+    # 2nd-arg options literal does NOT include `redirect: 'error'`. One-arg
+    # fetch(url) is also flagged (no options = no redirect). Options passed by
+    # name (`fetch(url, opts)`) are flagged too: the rule cannot see through
+    # the binding, so pass the options inline or use the project fetch wrapper
+    # (e.g., useAbortableFetch). A method on some other object
+    # (`client.fetch(u)`) is not matched.
+    #
+    # The receiver is a regex on the callee rather than a metavariable-pattern:
+    # a metavariable-pattern spelling also matched each `.then(...)` link of a
+    # `fetch(...)` chain, reporting one call several times and flagging a safe
+    # `fetch(u, {redirect: 'error'}).then(...)`.
     patterns:
       - pattern-either:
-          - pattern: "fetch($URL)"
-          - pattern: "fetch($URL, {...})"
-      - pattern-not: 'fetch($URL, {..., redirect: "error", ...})'
-      - pattern-not: "fetch($URL, {..., redirect: 'error', ...})"
+          - pattern: $F($URL)
+          - pattern: $F($URL, $OPTS)
+      - metavariable-regex:
+          metavariable: $F
+          regex: ^(fetch|(window|globalThis|self)\??\.fetch)$
+      - pattern-not: '$F($URL, {..., redirect: "error", ...})'
+      - pattern-not: "$F($URL, {..., redirect: 'error', ...})"
+      - pattern-not: '$F($URL, {..., redirect: "error", ...} satisfies $T)'
     # paths: intentionally omitted. Path scoping is declared in the pack's
     # checks.yml.fragment stub entry (see core/companion/semgrep/README.md).

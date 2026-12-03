@@ -93,9 +93,9 @@ def commit(cwd, name="f", text="x", msg="c") -> str:
     return git(cwd, "rev-parse", "HEAD")
 
 
-def run(cwd, *args):
+def run(cwd, *args, env=GIT_ENV):
     return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=cwd, capture_output=True,
-                          text=True, env=GIT_ENV)
+                          text=True, env=env)
 
 
 @pytest.fixture
@@ -116,8 +116,8 @@ def repo(tmp_path):
     return r, skill
 
 
-def lookup(r, skill, gate="convention", target="feat", sections=SECTIONS):
-    return run(r, "lookup", gate, target, "main", str(skill), *(sections if gate == "convention" else ()))
+def lookup(r, skill, gate="convention", target="feat", sections=SECTIONS, env=GIT_ENV):
+    return run(r, "lookup", gate, target, "main", str(skill), *(sections if gate == "convention" else ()), env=env)
 
 
 def key_now(r, skill, gate="convention", target="feat", sections=SECTIONS) -> str:
@@ -128,13 +128,13 @@ def key_now(r, skill, gate="convention", target="feat", sections=SECTIONS) -> st
     return keys[0] if keys else ""
 
 
-def record(r, skill, echo=None, gate="convention", target="feat", sections=SECTIONS, key=None):
+def record(r, skill, echo=None, gate="convention", target="feat", sections=SECTIONS, key=None, env=GIT_ENV):
     if echo is None:
         echo = git(r, "rev-parse", target if target != "unpushed-main" else "HEAD")
     if key is None:
         key = key_now(r, skill, gate=gate, target=target, sections=sections)
     return run(r, "record", gate, target, "main", str(skill), echo, key,
-               *(sections if gate == "convention" else ()))
+               *(sections if gate == "convention" else ()), env=env)
 
 
 def recorded(r, skill, **kw):
@@ -144,6 +144,33 @@ def recorded(r, skill, **kw):
 
 
 # ── reuse, and each leg of the key ─────────────────────────────────────────────────────
+
+def test_harness_lookup_of_a_recorded_verdict(repo, harness_case):
+    selectors, expected = harness_case
+    recorded(*repo)
+    result = lookup(*repo, env=dict(GIT_ENV, **selectors))
+    if expected == "error":
+        assert result.returncode == 2 and "SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex)" in result.stderr
+    elif expected == "claude":
+        assert result.returncode == 0 and result.stdout.startswith("REUSE feat")
+    else:
+        assert result.returncode == 3 and result.stdout.startswith("MISS") and "KEY:" not in result.stdout
+        assert f"{expected} selected Codex" in result.stdout
+
+
+def test_harness_record_with_a_valid_claude_key(repo, harness_case):
+    selectors, expected = harness_case
+    result = record(*repo, env=dict(GIT_ENV, **selectors))
+    cached = list((repo[0] / "sysop/runtime/gate-verdicts").glob("*.json"))
+    if expected == "claude":
+        assert result.returncode == 0 and result.stdout.startswith("RECORDED feat") and len(cached) == 1
+    else:
+        assert result.returncode == 2 and not cached
+        if expected == "error":
+            assert "SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex)" in result.stderr
+        else:
+            assert "Codex cannot write" in result.stderr and f"{expected} selected Codex" in result.stderr
+
 
 def test_a_missing_record_is_a_miss_and_a_recorded_approval_is_reused(repo):
     r, skill = repo
@@ -477,7 +504,6 @@ def test_workflow_md_row_matches_the_script_s_usage():
 
 @pytest.mark.parametrize("argv", [
     ["lookup", "security", "feat", "main", "{skill}", "Prevention Conventions"],
-    ["lookup", "convention", "feat", "main", "{skill}"],
     ["lookup", "convention", "feat", "main", "{skill}", "## Prevention Conventions"],
     ["lookup", "convention", "<target>", "main", "{skill}", "Prevention Conventions"],
     ["lookup", "convention", "feat", "<default branch>", "{skill}", "Prevention Conventions"],
@@ -498,6 +524,23 @@ def test_a_key_that_cannot_be_computed_exits_2(repo, tmp_path, argv):
     assert not p.stdout.startswith("REUSE")
     if any(a in ("<target>", "<default branch>") for a in argv):
         assert "substitute the target" in p.stderr, p.stderr
+
+
+def test_a_lookup_with_no_sections_keys_on_the_set_convention_size_derives(repo):
+    """`Q-473`: Step 2b passes no section names, so the key must name the set the agent is
+    handed. Over the fixture's `CLAUDE.md` that set is the two names (`## Commands` is
+    descriptive), so the keys match; a section of the consumer's own joins the derived set
+    and moves the key away from the two-name one."""
+    r, skill = repo
+
+    def key(*sections):
+        p = run(r, "lookup", "convention", "feat", "main", str(skill), *sections)
+        assert p.returncode == 3, (p.stdout, p.stderr)
+        return re.search(r"^KEY: ([0-9a-f]{64})$", p.stdout, re.M).group(1)
+
+    assert key() == key(*SECTIONS)
+    (r / "CLAUDE.md").write_text(CLAUDE + "\n## Evidence rules\n\n- Cite a command.\n", encoding="utf-8")
+    assert key() == key(*SECTIONS, "Evidence rules") != key(*SECTIONS)
 
 
 ARMED = SKILL.replace("Text before the step.", "Text before the step.\n\n<!-- sysop:arm=4a-y -->") \
@@ -538,7 +581,7 @@ def test_a_role_line_in_a_step_2b_arm_is_the_one_read(repo):
     assert p.returncode == 3 and "model" in p.stdout, p.stdout
 
 
-@pytest.mark.parametrize("arm", ["2b-no-conventions", "2b-large-diff", "2b-twin-spawn", "2b-leak"])
+@pytest.mark.parametrize("arm", ["2b-no-conventions", "2b-twin-spawn", "2b-leak"])
 def test_each_shipped_step_2b_arm_is_in_the_shipped_cut(tmp_path, arm):
     """One edit per shipped arm moves the cut (Phase 406's round, lens B: only the equality
     with the test splice covered the shipped arms)."""
@@ -628,7 +671,8 @@ def test_the_skill_s_commands_name_the_script_s_gates_and_argument_order():
         if sub == "record":
             assert rest[:2] == ['"<echoed SHA>"', '"<key>"'], c
             rest = rest[2:]
-        assert rest == ([] if gate == "security" else ['"Prevention Conventions"', '"Testing Patterns"']), c
+        # No section names for either gate: the convention set is derived by the script (`Q-473`).
+        assert rest == [], c
 
 
 def test_both_lookups_come_before_anything_is_read_for_the_target():
@@ -637,7 +681,7 @@ def test_both_lookups_come_before_anything_is_read_for_the_target():
     text = text_of(CLOSE_DIR / "SKILL.md")
     loop = text.index("**For each remaining target:**")
     conv = text.index("python3 sysop/scripts/gate_verdict.py lookup convention")
-    assert loop < conv < text.index("1. Read the **entire** convention-bearing set", loop)
+    assert loop < conv < text.index("1. **The set is every section the measurement below prints**", loop)
     sec = text.index("python3 sysop/scripts/gate_verdict.py lookup security")
     assert sec < text.index('python3 sysop/scripts/security_map_filter.py "<target>"')
     assert "A target whose lookup printed no `KEY:` is not recorded." in text

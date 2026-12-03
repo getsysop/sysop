@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-fix 6b4a921543ba1abe "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-fix 83d3bb63dece459f "<skill directory>"
 ```
 
 It prints `LOADED: 4a-fix`. **Exit 2**: stop and show its stderr.
@@ -52,9 +52,9 @@ It prints `LOADED: 4a-fix`. **Exit 2**: stop and show its stderr.
    - `isolation: "worktree"`
    - `description: "Fix re-check: <fix-sha>"`
    - `prompt`: Step 2b step 3's prompt, with these substitutions and nothing else changed:
-     - the opening line: *"You are re-checking fixes the close made to approved work, just before it merges to production. Review the diff below for violations of the project's conventions, and BLOCK any hunk that does more than the note it cites asked for."*
+     - the opening line: *"You are re-checking fixes the close made to approved work, just before it merges to production. Review this target's diff for violations of the project's conventions, and BLOCK any hunk that does more than the note it cites asked for."*
      - `<PIN>` is `<fix-sha>`, and `## Target` is `fix commit <fix-sha>`.
-     - `## Diff` carries `git diff <fix-sha>^ <fix-sha>` under Step 2b step 1's 1,000-line rule. Above it, the retrieval command is `python3 sysop/scripts/git_ro.py "<absolute path to the pinned checkout>" diff <fix-sha>^ <fix-sha>`.
+     - `## Diff` carries `git diff <fix-sha>^ <fix-sha> --stat`, then the retrieval command `python3 sysop/scripts/git_ro.py "<absolute path to the pinned checkout>" diff <fix-sha>^ <fix-sha>`, as Step 2b step 1 says.
      - a `## Notes being fixed` block after `## Diff`, listing verbatim each note the commit claims to fix.
      - the `NOTES:` block and its paragraph are removed. The re-check raises no notes, so fixing at close is one pass.
 

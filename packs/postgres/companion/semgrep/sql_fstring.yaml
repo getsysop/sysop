@@ -1,29 +1,64 @@
 rules:
   - id: sql-fstring
     message: >
-      f-string SQL passed to $CONN.execute() or sqlalchemy.text(). Use
-      parameterized queries: conn.execute(sqlalchemy.text("... :param ..."),
-      {"param": val}). F-strings bypass SQL parameterization and risk SQL
-      injection.
+      SQL built with an f-string, % or .format() and handed to .execute(),
+      .exec_driver_sql() or sqlalchemy.text(). Use parameterized queries:
+      conn.execute(sqlalchemy.text("... :param ..."), {"param": val}).
+      Formatted strings bypass SQL parameterization and risk SQL injection.
     severity: ERROR
     languages: [python]
-    # Matches f-string SQL in conn.execute() or conn.execute(sqlalchemy.text()).
-    # Regex version (sql-fstring) misses lowercase SQL keywords and multi-line
-    # constructs. This AST rule catches the call regardless of SQL content.
+    # Catches an f-string, %- or .format()-built string handed straight to
+    # execute() / exec_driver_sql() / text(), regardless of SQL content. The
+    # safe DBAPI spelling, execute("... %s", (val,)), passes its values as a
+    # second argument and is not matched; execute("... %s" % val) is. (The
+    # regex version, sql-fstring, misses lowercase keywords and multi-line
+    # constructs.) `text(...)` is matched however sqlalchemy's `text` was
+    # imported (`sqlalchemy.text`, `sa.text`, `from sqlalchemy import text`)
+    # and as a bare `text(...)` call, so `from sqlalchemy.sql import text` and
+    # sqlmodel's re-export are covered too. Any other `.text()` method
+    # (`st.text(f"...")`) is not matched, and neither is `text` imported under
+    # another name from a module semgrep does not resolve to sqlalchemy
+    # (`from sqlalchemy.sql import text as t`); `from sqlalchemy import text as
+    # sql_text` is resolved and matched. A bare `text(f"...")` from any other
+    # library is matched too. A `text(...)` built inside execute() is reported
+    # once: an f-string one at the execute() call, as before; a %- or
+    # .format()-built one at the text() call.
+    #
+    # Not covered: a statement concatenated from parts (`text(a + b)`).
+    # Concatenation mostly composes module constants and helper output, and
+    # telling those from tainted input needs taint mode.
     pattern-either:
       - pattern: $CONN.execute(f"...", ...)
+      - pattern: $CONN.execute("..." % $X, ...)
+      - pattern: $CONN.execute("...".format(...), ...)
+      - pattern: $CONN.exec_driver_sql(f"...", ...)
+      - pattern: $CONN.exec_driver_sql("..." % $X, ...)
+      - pattern: $CONN.exec_driver_sql("...".format(...), ...)
+      # Kept from the first version of this rule so its findings keep their
+      # span: baselines and `no-check` markers key on the reported line and
+      # the matched text. The text() arms below skip what it reports.
       - pattern: $CONN.execute(sqlalchemy.text(f"..."), ...)
+      - patterns:
+          - pattern-either:
+              - pattern: sqlalchemy.text(f"...")
+              - pattern: sqlalchemy.text("..." % $X)
+              - pattern: sqlalchemy.text("...".format(...))
+              - pattern: text(f"...")
+              - pattern: text("..." % $X)
+              - pattern: text("...".format(...))
+          - pattern-not-inside: $CONN.execute(sqlalchemy.text(f"..."), ...)
     # paths: intentionally omitted. Path scoping is declared in the pack's
     # checks.yml.fragment stub entry (see core/companion/semgrep/README.md).
 
   - id: sql-fstring-multiline
     message: >
-      Multi-line f-string whose first content line is a SQL DML keyword. The
+      Multi-line f-string whose first content line is a SQL DML keyword or a
+      CTE's WITH. The
       grep check `sql-fstring` is line-oriented and cannot see this shape — the
       f-string prefix and the keyword are on different lines — and
-      `sql-fstring` above only reaches an f-string handed STRAIGHT to
-      .execute() / sqlalchemy.text(). An f-string built here and executed later
-      is covered by neither. Use a parameterized query:
+      `sql-fstring` above only reaches a formatted string handed STRAIGHT to
+      .execute() / .exec_driver_sql() / text(). An f-string built here and
+      executed later is covered by neither. Use a parameterized query:
       conn.execute(sqlalchemy.text("... :param ..."), {"param": val}).
     severity: ERROR
     languages: [python]
@@ -50,6 +85,10 @@ rules:
     # triple quote. `f"""\n    Deleted {n} rows"""` does not match; neither does
     # a docstring, which has no f prefix.
     #
+    # `WITH` is matched only in a CTE's shape — `WITH [RECURSIVE] name
+    # [(cols)] AS [[NOT] MATERIALIZED] (` — because the bare word opens prose
+    # too: `f"""\n    With the following context..."""` must not match.
+    #
     # `|-`, not `|`, on the block scalar below. A plain `|` keeps the trailing
     # newline, which lands INSIDE the regex as a literal `\n` after the `\b` —
     # so the pattern then demands a line break immediately after the SQL
@@ -57,5 +96,5 @@ rules:
     # findings, which is the shape of a guard that is present and inert.
     patterns:
       - pattern-regex: |-
-          (?m)(?:[fF][rR]?|[rR][fF])("""|''')[ \t]*\r?\n[ \t]*(?i:SELECT|INSERT|UPDATE|DELETE|ALTER|DROP)\b
+          (?m)(?:[fF][rR]?|[rR][fF])("""|''')[ \t]*\r?\n[ \t]*(?:(?i:SELECT|INSERT|UPDATE|DELETE|ALTER|DROP)\b|(?i:WITH)\s+(?:(?i:RECURSIVE)\s+)?[\w"{}]+(?:\s*\([^)]*\))?\s+(?i:AS)\s*(?:(?:(?i:NOT)\s+)?(?i:MATERIALIZED)\s*)?\()
     # paths: intentionally omitted, same as above.

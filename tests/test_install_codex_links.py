@@ -66,6 +66,20 @@ def _consumer(root, files=None):
     return root
 
 
+
+# The setup this module tests is opt-in (Phase 511). A run over a target with no lock
+# yet asks for it, as a consumer who wants it would; a run over an existing lock
+# passes no flag, so it reads the choice the lock recorded, which is the behaviour
+# under test. A test that names either flag itself gets exactly what it names, and
+# the default-off behaviour has its own tests, which call the installer directly.
+def _opted_in(target, extra):
+    if {"--codex-links", "--no-codex-links", "--codex-lifecycle"}.intersection(extra):
+        return list(extra)
+    if (Path(target) / ".claude" / "sysop.lock").exists():
+        return list(extra)
+    return [*extra, "--codex-links"]
+
+
 def _install(target, *extra, path_prefix=None):
     env = dict(os.environ)
     prefix = os.path.dirname(sys.executable)
@@ -73,7 +87,7 @@ def _install(target, *extra, path_prefix=None):
         prefix = f"{path_prefix}{os.pathsep}{prefix}"
     env["PATH"] = prefix + os.pathsep + env["PATH"]
     return subprocess.run(
-        ["bash", str(INSTALL_SH), str(target), "--packs", "", "--yes", *extra],
+        ["bash", str(INSTALL_SH), str(target), "--packs", "", "--yes", *_opted_in(target, extra)],
         capture_output=True, text=True, env=env,
     )
 
@@ -94,7 +108,7 @@ def _lock(target):
 
 
 def _agents_in_lock(target):
-    return sorted(p for p in _lock(target)["managed_paths"] if p.startswith(".agents"))
+    return sorted(p for p in _lock(target)["managed_paths"] if p.startswith(".agents/skills/"))
 
 
 def _commit_count(target):
@@ -184,9 +198,20 @@ class TestOptOut:
         target = _consumer(tmp_path / "optout")
         _install_ok(target, "--no-codex-links")
 
-        assert not (target / ".agents").exists()
+        assert not (target / ".agents" / "skills").exists()
         assert _agents_in_lock(target) == []
         assert _lock(target)["codex_links"] is False
+        _no_probe_artifacts(target)
+
+    def test_no_codex_links_and_no_antigravity_creates_no_agents_dir(self, tmp_path):
+        target = _consumer(tmp_path / "optout-both")
+        _install_ok(target, "--no-codex-links", "--no-antigravity")
+
+        assert not (target / ".agents").exists()
+        assert not (target / "AGENTS.md").exists()
+        assert _agents_in_lock(target) == []
+        assert _lock(target)["codex_links"] is False
+        assert _lock(target)["antigravity"] is False
         _no_probe_artifacts(target)
 
 
@@ -210,7 +235,7 @@ class TestReinstall:
         target = _consumer(tmp_path / "dupes")
         _install_ok(target)
         _install_ok(target, "--force")
-        paths = [p for p in _lock(target)["managed_paths"] if p.startswith(".agents")]
+        paths = [p for p in _lock(target)["managed_paths"] if p.startswith(".agents/skills/")]
         assert len(paths) == len(set(paths)) == 2
 
 
@@ -399,10 +424,16 @@ class TestConsumerCoexistence:
         assert ".agents/skills/consumer-helper" not in _lock(target)["managed_paths"]
 
     def test_installer_emits_no_agents_md(self, tmp_path):
-        """The AGENTS.md shim is deliberately not built — links register, prose
-        only routes. A stray emission would compete for the 32 KiB budget."""
+        """Phase 142 originally pinned no AGENTS.md by default because Codex links
+        register directly (prose only routes) and a stray emission would compete
+        for Codex's 32 KiB combined project-instruction budget.
+
+        The default changed on purpose to emit an AGENTS.md bridge for
+        Antigravity; --no-antigravity preserves the original no-AGENTS.md
+        contract for Codex-only repos protecting that 32 KiB budget.
+        """
         target = _consumer(tmp_path / "no-agents-md")
-        _install_ok(target)
+        _install_ok(target, "--no-antigravity")
         assert not (target / "AGENTS.md").exists()
 
 
@@ -411,14 +442,26 @@ class TestCapabilityProbe:
 
     def test_probe_failure_warns_and_install_proceeds(self, tmp_path, failing_ln):
         target = _consumer(tmp_path / "noprobe")
-        r = _install_ok(target, path_prefix=failing_ln)
+        r = _install_ok(target, "--antigravity", path_prefix=failing_ln)
 
-        assert (target / "sysop").exists(), "a default-on garnish must not brick the install"
-        assert not (target / ".agents").exists()
+        assert (target / "sysop").exists(), "an optional garnish must not brick the install"
+        assert not (target / ".agents" / "skills").exists()
         assert _agents_in_lock(target) == []
         assert "Codex skill links skipped" in r.stdout, "probe failure must be loud"
         assert "Codex: skipped (no symlink support" in r.stdout
+        # Antigravity's manifest is in .agents/, so the note telling the consumer to
+        # drop `git add .agents/` would be false here.
+        assert (target / ".agents" / "skills.json").is_file()
+        assert "Because .agents/ was NOT created" not in r.stdout
         _no_probe_artifacts(target)
+
+    def test_probe_failure_with_antigravity_off_still_says_to_drop_agents(
+        self, tmp_path, failing_ln
+    ):
+        target = _consumer(tmp_path / "noprobe-noagy")
+        r = _install_ok(target, "--no-antigravity", path_prefix=failing_ln)
+        assert not (target / ".agents").exists()
+        assert "Because .agents/ was NOT created" in r.stdout
 
     def test_probe_failure_during_update_leaves_existing_links_alone(
         self, tmp_path, failing_ln
@@ -476,7 +519,9 @@ class TestUpdate:
         lock_path.write_text(json.dumps(data, indent=2) + "\n")
         _commit_all(target, "pre-codex")
 
-    def test_update_from_pre_codex_lock_adds_links(self, tmp_path):
+    def test_update_from_pre_codex_lock_stays_without_links(self, tmp_path):
+        """A lock from before the field existed never had the links. They are opt-in
+        (Phase 511), so a plain update leaves them off and records `false`."""
         target = _consumer(tmp_path / "pre-codex")
         _install_ok(target)
         _commit_all(target)
@@ -485,9 +530,21 @@ class TestUpdate:
 
         _install_ok(target, "--update")
 
+        assert not (target / ".agents").exists()
+        assert _agents_in_lock(target) == []
+        assert _lock(target)["codex_links"] is False
+
+    def test_a_lock_recording_true_keeps_the_links_on_a_plain_update(self, tmp_path):
+        """Every lock written while the links were on by default records `true`. That is
+        honoured as a choice: a plain update keeps the links and sweeps neither."""
+        target = _consumer(tmp_path / "kept")
+        _install_ok(target)  # opted in by the helper, as the old default did
+        _commit_all(target)
+        r = _install_ok(target, "--update")
         _assert_links_correct(target)
         assert _agents_in_lock(target) == sorted(LINK_PATHS)
         assert _lock(target)["codex_links"] is True
+        assert "remove: .agents" not in r.stdout
 
     def test_skill_body_upgrade_flows_through_an_untouched_link(self, tmp_path):
         """The link is an entry, not a copy: refreshing the skill body must be
@@ -553,7 +610,7 @@ class TestStickyOptOut:
 
         # 2. Plain update — no retyped flag — must honor the lock.
         _install_ok(target, "--update")
-        assert not (target / ".agents").exists() or not list(
+        assert not (target / ".agents" / "skills").exists() or not list(
             (target / ".agents" / "skills").iterdir()
         )
         assert _lock(target)["codex_links"] is False
@@ -850,18 +907,22 @@ class TestDocumentedCommitLine:
     def test_documented_line_actually_works_on_a_fresh_loop_install(self, tmp_path):
         """Run the README's loop-mode line verbatim against a real install."""
         target = _consumer(tmp_path / "quickstart")
-        _install_ok(target, "--mode", "loop")
+        _install_ok(target, "--mode", "loop", "--antigravity")
 
         add = subprocess.run(
             ["git", "add", ".claude/", "sysop/", "CLAUDE.md", ".gitignore"],
             cwd=target, capture_output=True, text=True,
         )
         assert add.returncode == 0, f"documented line failed: {add.stderr}"
-        # …and the conditional path as its own command, exactly as documented (Phase 151).
+        # …and the conditional paths as their own commands, exactly as documented.
         add_agents = subprocess.run(
             ["git", "add", ".agents/"], cwd=target, capture_output=True, text=True
         )
         assert add_agents.returncode == 0, f"documented .agents/ line failed: {add_agents.stderr}"
+        add_agents_md = subprocess.run(
+            ["git", "add", "AGENTS.md"], cwd=target, capture_output=True, text=True
+        )
+        assert add_agents_md.returncode == 0, f"documented AGENTS.md line failed: {add_agents_md.stderr}"
         _git(target, "commit", "-qm", "chore: install Sysop (loop mode)")
         # The links are tracked, and tracked AS links (mode 120000), not as
         # copies of the skill bodies.
@@ -888,3 +949,152 @@ class TestFlagSurface:
         end = body.index("\ndetect_committed_divergence()", start)
         assert "--no-codex-links" not in body[start:end]
         assert "--codex-links" not in body[start:end]
+
+
+class TestOffByDefault:
+    """Phase 511: the links are created only when asked for. These call the installer
+    without the module helper's opt-in."""
+
+    def _bare(self, target, *extra):
+        env = dict(os.environ)
+        env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env["PATH"]
+        r = subprocess.run(
+            ["bash", str(INSTALL_SH), str(target), "--packs", "", "--yes", *extra],
+            capture_output=True, text=True, env=env,
+        )
+        assert r.returncode == 0, r.stdout + r.stderr
+        return r
+
+    @pytest.mark.parametrize("mode", ["full", "loop"])
+    def test_a_fresh_install_creates_no_links_and_records_false(self, tmp_path, mode):
+        target = _consumer(tmp_path / f"fresh-{mode}")
+        r = self._bare(target, "--mode", mode)
+        assert not (target / ".agents").exists()
+        assert _agents_in_lock(target) == []
+        assert _lock(target)["codex_links"] is False
+        assert "codex skill links" not in r.stdout
+        _no_probe_artifacts(target)
+
+    def test_the_flag_given_later_turns_them_on_and_the_lock_keeps_them(self, tmp_path):
+        target = _consumer(tmp_path / "later")
+        self._bare(target)
+        _commit_all(target)
+        self._bare(target, "--update", "--codex-links")
+        _assert_links_correct(target)
+        assert _lock(target)["codex_links"] is True
+        _commit_all(target, "links on")
+        self._bare(target, "--update")
+        _assert_links_correct(target)
+        assert _agents_in_lock(target) == sorted(LINK_PATHS)
+
+    def test_a_readopt_over_a_lock_recording_true_keeps_the_links(self, tmp_path):
+        target = _consumer(tmp_path / "readopt-true")
+        self._bare(target, "--codex-links")
+        _commit_all(target)
+        lock_path = target / ".claude" / "sysop.lock"
+        data = json.loads(lock_path.read_text())
+        data["sysop_commit"] = ""
+        lock_path.write_text(json.dumps(data, indent=2) + "\n")
+        _commit_all(target, "a lock with no anchor")
+        self._bare(target, "--adopt")
+        assert _lock(target)["codex_links"] is True
+        assert _agents_in_lock(target) == sorted(LINK_PATHS)
+        _assert_links_correct(target)
+
+    def test_the_documented_commit_line_survives_a_default_install(self, tmp_path):
+        """With neither optional setup, `.agents/` and `AGENTS.md` do not exist; the
+        documented line gives each its own `git add`, so the rest still commits."""
+        target = _consumer(tmp_path / "plain")
+        self._bare(target, "--mode", "loop")
+        r = subprocess.run(
+            ["bash", "-c",
+             "git add .claude/ sysop/ CLAUDE.md .gitignore; git add .agents/ 2>/dev/null; "
+             "git add AGENTS.md 2>/dev/null; git commit -qm 'chore: install Sysop'"],
+            cwd=target, capture_output=True, text=True,
+        )
+        assert r.returncode == 0, r.stderr
+        assert _git(target, "status", "--porcelain").stdout.strip() == ""
+
+    @pytest.mark.parametrize("damage", ["lost", "unreadable"])
+    def test_adopt_with_no_recorded_choice_keeps_sysops_links(self, tmp_path, damage):
+        """A lost or unreadable lock records no choice; Sysop's own links on disk say the
+        setup was on, so the rebuilt lock keeps them and the next update removes nothing."""
+        target = _consumer(tmp_path / f"adopt-{damage}")
+        self._bare(target, "--codex-links")
+        _commit_all(target)
+        lock_path = target / ".claude" / "sysop.lock"
+        if damage == "lost":
+            _git(target, "rm", "-q", ".claude/sysop.lock")
+        else:
+            lock_path.write_text("{not json\n")
+        _commit_all(target, f"lock {damage}")
+        self._bare(target, "--adopt")
+        assert _lock(target)["codex_links"] is True
+        assert _agents_in_lock(target) == sorted(LINK_PATHS)
+        _commit_all(target, "adopted")
+        r = self._bare(target, "--update")
+        assert "remove: .agents" not in r.stdout
+        _assert_links_correct(target)
+
+    def test_adopt_with_no_recorded_choice_and_no_links_stays_off(self, tmp_path):
+        target = _consumer(tmp_path / "adopt-none")
+        self._bare(target)
+        _commit_all(target)
+        _git(target, "rm", "-q", ".claude/sysop.lock")
+        _commit_all(target, "lock lost")
+        self._bare(target, "--adopt")
+        assert _lock(target)["codex_links"] is False
+        assert not (target / ".agents").exists()
+
+    def test_adopt_flag_beats_links_on_disk(self, tmp_path):
+        target = _consumer(tmp_path / "adopt-flag")
+        self._bare(target, "--codex-links")
+        _commit_all(target)
+        _git(target, "rm", "-q", ".claude/sysop.lock")
+        _commit_all(target, "lock lost")
+        self._bare(target, "--adopt", "--no-codex-links")
+        assert _lock(target)["codex_links"] is False
+
+    def test_a_plain_reinstall_over_an_unreadable_lock_keeps_sysops_links(self, tmp_path):
+        """The run's own lock read: an unreadable lock records no choice, so the links on
+        disk answer, and nothing is removed or blamed on a flag nobody passed."""
+        target = _consumer(tmp_path / "unreadable-reinstall")
+        self._bare(target, "--codex-links", "--antigravity")
+        _commit_all(target)
+        (target / ".claude" / "sysop.lock").write_text("{not json\n")
+        _commit_all(target, "lock damaged")
+        r = self._bare(target)
+        assert "remove:" not in r.stdout, r.stdout
+        assert "--no-codex-links" not in r.stdout and "--no-antigravity" not in r.stdout
+        _assert_links_correct(target)
+        assert (target / "AGENTS.md").is_file()
+        lock = _lock(target)
+        assert lock["codex_links"] is True and lock["antigravity"] is True
+
+    def test_adopt_with_no_recorded_choice_and_one_link_keeps_both(self, tmp_path):
+        """Either of Sysop's links is evidence: with one left, the links stay on and the
+        next update recreates the other, rather than removing the one still working."""
+        target = _consumer(tmp_path / "adopt-one")
+        self._bare(target, "--codex-links")
+        _commit_all(target)
+        (target / ".agents" / "skills" / "codebase-review").unlink()
+        _git(target, "rm", "-q", "--cached", ".agents/skills/codebase-review", ".claude/sysop.lock")
+        (target / ".claude" / "sysop.lock").unlink()
+        _commit_all(target, "one link and the lock lost")
+        self._bare(target, "--adopt")
+        assert _lock(target)["codex_links"] is True
+        _commit_all(target, "adopted")
+        self._bare(target, "--update")
+        _assert_links_correct(target)
+
+    def test_a_plain_reinstall_over_an_unreadable_lock_keeps_one_remaining_link(self, tmp_path):
+        target = _consumer(tmp_path / "unreadable-one")
+        self._bare(target, "--codex-links")
+        _commit_all(target)
+        (target / ".agents" / "skills" / "security-audit").unlink()
+        (target / ".claude" / "sysop.lock").write_text("{not json\n")
+        _commit_all(target, "one link left, lock damaged")
+        r = self._bare(target)
+        assert "remove:" not in r.stdout, r.stdout
+        _assert_links_correct(target)
+

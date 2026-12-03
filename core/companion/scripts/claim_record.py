@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """claim_record.py — `/claim-task` Step 7f item 1: write `## Test decision` and `## Plan` into the body file.
 
-    python3 sysop/scripts/claim_record.py "<CLAIM_ID>" "<RUN_ID>" "<BODY_PATH>" '<TEST_DECISION>'
+    python3 sysop/scripts/claim_record.py "<CLAIM_ID>" "<RUN_ID>" "<BODY_PATH>" '<TEST_DECISION>' [--codex-return]
 
 Run in the main checkout. Option C: writes the planner's test decision and plan into the task's
 body file and reports whether the sealed plan-review report is present.
@@ -13,6 +13,10 @@ command-length limit), moved verbatim.
 import os, sys, json, subprocess, tempfile
 from pathlib import Path
 
+if len(sys.argv) not in (5, 6) or sys.argv[5:] not in ([], ["--codex-return"]):
+    print("ERROR: expected claim, run, body, test decision, and optional --codex-return", file=sys.stderr)
+    sys.exit(2)
+codex_return = sys.argv[5:] == ["--codex-return"]
 claim_id, run_id, body_rel, test_decision = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 if "<" in claim_id or "<" in run_id or "<" in body_rel:
     print("ERROR: placeholder not substituted: {!r} {!r} {!r}".format(
@@ -64,13 +68,22 @@ body = body.resolve()
 # envelope. An absent one is RECORDED, never silently dropped -- a missing record and a
 # lost one must not look the same (Step 7c's transport check writes the same distinction
 # to review-transport.md).
-env_path = main_root / "sysop" / "runtime" / "subagent-envelopes" / (claim_id + ".review.json")
 sealed = None
-if env_path.is_file():
+if codex_return:
+    from codex_lifecycle import Refuse, read_codex_plan_review
+
     try:
-        sealed = json.loads(env_path.read_text(encoding="utf-8")).get("review_report_raw")
-    except ValueError:
-        sealed = None
+        sealed = read_codex_plan_review(run_dir, claim_id)
+    except (Refuse, OSError, ValueError) as exc:
+        print(f"ERROR: no validated Codex plan-review return in this run: {exc}", file=sys.stderr)
+        sys.exit(4)
+else:
+    env_path = main_root / "sysop" / "runtime" / "subagent-envelopes" / (claim_id + ".review.json")
+    if env_path.is_file():
+        try:
+            sealed = json.loads(env_path.read_text(encoding="utf-8")).get("review_report_raw")
+        except ValueError:
+            pass
 
 def fence_mark(line):
     """`(char, length)` if this line is a fence marker, else None.
@@ -315,7 +328,7 @@ block += [
     "## Plan",
     "",
     "_Written by `/claim-task --plan-only` (option C), run `{}`. The plan below was "
-    "adversarially reviewed before it was written here; the sealed report follows it. "
+    "adversarially reviewed before it was written here; the review report follows it. "
     "A later `/claim-task {}` reads this section as a PRESENCE test, skips the planner, "
     "and re-reviews the plan against today's `main`._".format(run_id, claim_id),
     "",
@@ -323,7 +336,7 @@ block += [
     plan_text,
     fence,
     "",
-    "### Sealed review report",
+    "### Codex review report (validated return text)" if codex_return else "### Sealed review report",
     "",
 ]
 if sealed:
@@ -378,4 +391,7 @@ except BaseException:
         os.unlink(tmp)
     raise
 print("wrote {} ({} bytes)".format(body, len(out)))
-print("sealed_report: " + ("present" if sealed else "ABSENT"))
+if codex_return:
+    print("codex_review_report: present (validated return text)")
+else:
+    print("sealed_report: " + ("present" if sealed else "ABSENT"))
