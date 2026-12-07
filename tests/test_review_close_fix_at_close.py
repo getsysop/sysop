@@ -285,10 +285,13 @@ def recheck_problems(text: str) -> list[str]:
     if not states(live, "The re-check raises no notes, so fixing at close is one pass."):
         p.append("the re-check may raise notes, which makes fixing at close a loop")
     # Phase 482 (`Q-735`): the file arm's receipt is checked as Step 2b step 4 checks it.
+    # Phase 515 (`Q-736`): and each map copy Step 2b's `2b-map` arm cut for a fixed target.
     if not states(live, "`## Project conventions` is what Step 2b sent: the same paste, or the "
                         "same `sysop/runtime/2b-conventions.md`, whose `READ:` line you check with "
                         "`review_pins.py receipt` as Step 2b step 4 does; item 5 says what its "
-                        "exit decides here."):
+                        "exit decides here.") or not states(
+            live, "for each target whose notes this commit fixes, run `python3 "
+                  "sysop/scripts/convention_map.py path \"<target>\"`"):
         p.append("the re-check no longer routes against the conventions Step 2b sent")
     if "Spawn no security twin." not in live:
         p.append("the re-check may now spawn a security twin the scope rule made unnecessary")

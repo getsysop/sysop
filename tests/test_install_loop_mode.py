@@ -58,7 +58,7 @@ LOOP_SHARED_STEMS = {
     "fanout-evidence", "upstream-repo",
 }
 EXCLUDED_SHARED_STEMS = {
-    "codex-lifecycle",
+    "agy-lifecycle", "codex-lifecycle",
     "decomposition-rubric", "guided-mode", "main-push-guard",
     "plan-review-preference", "ui-verify",
 }
@@ -81,13 +81,13 @@ LOOP_SCRIPTS = {
     "_skill_walk.py",
 }
 EXCLUDED_SCRIPTS = {
-    "codex_lifecycle.py",
+    "_lifecycle_common.py", "agy_hooks.py", "agy_lifecycle.py", "codex_lifecycle.py",
     # Phase 386 (`Q-409` P3): heredocs of `/review-close` (1-pre, 3c, 3b, 4c) and
     # `/claim-task` (7f) that became scripts. Loop mode installs neither skill.
     "clone_sync.py", "smoke_detect.py", "pending_doc_collect.py", "close_index.py",
     "claim_record.py",
     # Phase 387: review-close's remaining always-run heredocs (2a, 2b, 2e, 3b, 3c, 4a, 4c).
-    "feature_branch.py", "convention_size.py", "claim_artifacts.py", "workspace_locate.py",
+    "feature_branch.py", "convention_size.py", "convention_map.py", "claim_artifacts.py", "workspace_locate.py",
     "smoke_record.py", "pr_head_check.py", "close_check.py",
     # Phase 394 (`Q-667`): Step 2b's verdict reuse. Phase 395 (`Q-666`): its security copy.
     "gate_verdict.py", "security_map_filter.py",
@@ -100,6 +100,8 @@ EXCLUDED_SCRIPTS = {
     "resolve_append_conflict.py",
     # Phase 446 (`Q-547`): the closed-task check that pr_head_check.py and git_check.py import.
     "_closed_tasks.py",
+    # Phase 515 (`Q-736`): the `key: value` section reader close_run.py and convention_size.py share.
+    "_key_value.py",
     # Phase 469 (`Q-738`): the staleness measure pending_doc_collect.py and sitrep_survey.py import.
     "_doc_drift.py",
     # Phase 485 (`Q-775`): the tooling-link rule close_state, clone_sync, feature_branch and

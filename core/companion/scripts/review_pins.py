@@ -20,21 +20,23 @@ are those commands, as one each.
 so a close that skips the write cannot hand every agent the previous close's conventions; it
 prints `CLEARED:` or `ABSENT:`. `receipt` checks the line a reviewer handed a copy by path gave
 before its verdict, `READ: <N> lines, last: <the copy's last non-blank line>`, read from stdin,
-against the copy: `sysop/runtime/2b-conventions.md` or a `2b-security*.md` (`Q-735`). A reviewer
+against the copy: `sysop/runtime/2b-conventions.md`, a `2b-conventions-map-<12 hex>.md` (the
+consumer's map copy, `convention_map.py`) or a `2b-security*.md` (`Q-735`). A reviewer
 that read 30 lines of a copy, or only a `Read` that failed for size, has not seen its end, which the
 receipt asks for. `N` may be
 the copy's line count, its newline count, the number of its last non-blank line, or one past a
 final newline (Claude Code's `Read` shows a blank line there); the line compares with whitespace runs as one space,
 and may sit in one pair of backticks or double quotes; a count may carry thousands commas, and
 the whole line may sit in backticks. It prints `RECEIPT OK: <path> (<n> lines)`
-or `MISMATCH: <path> — <why>` (exit 1), for no `READ:` line, more than one, or either value
-wrong; `/review-close` voids that verdict. Its `STOP:` (exit 2: a path that is not a Step 2b copy,
+or `MISMATCH: <path> — <why>` (exit 1), for no `READ:` line, no line that matches the copy, two
+that do (a reviewer handed several copies gives one line each, and the copy's is the one that
+matches it); `/review-close` voids that verdict. Its `STOP:` (exit 2: a path that is not a Step 2b copy,
 an empty or missing copy, stdin a terminal) is a check that could not run, and stops the close. `baseline` writes `sysop/runtime/2b-baseline.txt` (`git status --porcelain -uall`) and
 `sysop/runtime/2b-config-baseline.txt` (`git config --local --list`, sorted) and
 `sysop/runtime/2b-agents-baseline.txt` (every linked worktree with its branch, and every
 `worktree-agent-*` tip), replacing any earlier copy and `own`'s list: all are removed first, then
 read, then written, so a capture that fails leaves no file to diff against. The tree baseline
-leaves out these files and `2b-conventions.md`, which the step writes after it. `own` records a
+leaves out these files, `2b-conventions.md` and the map copies, which the step writes after it. `own` records a
 worktree path a spawn's result named, in `sysop/runtime/2b-own.txt`, and refuses a path that is not
 a linked `agent-*` worktree under `.claude/worktrees/`, or one the agents baseline already had. `add` resolves `<revision>` to a commit
 (`refs/heads/<branch>` for a branch target, `HEAD` for the unpushed-main group), makes a detached
@@ -95,6 +97,8 @@ CONFIG_BASELINE = RUNTIME / '2b-config-baseline.txt'
 AGENTS_BASELINE = RUNTIME / '2b-agents-baseline.txt'
 OWN = RUNTIME / '2b-own.txt'
 CONVENTIONS = RUNTIME / '2b-conventions.md'
+# A consumer's convention-map program writes one per target (`convention_map.py run`).
+MAP_COPY = re.compile(r'2b-conventions-map-([0-9a-f]{12})\.md')
 _ENV = {k: v for k, v in os.environ.items()
         if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')}
 
@@ -134,7 +138,9 @@ def tree_now() -> str:
     # Unquoted, so a non-ASCII worktree name matches the path `worktree list` gives (round, lens A).
     read = git('-c', 'core.quotePath=false', 'status', '--porcelain', '-uall')
     status = ''.join(line for line in text(read).splitlines(keepends=True)
-                     if line[3:].rstrip('\n') not in own)
+                     if line[3:].rstrip('\n') not in own
+                     and not (line[3:].rstrip('\n').startswith(f'{RUNTIME}/')
+                              and MAP_COPY.fullmatch(line[3:].rstrip('\n')[len(f'{RUNTIME}/'):])))
     return (status
             + f'# HEAD {text(head).strip() or "(detached)"} {text(git("rev-parse", "HEAD")).strip()}\n'
             + ''.join(f'# {line}\n' for line in refs))
@@ -277,19 +283,24 @@ def cmd_clear_conventions() -> None:
         stop(f'cannot remove {CONVENTIONS}: {e}')
 
 
-RECEIPT_LINE = re.compile(r'^\s*(?:>\s*)?(?:[-*]\s+)?(?:\*\*)?READ:(?:\*\*)?\s*(\d{1,3}(?:,\d{3})+|\d+)\s+lines?\s*[,;]\s*'
-                          r'(?:\*\*)?last(?: line)?:(?:\*\*)?[ \t]?(.*)$')
+def _receipt_re(label: str) -> re.Pattern:
+    return re.compile(r'^\s*(?:>\s*)?(?:[-*]\s+)?(?:\*\*)?' + re.escape(label)
+                      + r'(?:\*\*)?\s*(\d{1,3}(?:,\d{3})+|\d+)\s+lines?\s*[,;]\s*'
+                      r'(?:\*\*)?last(?: line)?:(?:\*\*)?[ \t]?(.*)$')
 
 
-def _receipt_lines(text: str) -> list[re.Match]:
+RECEIPT_LINE = _receipt_re('READ:')
+
+def _receipt_lines(text: str, pattern: re.Pattern = RECEIPT_LINE,
+                   label: str = 'READ:') -> list[re.Match]:
     """Each line of the reviewer's text that is a receipt. A line set whole in backticks is read
     inside them; a receipt anywhere but a line's start is not one."""
     found = []
     for line in text.split('\n'):
         s = line.strip()
-        if len(s) >= 2 and s[0] == s[-1] == '`' and s[1:].lstrip('*').startswith('READ:'):
+        if len(s) >= 2 and s[0] == s[-1] == '`' and s[1:].lstrip('*').startswith(label):
             s = s[1:-1]
-        m = RECEIPT_LINE.match(s)
+        m = pattern.match(s)
         if m:
             found.append(m)
     return found
@@ -314,9 +325,11 @@ def cmd_receipt(path: str) -> None:
     real = Path(os.path.realpath(os.path.expanduser(path)))
     name = real.name
     if (real.parent != Path(os.path.realpath(RUNTIME))
-            or not (name == CONVENTIONS.name or (name.startswith('2b-security') and name.endswith('.md')))):
-        stop(f'{path} is not a copy Step 2b wrote: only sysop/runtime/2b-conventions.md and '
-             'sysop/runtime/2b-security*.md take a receipt')
+            or not (name == CONVENTIONS.name or MAP_COPY.fullmatch(name)
+                    or (name.startswith('2b-security') and name.endswith('.md')))):
+        stop(f'{path} is not a copy Step 2b wrote: only sysop/runtime/2b-conventions.md, '
+             'sysop/runtime/2b-conventions-map-<12 hex>.md and sysop/runtime/2b-security*.md '
+             'take a receipt')
     if sys.stdin is None or sys.stdin.isatty():
         stop("the reviewer's READ: line goes on stdin, through a quoted heredoc")
     try:
@@ -338,18 +351,32 @@ def cmd_receipt(path: str) -> None:
     # counted to its last non-blank one, the line the receipt quotes. Each reached the end.
     tail = max(i for i, line in enumerate(lines) if line.strip()) + 1
     counts = {len(lines), body.count('\n'), tail, len(shown)}
-    if len(given) != 1:
-        print(f'MISMATCH: {real} — {len(given) or "no"} READ: line{"s" if len(given) > 1 else ""}; '
-              'a receipt is exactly one `READ: <N> lines, last: <line>`')
+    if not given:
+        print(f'MISMATCH: {real} — no READ: line; a receipt is a `READ: <N> lines, last: <line>`')
         sys.exit(1)
-    n, last = int(given[0].group(1).replace(',', '')), given[0].group(2)
-    wrong = []
-    if n not in counts:
-        wrong.append(f'it says {n} lines and the copy has {len(lines)}')
-    if not _same_line(last, filled[-1]):
-        wrong.append(f'its last line is not the copy\'s, which reads: {filled[-1].strip()[:200]}')
-    if wrong:
-        print(f'MISMATCH: {real} — ' + '; '.join(wrong))
+
+    def wrong_of(m: re.Match) -> list[str]:
+        n, last = int(m.group(1).replace(',', '')), m.group(2)
+        out = []
+        if n not in counts:
+            out.append(f'it says {n} lines and the copy has {len(lines)}')
+        if not _same_line(last, filled[-1]):
+            out.append(f'its last line is not the copy\'s, which reads: {filled[-1].strip()[:200]}')
+        return out
+
+    # A reviewer handed the conventions copy and a map copy gives one `READ:` line for each, so a
+    # copy's receipt is the one line among them that matches it; two lines that both match it are
+    # one receipt given twice, which is not a receipt.
+    verdicts = [wrong_of(m) for m in given]
+    matching = sum(1 for w in verdicts if not w)
+    if matching > 1:
+        print(f'MISMATCH: {real} — {matching} READ: lines match it; a receipt is exactly one')
+        sys.exit(1)
+    if not matching:
+        why = '; '.join(verdicts[0]) if len(given) == 1 else (
+            f'none of its {len(given)} READ: lines matches it ({len(lines)} lines, last: '
+            f'{filled[-1].strip()[:200]})')
+        print(f'MISMATCH: {real} — {why}')
         sys.exit(1)
     print(f'RECEIPT OK: {real} ({len(lines)} lines)')
 

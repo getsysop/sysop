@@ -30,8 +30,8 @@ Subcommands (each prints one line per fact, and exits 0 unless it says otherwise
 
     finish <run-id> <close-id>
         At the end of Step 3c. Re-reads origin `<default-branch>` (Step 3c fetched
-        it), copies `sysop/runtime/2b-conventions.md` and `2b-security.md` into
-        `2b/`, records the commit the prepare's Step 2a read for each branch (the last
+        it), copies `sysop/runtime/2b-conventions.md`, `2b-security.md` and any convention-map
+        copies (`2b-conventions-map-<12 hex>.md`) into `2b/`, records the commit the prepare's Step 2a read for each branch (the last
         `reviewed` record in the prepare's own `close_arms.py` receipt, `<close-id>`, and in
         a Codex prepare the default branch's too), and marks the run finished. Prints `QUESTIONS: <n>` and one
         `MOVED DURING PREPARE:` line per input that moved since `begin`.
@@ -144,11 +144,11 @@ The unattended close (`Q-411`, Phases 366, 374 and 375) reads CLAUDE.md
 `blast_radius:` ceiling, which selection and the signed gate (`close_gate.py`)
 read; `code_owner:` and `gate_app:`, which the gate and the land require; and
 `attested:`, which the land requires. The governing set is always excluded, compared folded (NFKC, then
-casefold): `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`,
-`.mcp.json`, `.gitmodules` and `.gitattributes` anywhere, any `.claude`, `.agents`
-or `.codex` directory, `sysop/**`, `.github/**`, `/CODEOWNERS` and
-`/docs/CODEOWNERS`; so are tasks that are manual_smoke, solo or user_action, and a
-branch with a held pending doc.
+casefold): `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`,
+`.mcp.json`, `.gitmodules` and `.gitattributes` anywhere, any `.claude`, `.agents`, `.agent`,
+`_agents`, `_agent`, `.gemini-plugin`, `.antigravity-plugin` or `.codex` directory, `sysop/**`,
+`.github/**`, `/CODEOWNERS` and `/docs/CODEOWNERS`; so are tasks that are manual_smoke, solo or
+user_action, and a branch with a held pending doc.
 
     class
         Validates the class and prints it, with a `WARN:` line for each path a
@@ -260,6 +260,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
+import _key_value  # the `key: value` section reader, shared with convention_size.py
 import pending_doc_hold  # the shared pending-doc reader, and its PyYAML bootstrap
 
 CONVENTION_FILES = (
@@ -270,6 +271,31 @@ CONVENTION_FILES = (
     ".claude/security_map.project.md",
 )
 STEP_2B_FILES = ("2b-conventions.md", "2b-security.md")
+# A consumer's convention-map program writes one copy per target (`convention_map.py`), carried
+# with the two above so a resume's `4a-fix` re-check hands the text Step 2b handed.
+MAP_COPY = re.compile(r"2b-conventions-map-[0-9a-f]{12}\.md")
+
+
+def map_program_sha(root: Path) -> dict:
+    """{program: sha} for the convention-map program `## Convention sections` declares, or {}:
+    a changed program cuts different copies, so a resume reruns Step 2b."""
+    import convention_size  # here: it imports this module
+    path = root / "CLAUDE.md"
+    try:
+        value = convention_size.config(convention_size.load(path))["map"] if path.is_file() else ""
+    except convention_size.Unreadable as e:
+        return {"(unreadable)": str(e)[:200]}
+    if not value:
+        return {}
+    program = value.split()[0]
+    return {program: file_sha(root / program)}
+
+
+def step_2b_names(folder: Path) -> list[str]:
+    """`STEP_2B_FILES`, then every map copy in <folder>, by name."""
+    maps = sorted(p.name for p in folder.glob("2b-conventions-map-*.md") if MAP_COPY.fullmatch(p.name)) \
+        if folder.is_dir() else []
+    return [*STEP_2B_FILES, *maps]
 BOM = "\ufeff"
 
 
@@ -450,6 +476,7 @@ def run_inputs(root: Path, default: str) -> dict:
         "origin": ref_sha(root, "refs/remotes/origin/" + default),
         "pr_heads": hashlib.sha256(heads.encode("utf-8", "surrogateescape")).hexdigest(),
         "conventions": {f: file_sha(root / f) for f in CONVENTION_FILES},
+        "map_program": map_program_sha(root),
         "hooks_path": hooks.strip(),
     }
 
@@ -518,12 +545,17 @@ def resumable(run: Path, manifest: dict) -> None:
     if not manifest.get("finished"):
         raise Refuse(f"run {run.name} never finished its prepare: run a fresh close")
     try:
-        source = close_arms.codex_source()
+        current, source = close_arms.active_harness()
     except close_arms.Refuse as e:
         raise Refuse(str(e)) from e
-    current = "codex" if source else "claude"
-    if manifest.get("harness", "claude") != current:
-        hint = close_arms.codex_hint(source) if source else "For a Codex resume, set SYSOP_CODEX_LIFECYCLE=1"
+    prepared = manifest.get("harness", "claude")
+    if prepared != current:
+        if current != "claude":
+            hint = close_arms.harness_hint(current, source)
+        elif prepared == "agy":
+            hint = "For an Antigravity resume, set SYSOP_AGY_LIFECYCLE=1"
+        else:
+            hint = "For a Codex resume, set SYSOP_CODEX_LIFECYCLE=1"
         raise Refuse(f"run {run.name} was prepared under a different harness. {hint}, or run a fresh close")
     if (run / "halted.md").exists():
         raise Refuse(f"run {run.name} halted (see {run / 'halted.md'}): run a fresh close")
@@ -560,6 +592,8 @@ def compare(root: Path, manifest: dict, *, include_origin: bool = True) -> list[
     for f in CONVENTION_FILES:
         if now["conventions"][f] != was["conventions"].get(f):
             lines.append(f"RERUN 2b: {f} changed")
+    if now["map_program"] != was.get("map_program", {}):
+        lines.append("RERUN 2b: the declared convention-map program changed")
     if now["local"] != was["local"]:
         lines.append(f"RERUN 3: {default} moved")
     if include_origin and now["origin"] != was["origin"]:
@@ -613,12 +647,16 @@ def cmd_finish(root: Path, run_id: str, close_id: str) -> int:
         recs = close_arms.records(close_arms.receipt(close_id, root=root))
     except (close_arms.Refuse, close_arms.Vanished) as e:
         raise Refuse(f"the prepare's receipt for {close_id!r}: {e}") from None
-    codex = [row[1] for row in recs if row[0] == "codex"]
-    if codex and codex != ["prepare"]:
-        raise Refuse("finish requires a Codex prepare receipt")
-    # A Codex close also records the unpushed default-branch group it reviewed, which the
+    harness = close_arms.receipt_harness(recs)
+    if harness != "claude":
+        modes = [row[1] for row in recs if row[0] == harness]
+        if modes != ["prepare"]:
+            label = close_arms.HARNESS_LABELS[harness]
+            article = "an" if label[0] in "AEIOU" else "a"
+            raise Refuse(f"finish requires {article} {label} prepare receipt")
+    # A non-Claude close also records the unpushed default-branch group it reviewed, which the
     # resume re-records only while that branch has not moved.
-    keep = set(manifest["branches"]) | ({manifest["default_branch"]} if codex else set())
+    keep = set(manifest["branches"]) | ({manifest["default_branch"]} if harness != "claude" else set())
     reviewed = {r[1]: r[2] for r in recs if r[0] == "reviewed" and r[1] in keep}
     missing = [b for b in sorted(manifest["branches"])
                if not state_path(run, b).is_file() or state_path(run, b).stat().st_size == 0]
@@ -632,21 +670,21 @@ def cmd_finish(root: Path, run_id: str, close_id: str) -> int:
     for line in compare(root, manifest, include_origin=False):
         print(f"MOVED DURING PREPARE: {line}")
     (run / "2b").mkdir(exist_ok=True)
-    for name in STEP_2B_FILES:
+    for name in step_2b_names(root / "sysop" / "runtime"):
         src = root / "sysop" / "runtime" / name
         if src.is_file():
             shutil.copy2(src, run / "2b" / name)
             print(f"COPIED: {name}")
     manifest["run"]["origin"] = ref_sha(root, "refs/remotes/origin/" + manifest["default_branch"])
     manifest["reviewed"] = reviewed  # the last record per branch: a later one overwrote
-    if codex:
-        manifest["harness"] = "codex"
+    if harness != "claude":
+        manifest["harness"] = harness
     manifest["finished"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     write_json(run / "manifest.json", manifest)
     print(f"QUESTIONS: {count_questions(run / 'questions.md')}")
     agent = manifest.get("agent")
     tail = f" --request-review --agent {agent} --unattended" if isinstance(agent, str) and AGENT.fullmatch(agent) else ""
-    skill = "$review-close" if codex else "/review-close"
+    skill = "$review-close" if harness == "codex" else "/review-close"
     print(f"RESUME: {skill} --resume {run_id}{tail}")
     return 0
 
@@ -744,7 +782,7 @@ def cmd_reviewed(root: Path, run_id: str, close_id: str) -> int:
             close_arms.record_reviewed(p, b, sha)
             print(f"REVIEWED: {b} {sha}")
         default = manifest["default_branch"]
-        sha = done.get(default) if manifest.get("harness") == "codex" else None
+        sha = done.get(default) if manifest.get("harness") in ("codex", "agy") else None
         if isinstance(sha, str):
             now = close_arms.branch_commit(default)
             if now == sha:
@@ -765,7 +803,7 @@ def cmd_consume(root: Path, run_id: str, restore: bool) -> int:
     except FileExistsError:
         raise Refuse(f"run {run.name} was already resumed") from None
     if restore:
-        for name in STEP_2B_FILES:
+        for name in step_2b_names(run / "2b"):
             src = run / "2b" / name
             if src.is_file():
                 dest = root / "sysop" / "runtime" / name
@@ -845,44 +883,16 @@ def section_pairs(root: Path, title: str, keys: tuple, repeatable: tuple = (),
             raise Refuse(f"{path} does not exist, so there is no `## {title}` section") from None
         except (OSError, UnicodeDecodeError) as e:
             raise Refuse(f"cannot read {path}: {e}") from e
-    heading = re.compile(r"[ ]{0,3}##\s+" + re.escape(title) + r"\s*#*\s*")
-    lines, found, inside, fence = [], False, False, None
-    for line in text.lstrip(BOM).splitlines():
-        m = re.match(r"[ ]{0,3}(`{3,}|~{3,})", line)
-        if m and m.group(1)[0] == "`" and "`" in line[m.end():]:
-            m = None  # a backtick in a backtick run's info string: inline code, not a fence
-        if m:
-            if fence is None:
-                fence = m.group(1)
-            elif m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
-                    and not line.strip()[len(m.group(1)):].strip():
-                fence = None
-            if inside:
-                lines.append(line)
-            continue
-        if fence is None and re.match(r"[ ]{0,3}#{1,2}\s", line):
-            inside = bool(heading.fullmatch(line))
-            if inside and found:
-                raise Refuse(f"{path} has two `## {title}` sections")
-            found = found or inside
-            continue
-        if inside:
-            lines.append(line)
-    if not found:
+    pairs = section_pairs_in(text, title, keys, repeatable, where=str(path))
+    if pairs is None:
         raise Refuse(f"{path} has no `## {title}` section")
-    pairs: list[tuple[str, str]] = []
-    for line in lines:
-        s = line.strip()
-        if not s or (s.startswith("<!--") and s.endswith("-->")):
-            continue
-        m = re.fullmatch(r"([a-z_]+)\s*:\s*(.*?)\s*", s)
-        if not m or m.group(1) not in keys:
-            raise Refuse(f"`## {title}`: not a `key: value` line with a known key "
-                         f"({', '.join(keys)}): {s!r}")
-        if m.group(1) not in repeatable and any(k == m.group(1) for k, _ in pairs):
-            raise Refuse(f"`## {title}`: {m.group(1)} is given twice")
-        pairs.append((m.group(1), m.group(2)))
     return pairs
+
+
+def section_pairs_in(text: str, title: str, keys: tuple, repeatable: tuple = (),
+                     where: str = "CLAUDE.md") -> list[tuple[str, str]] | None:
+    """`_key_value.section_pairs_in`, refusing with this module's `Refuse`."""
+    return _key_value.section_pairs_in(text, title, keys, repeatable, where, error=Refuse)
 
 
 def read_second_reader(root: Path, rev: str = "") -> dict:
@@ -1496,16 +1506,16 @@ def cmd_abandon(root: Path, run_id: str) -> int:
 # hand-off waits for a human: `re-request`, `unpark` or an attended `--land`.
 # ---------------------------------------------------------------------------------------------
 
-CLASS_TITLE = "Unattended close class"
-CLASS_KEYS = ("allow", "exclude", "blast_radius", "code_owner", "gate_app", "attested")
+CLASS_TITLE, CLASS_KEYS = _key_value.CLASS_TITLE, _key_value.CLASS_KEYS
 BLAST_ORDER = ("single-file", "single-module", "cross-module", "architectural")
 # The governing set: files an agent, a reviewer or git itself reads as instructions, so an
 # unattended merge may never change one (spec § 10.3 item 2, Phase 367's round 2). Defined by
 # name, not by a path list: a basename anywhere, a directory component anywhere, or a root
 # path. Never configurable; a consumer's `exclude:` extends it (Wade, 2026-10-08).
-GOVERNING_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md",
+GOVERNING_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md",
                    ".mcp.json", ".gitmodules", ".gitattributes")
-GOVERNING_DIRS = (".claude", ".agents", ".codex")
+GOVERNING_DIRS = (".claude", ".agents", ".agent", "_agents", "_agent",
+                  ".gemini-plugin", ".antigravity-plugin", ".codex")
 GOVERNING_ROOTS = ("sysop", ".github")
 GOVERNING_FILES = ("CODEOWNERS", "docs/CODEOWNERS")
 FIXED_EXCLUDE = (GOVERNING_NAMES + tuple(f"{d}/" for d in GOVERNING_DIRS)

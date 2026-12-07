@@ -2926,7 +2926,9 @@ def _find_discrepancies(
     arms_dir = main_root / "sysop" / "runtime" / "close-arms"
     shapes = {"begin": 2, "policy": 3, "required": 3, "loaded": 4, "checked": 3, "reviewed": 4,
               "codex-review": 3, "codex-review-reset": 2,
-              "codex": 3, "codex-source": 2, "codex-approved": 2, "codex-approved-set": 3}
+              "codex": 3, "codex-source": 2, "codex-approved": 2, "codex-approved-set": 3,
+              "agy-review": 3, "agy-review-reset": 2,
+              "agy": 3, "agy-source": 2, "agy-approved": 2, "agy-approved-set": 3}
     if arms_dir.is_dir():
         now = time.time()
         for r in sorted(arms_dir.glob("*.tsv")):

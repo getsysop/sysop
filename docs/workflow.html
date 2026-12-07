@@ -3481,7 +3481,7 @@
           silence.</span>
         </p>
 
-        <h3 id="off-claude-code">Off Claude Code: two review skills, and a lifecycle preview</h3>
+        <h3 id="off-claude-code">Off Claude Code: two review skills, and two lifecycle previews</h3>
         <p class="muted">
           The companion layer — checks, hooks, maps, scripts, workflow docs — has always been plain files with no
           Claude dependency. The <em>skills</em> are the part that was Claude-Code-shaped, and portability there was
@@ -3514,7 +3514,17 @@
           documentation-only task, so most of the close's branches have not yet run under Codex.
         </p>
         <p class="muted">
-          The honest limit, stated here as it is in the README: neither step is a track record. Claude Code is where
+          Antigravity has the same preview (<code>--agy-lifecycle</code>, full mode only): the lifecycle skills
+          read an Antigravity adapter, <code>_shared/agy-lifecycle.md</code>, and a <code>sysop-lifecycle</code>
+          entry in <code>.agents/hooks.json</code> runs its two hooks. A claim's agents run as Antigravity subagents, which cannot be handed
+          every model a role names, so those roles run on the session's model. Each close reviewer runs as a fresh,
+          read-only <code>agy -p</code> session outside the repository, on a copy of the reviewed tree read from
+          git's objects, so none of the branch's hooks, filters or agent settings reach it. It has not yet run end
+          to end on the released code: its one complete run, attended, on a throwaway project, used an earlier
+          build whose close reviewer has since been rebuilt.
+        </p>
+        <p class="muted">
+          The honest limit, stated here as it is in the README: none of these is a track record. Claude Code is where
           this has been driven day to day, and portability has at least one measured hard edge — the security-audit
           refusal &sect; III describes. Treat the two review skills as portable to different degrees, not equally.
         </p>
@@ -3595,6 +3605,7 @@
 ├── AGENTS.md                      <span class="cm"># Antigravity bridge · --antigravity · @[CLAUDE.md](CLAUDE.md) · written only where none exists</span>
 ├── <span class="key">.agents/</span>
 │   ├── skills.json                <span class="cm"># Antigravity manifest · --antigravity · a .claude/skills entry, excluding _shared</span>
+│   ├── hooks.json                 <span class="cm"># Antigravity lifecycle hooks · --agy-lifecycle · full mode only · a sysop-lifecycle entry</span>
 │   └── <span class="key">skills/</span>                    <span class="cm"># Phase 142 · --codex-links · relative symlinks into .claude/skills/</span>
 │       ├── codebase-review        <span class="cm"># → ../../.claude/skills/codebase-review</span>
 │       ├── security-audit         <span class="cm"># → ../../.claude/skills/security-audit</span>

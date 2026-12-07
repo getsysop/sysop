@@ -16,7 +16,8 @@ The key is a sha256 over, in order:
     sources    sha256 of what the agent can be handed: for `convention`, the whole of
                `CLAUDE.md`, the section names (given, or else derived by `convention_size.py`'s
                `derive`, the set Step 2b hands the agent), and the convention map and its overlay
-               (Step 2b's `TOTAL` 0 arm hands the map); for `security`, the security map and
+               (Step 2b's `TOTAL` 0 arm hands the map), and the convention-map program
+               `## Convention sections` declares, when it does; for `security`, the security map and
                its overlay, and `security_map_filter.py` and `security_partition.py` beside
                this script, which cut the target's copy of them (`Q-666`). An absent file is hashed as absent. Whole files, not sections:
                a section cut by heading ends early at a fenced `## ` line, misses a heading
@@ -71,7 +72,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from close_arms import Refuse, codex_hint, codex_source
+from close_arms import HARNESS_LABELS, Refuse, active_harness, harness_hint
 
 GATES = {"convention": "convention-gate", "security": "security-gate"}
 UNPUSHED = "unpushed-main"
@@ -209,7 +210,30 @@ def sources(gate: str, sections: list) -> str:
                 raise Refuse(f"CLAUDE.md is not UTF-8 ({e.__cause__})") from e
             raise Refuse(str(e)) from e
     names = sha256("\0".join(sections).encode())
-    return f"convention:{names}:" + hash_files(SOURCES["convention"])
+    return f"convention:{names}:" + hash_files(SOURCES["convention"]) + map_program()
+
+
+def map_program() -> str:
+    """The bytes of the convention-map program `## Convention sections` declares, when it does:
+    a changed program cuts a different copy, so a verdict on the old one is not reused. Empty when
+    nothing is declared, so a key without a program is the key it was before."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            from convention_size import Unreadable, config, load
+    except (ImportError, SystemExit) as e:
+        raise Refuse(f"convention_size.py beside this script is older than it ({e}): run "
+                     "`install.sh --update`") from e
+    path = top_level() / "CLAUDE.md"
+    try:
+        value = config(load(path))["map"] if path.exists() else ""
+    except Unreadable as e:
+        raise Refuse(str(e)) from e
+    if not value:
+        return ""
+    program = top_level() / value.split()[0]
+    data = read_bytes(program)
+    return f":map:{'absent' if data is None else sha256(data)}"
 
 
 ARM_MARKER = re.compile(r"<!-- sysop:arm=(\S+) -->[ \t]*\r?\n?")
@@ -302,9 +326,10 @@ def record_path(gate: str, target: str) -> Path:
 
 
 def cmd_lookup(args: list) -> int:
-    source = codex_source()
-    if source:
-        print(f"MISS: Codex does not reuse Claude Code gate verdicts. {codex_hint(source)}")
+    harness, source = active_harness()
+    if harness != "claude":
+        label = HARNESS_LABELS[harness]
+        print(f"MISS: {label} does not reuse Claude Code gate verdicts. {harness_hint(harness, source)}")
         return 3
     target, fields, _ = key_fields(args, with_echo=False)
     key = key_of(fields)
@@ -337,9 +362,10 @@ def cmd_lookup(args: list) -> int:
 
 
 def cmd_record(args: list) -> int:
-    source = codex_source()
-    if source:
-        raise Refuse(f"Codex cannot write Claude Code gate verdicts. {codex_hint(source)}")
+    harness, source = active_harness()
+    if harness != "claude":
+        label = HARNESS_LABELS[harness]
+        raise Refuse(f"{label} cannot write Claude Code gate verdicts. {harness_hint(harness, source)}")
     target, fields, (echo, given) = key_fields(args, with_echo=True)
     echo = echo.strip().lower()
     if not SHA.fullmatch(echo) or echo != fields["tip"]:

@@ -72,7 +72,7 @@ jobs:
               echo "::error::$d is not a directory at the base"; exit 1
             fi
           done
-          for f in close_gate.py close_run.py pending_doc_hold.py ci/close-gate-requirements.txt; do
+          for f in close_gate.py close_run.py _key_value.py pending_doc_hold.py ci/close-gate-requirements.txt; do
             case "$(git ls-tree HEAD -- "sysop/scripts/$f" | awk '{print $1}')" in
               100644|100755) ;;
               *) echo "::error::sysop/scripts/$f is not a regular file at the base"; exit 1 ;;

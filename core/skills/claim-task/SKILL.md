@@ -12,6 +12,10 @@ Use its claim dispatch and return channel at every spawn below. These replace
 the Claude Code Agent calls and hook mailbox reads. The planning, review and
 execution steps and their durable files still apply.
 
+**In Antigravity:** read `.claude/skills/_shared/agy-lifecycle.md` before proceeding.
+Use its `invoke_subagent` dispatch and return channel at every spawn below.
+The planning, review and execution steps and their durable files still apply.
+
 Claim a roadmap task or review batch, create an isolated worktree, then **orchestrate** the work: spawn a planner, spawn an independent reviewer, classify the findings yourself, optionally gate on the human, spawn an executor, then ask the human its questions and spawn a second executor for the answers. Follow these steps in order.
 
 > **This skill is an orchestrator. It never implements.** It does not enter plan mode, does not call `ExitPlanMode`, and does not edit files. Its whole body is: claim, spawn, gate, spawn, ask, spawn, report. **Run it in the main conversation, never through an Agent call** — its planner, reviewer and executor waits can each outlive a subagent's prompt cache.
@@ -1752,6 +1756,7 @@ worktree and NOT pushed. Run `/document-work` next. Do NOT merge to main —
 ```
 
 In Codex, say “Run `$document-work` in the task worktree next.” Hand off to the human at this step.
+In Antigravity, say “Run `/document-work` in the task worktree next.” Hand off to the human at this step.
 
 `<ARTIFACT_DIR>` is the absolute path Step 7-pre printed — `<main repo root>/sysop/runtime/claim/<CLAIM_ID>/<RUN_ID>/`. Print the absolute form rather than the repo-relative one: the human reading this box may be standing in the worktree, where the relative path resolves to nothing.
 

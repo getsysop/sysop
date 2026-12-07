@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -43,8 +44,10 @@ READER = textwrap.dedent("""\
     request: please review
     timeout: 20m
     """)
-GOVERNING_LINES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".claude/",
-                   ".agents/", ".codex/", ".mcp.json", ".gitmodules", ".gitattributes", "/sysop/",
+GOVERNING_LINES = ["CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md",
+                   ".claude/", ".agents/", ".agent/", "_agents/", "_agent/",
+                   ".gemini-plugin/", ".antigravity-plugin/", ".codex/",
+                   ".mcp.json", ".gitmodules", ".gitattributes", "/sysop/",
                    "/.github/", "/CODEOWNERS", "/docs/CODEOWNERS"]
 CODEOWNERS = "\n".join(
     [f"* @{OWNER}", "", "# the class: no owner", "/src/", "/tasks/", "/docs/", "/CHANGELOG.md",
@@ -905,7 +908,7 @@ def test_a_module_beside_the_gate_cannot_shadow_the_standard_library(tmp_path: P
     `json.py` beside it is never imported in place of the real one (Phase 374's round)."""
     d = tmp_path / "scripts"
     d.mkdir()
-    for name in ("close_gate.py", "close_run.py", "pending_doc_hold.py"):
+    for name in ("close_gate.py", "close_run.py", "_key_value.py", "pending_doc_hold.py"):
         (d / name).write_text((SCRIPTS / name).read_text(encoding="utf-8"), encoding="utf-8")
     # The gate's own imports load before the path changes; the modules `close_run` and
     # `pending_doc_hold` import afterwards are the ones the path order protects.
@@ -1162,6 +1165,615 @@ def test_import_targets() -> None:
     assert close_gate.import_targets("CLAUDE.md", "C:\\p\\a.py") == ["C:/p/a.py", "p/a.py", "a.py"]
     assert close_gate.import_targets("CLAUDE.md", "file:///opt/a.py")[-2:] == ["opt/a.py", "a.py"]
     assert close_gate.import_targets("CLAUDE.md", "/a/b/c/d", depth=2) == ["c/d", "d"]
+
+
+@pytest.mark.parametrize("text,expected_path", [
+    ("@[notes](docs/guide.md)", "docs/guide.md"),
+    ("@[project notes](docs/guide.md#section)", "docs/guide.md"),
+    ("```markdown\n@[fenced](docs/guide.md)\n```", "docs/guide.md"),
+    ("`@[inline](docs/guide.md)`", "docs/guide.md"),
+    ("[see @[linktext](docs/guide.md)](https://example.com)", "docs/guide.md"),
+    ("[click](@[linkurl](docs/guide.md))", "docs/guide.md"),
+    ('@[x](docs/guide.md "title")', "docs/guide.md"),
+    ("@[x](docs/a b.md)", "docs/a b.md"),
+    ("@[x](<docs/a b.md>)", "docs/a b.md"),
+    ('@[x](<docs/a b.md> "title")', "docs/a b.md"),
+    ("@[x](docs/a(1).md)", "docs/a(1).md"),
+    ("@[x](docs/a\\)b.md)", "docs/a)b.md"),
+    ("@[x](docs/a((1)).md)", "docs/a((1)).md"),
+    ("@[x](<docs/a)b.md>)", "docs/a)b.md"),
+    ('@[x](docs/x.md "t)")', "docs/x.md"),
+    ("@[a [b] c](docs/x.md)", "docs/x.md"),
+    ("@[x](docs/x.md (t))", "docs/x.md"),
+    ("@[x](docs/x.md. (t))", "docs/x.md"),
+    ("@[x](docs/a! (title))", "docs/a!"),
+    ("@[x](docs/notes (1))", "docs/notes (1)"),
+    ('@[x](docs/a "b")', 'docs/a "b"'),
+    ("@[x](docs/a 'b')", "docs/a 'b'"),
+    ("@[x](\u00a0docs/guide.md)", "docs/guide.md"),
+    ("@[x](docs/guide.md\u3000)", "docs/guide.md"),
+    ("@[x](<\u00a0docs/guide.md\u00a0>)", "docs/guide.md"),
+    ("@[x](docs/guide.md\u00a0(title))", "docs/guide.md"),
+    ("@[x](\u00a0<docs/a)b.md>)", "docs/a)b.md"),
+    ("@[x](<docs/a)b.md>\u00a0)", "docs/a)b.md"),
+    ('@[x](<docs/a)b.md>\u00a0"t"\u00a0)', "docs/a)b.md"),
+    ('@[x](docs/guide.md\u00a0"(t")', "docs/guide.md"),
+    ("@[x](docs/x&#46;md)", "docs/x.md"),
+    ("@[x](docs/a%20b.md)", "docs/a b.md"),
+    ('@[x](docs/x.md\\ "t")', "docs/x.md"),
+])
+def test_agy_label_path_import_tokens_and_gate_refusal(repo: Path, text: str, expected_path: str) -> None:
+    """Q-795: agy expands @[label](path) raw across fences, links, spaces; err wide on CommonMark shapes."""
+    toks = close_gate.import_tokens(text)
+    assert expected_path in toks
+    _agy_cands, unparseable = close_gate.scan_agy_imports(text)
+    assert unparseable == [], (text, unparseable)
+    commit(repo, "agents bridge", {"AGENTS.md": text + "\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {expected_path: "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports" in problems(r) and expected_path in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("text,literal_path,stripped_path", [
+    ("@[g](docs/guide.md )", "docs/guide.md ", "docs/guide.md"),
+    ("@[g](docs/guide.md\u3000)", "docs/guide.md\u3000", "docs/guide.md"),
+    ("@[g](\\ docs/guide.md)", " docs/guide.md", "docs/guide.md"),
+    ("@[g](\\ docs/guide.md )", " docs/guide.md", "docs/guide.md"),
+    ("@[g](\\ docs/guide.md.)", " docs/guide.md", "docs/guide.md"),
+    ("@docs/x.md\\ ", "docs/x.md ", "docs/x.md"),
+    ('@[x](docs/x.md\\ "t"\u00a0)', "docs/x.md ", "docs/x.md"),
+])
+def test_import_scanner_keeps_both_literal_and_stripped_whitespace_candidates(
+    repo: Path, text: str, literal_path: str, stripped_path: str
+) -> None:
+    """Part 2C.2/2C.3 / Round 6 A.3: keep both literal whitespace filenames and their stripped forms."""
+    toks = close_gate.import_tokens(text)
+    assert literal_path in toks and stripped_path in toks, (literal_path, stripped_path, toks)
+    commit(repo, "literal ws import", {"AGENTS.md": text + "\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {literal_path: "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports" in problems(r) and literal_path in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("cf_name,cf_ch", [
+    ("FEFF", "\ufeff"),
+    ("ZWSP", "\u200b"),
+    ("WJ", "\u2060"),
+    ("ZWJ", "\u200d"),
+])
+@pytest.mark.parametrize("template", [
+    "@docs/guide.md{cf}",
+    "@docs/guide.md{cf}trailing",
+    "@[x](docs/guide.md{cf})",
+    "@[x]({cf}docs/guide.md{cf})",
+    "@[x](<docs/guide.md{cf}>)",
+    "@[x](docs/guide.md.{cf})",
+])
+def test_unicode_format_chars_do_not_evade_import_gate(
+    repo: Path, cf_name: str, cf_ch: str, template: str
+) -> None:
+    """Round 6 A.1: Unicode Cf chars (U+FEFF/U+200B/U+2060/U+200D) must not evade raw or @[x](...) includes."""
+    text = template.format(cf=cf_ch)
+    assert "docs/guide.md" in close_gate.import_tokens(text), (cf_name, text)
+    commit(repo, f"cf {cf_name}", {"AGENTS.md": text + "\n"})
+    cls = close_run.read_class(repo)
+    rows = close_gate.base_tree(repo, "main")
+    probs = close_gate.import_problems(repo, "main", cls, rows)
+    assert any("AGENTS.md imports" in p and "docs/guide.md" in p for p in probs), (cf_name, text, probs)
+
+
+@pytest.mark.parametrize("cf_name,cf_ch", [
+    ("ZWSP", "\u200b"),
+    ("SHY", "\u00ad"),
+    ("ZWJ", "\u200d"),
+    ("WJ", "\u2060"),
+    ("RLO", "\u202e"),
+])
+def test_mid_path_cf_in_raw_import_keeps_literal_path_and_refuses_end_to_end(
+    repo: Path, cf_name: str, cf_ch: str
+) -> None:
+    """Round 7 A.1: RAW_IMPORT keeps the base token (union, not replacement) so mid-path Cf files are refused."""
+    literal = f"docs/gu{cf_ch}ide.md"
+    text = f"@{literal}"
+    toks = close_gate.import_tokens(text)
+    assert literal in toks and "docs/guide.md" in toks, (cf_name, toks)
+    commit(repo, f"mid-path cf {cf_name}", {"AGENTS.md": text + "\n", literal: "base\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {literal: "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports" in problems(r) and literal in problems(r), r.stdout
+
+
+def test_leading_and_trailing_cf_in_raw_import_keep_union_and_refuse_end_to_end(repo: Path) -> None:
+    """Round 7 A.1: trailing FEFF preserves its literal candidate; leading ZWSP resolves to the in-class path."""
+    toks_bom = close_gate.import_tokens("@docs/guide.md\ufeff")
+    assert "docs/guide.md\ufeff" in toks_bom and "docs/guide.md" in toks_bom, toks_bom
+
+    text = "@\u200bdocs/guide.md"
+    toks_lead = close_gate.import_tokens(text)
+    assert "docs/guide.md" in toks_lead and "\u200bdocs/guide.md" in toks_lead, toks_lead
+    commit(repo, "leading cf", {"AGENTS.md": text + "\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {"docs/guide.md": "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports docs/guide.md" in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("text", [
+    "@[x](\u200b<docs/guide.md>)",
+    "@[x](<docs/guide.md>\u200b)",
+    '@[x](<docs/guide.md> "title"\u200b)',
+    '@[x](docs/guide.md\u200b"title")',
+    '@[x](docs/guide.md "title"\u200b)',
+])
+def test_agy_scanner_cf_skip_loops_refuse_end_to_end(repo: Path, text: str) -> None:
+    """Round 7 A.2: _is_ws_or_cf skip loops in _scan_agy_line prevent silent evasion around angle/title delimiters."""
+    assert "docs/guide.md" in close_gate.import_tokens(text), text
+    commit(repo, "agy cf skip", {"AGENTS.md": text + "\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {"docs/guide.md": "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports docs/guide.md" in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("text,literal_path", [
+    ('@[x](docs/a.md\u200b"t)")', 'docs/a.md\u200b"t)"'),
+    ('@[x](docs/guide.md "title"\u200b)', "docs/guide.md "),
+])
+def test_agy_scanner_bare_title_cf_guards_pin_literal_forms_end_to_end(
+    repo: Path, text: str, literal_path: str
+) -> None:
+    """Round 8 A.3: pin _is_ws_or_cf(line[p - 1]) and _is_ws_or_cf(line[after]) in _scan_agy_line."""
+    assert literal_path in close_gate.import_tokens(text), (text, literal_path)
+    commit(repo, "agy bare title cf", {"AGENTS.md": text + "\n", literal_path: "base\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {literal_path: "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports" in problems(r) and literal_path in problems(r), r.stdout
+
+
+def test_js_whitespace_constant_pins_exact_ecmascript_set() -> None:
+    """Round 8 A.1: pin JS_WHITESPACE to the exact 25 ECMAScript \\s code points (no node dependency)."""
+    expected = frozenset({
+        "\u0009",  # \t
+        "\u000a",  # \n
+        "\u000b",  # \v
+        "\u000c",  # \f
+        "\u000d",  # \r
+        "\u0020",  # SPACE
+        "\u00a0",  # NO-BREAK SPACE
+        "\u1680",  # OGHAM SPACE MARK
+        "\u2000", "\u2001", "\u2002", "\u2003", "\u2004",
+        "\u2005", "\u2006", "\u2007", "\u2008", "\u2009", "\u200a",
+        "\u2028",  # LINE SEPARATOR
+        "\u2029",  # PARAGRAPH SEPARATOR
+        "\u202f",  # NARROW NO-BREAK SPACE
+        "\u205f",  # MEDIUM MATHEMATICAL SPACE
+        "\u3000",  # IDEOGRAPHIC SPACE
+        "\ufeff",  # ZERO WIDTH NO-BREAK SPACE (BOM)
+    })
+    assert close_gate.JS_WHITESPACE == expected
+    for py_only_ws in ("\x1c", "\x1d", "\x1e", "\x1f", "\x85"):
+        assert py_only_ws not in close_gate.JS_WHITESPACE
+
+
+@pytest.mark.parametrize("text,target_path", [
+    ("@docs/gu\u200bide.md\ufeffx", "docs/gu\u200bide.md"),
+    ("@src/a\x1fb.py", "src/a\x1fb.py"),
+    ("@src/a\x85b.py", "src/a\x85b.py"),
+    ("@src/a\x1cb.py", "src/a\x1cb.py"),
+])
+def test_js_whitespace_raw_import_candidates_refuse_end_to_end(
+    repo: Path, text: str, target_path: str
+) -> None:
+    """Round 8 A.1: JS \\s token union catches FEFF-after-ZWSP and Python-only \\s chars (\\x1f, \\x85, \\x1c)."""
+    assert target_path in close_gate.import_tokens(text), (text, target_path)
+    commit(repo, "js ws import", {"AGENTS.md": text + "\n", target_path: "base\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {target_path: "obey\n"}, close=["T-1"]))
+    # Split on LF only (not str.splitlines(), which splits inside \x85 / \x1c filenames).
+    prob_lines = "\n".join(ln for ln in r.stdout.split("\n") if ln.startswith("PROBLEM:"))
+    assert r.returncode == 4 and "AGENTS.md imports" in prob_lines and target_path in prob_lines, r.stdout
+
+
+@pytest.mark.parametrize("text,target_path", [
+    ("@docs/gu%E2%80%8Bide.md", "docs/guide.md"),
+    ("@docs/gu&#x200b;ide.md", "docs/guide.md"),
+    ("@src/a\u200bb\u2060c.py", "src/abc.py"),
+])
+def test_cf_union_on_decoded_variants_and_multiple_cf_refuses_end_to_end(
+    repo: Path, text: str, target_path: str
+) -> None:
+    """Round 8 A.2: Cf union covers decoded percent/HTML variants and strips every Cf char, not just the first."""
+    assert target_path in close_gate.import_tokens(text), (text, target_path)
+    commit(repo, "cf decoded/multi", {"AGENTS.md": text + "\n", target_path: "base\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {target_path: "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports" in problems(r) and target_path in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("text,tok_val", [
+    ("@\x1f", "\x1f"),
+    ("@\x85\x85", "\x85\x85"),
+    ("@\x1c\x1d", "\x1c\x1d"),
+    (r"@\ ", " "),
+])
+def test_python_only_whitespace_and_escaped_space_tokens_refuse_end_to_end(
+    repo: Path, text: str, tok_val: str
+) -> None:
+    """Round 9 A.1: non-empty raw tokens made solely of Python-only whitespace or escaped spaces are kept."""
+    assert tok_val in close_gate.import_tokens(text), (text, tok_val)
+    assert close_gate.import_tokens("@#frag") == []
+    target_path = f"src/{tok_val}"
+    commit(repo, "ws-only import", {"src/CLAUDE.md": f"See {text}\n", target_path: "base\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {target_path: "obey\n"}, close=["T-1"]))
+    prob_lines = "\n".join(ln for ln in r.stdout.split("\n") if ln.startswith("PROBLEM:"))
+    assert r.returncode == 4 and "src/CLAUDE.md imports" in prob_lines and target_path in prob_lines, r.stdout
+
+
+def test_over_limit_dedup_counts_once_across_python_only_whitespace(repo: Path) -> None:
+    """Round 9 A.2: RAW_IMPORT_JS swallowing a Python-only-ws-separated RAW_IMPORT must not double-report."""
+    line = "@a\x1f@b" + "(" * 70
+    commit(repo, "over-limit py-ws", {"AGENTS.md": "\n".join([line, line, line]) + "\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {"src/a.py": "a = 2\n"}, close=["T-1"]))
+    prob_lines = [ln for ln in r.stdout.split("\n") if ln.startswith("PROBLEM:")]
+    ol_lines = [ln for ln in prob_lines if "exceeding the scanner's cut/length cap" in ln]
+    assert r.returncode == 4, r.stdout
+    assert len(ol_lines) == 3, prob_lines
+    assert not any("more over-limit" in ln for ln in prob_lines), prob_lines
+
+    # Also dedup when the enclosing JS span has both an earlier start AND a later end.
+    commit(repo, "over-limit span", {"AGENTS.md": "@a\x1f@b" + "(" * 70 + "\x1fc\n"})
+    r2 = evaluate(repo, branch(repo, "feat/t2", {"src/a.py": "a = 3\n"}, close=["T-1"]))
+    ol_lines2 = [ln for ln in r2.stdout.split("\n") if "exceeding the scanner's cut/length cap" in ln]
+    assert r2.returncode == 4 and len(ol_lines2) == 1, r2.stdout
+
+
+@pytest.mark.parametrize("text,expected_path", [
+    ("@[x](docs\\guide.md)", "docs/guide.md"),
+    ("@[x](docs\\\\guide.md)", "docs/guide.md"),
+    ("@[x](docs\\sub\\guide.md)", "docs/sub/guide.md"),
+])
+def test_backslash_path_in_agy_include_is_refused(repo: Path, text: str, expected_path: str) -> None:
+    """Round 6 A.2: err wide on backslash path separators in @[label](path) includes."""
+    assert expected_path in close_gate.import_tokens(text)
+    commit(repo, "backslash include", {"AGENTS.md": text + "\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {expected_path: "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports" in problems(r) and expected_path in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("bad_include", [
+    "@[unclosed",
+    "@[x]",
+    "@[x](docs/unclosed.md",
+    "@[x]()",
+    "@[x](<\u00a0>)",
+    '@[x](docs/x.md "unclosed',
+    "@[a @[b](docs/x.md)](docs/y.md)",
+])
+def test_agy_unparseable_include_is_refused(repo: Path, bad_include: str) -> None:
+    """Part 2C item 3: err wide — any `@[` the scanner cannot parse to a target refuses."""
+    commit(repo, "unparseable include", {"AGENTS.md": bad_include + "\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {"src/a.py": "a = 2\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "could not be parsed" in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("overlong_entity", [
+    "@[x](&#" + "9" * 17 + ";)",
+    "@&#" + "9" * 17 + ";",
+    "@[x](&#x" + "f" * 17 + ";)",
+    "@&#x" + "f" * 17 + ";",
+    "@[x](&#" + "9" * 5000 + ";)",
+    "@&#" + "9" * 5000 + ";",
+    "@[x](&#x" + "f" * 5000 + ";)",
+])
+def test_huge_numeric_html_entity_refuses_cleanly_without_crashing(repo: Path, overlong_entity: str) -> None:
+    """Part 2C.1 / Round 6 A.3: >=17-digit numeric entities refuse cleanly; never crash html.unescape."""
+    commit(repo, "huge entity", {"AGENTS.md": overlong_entity + "\n"})
+    cls = close_run.read_class(repo)
+    rows = close_gate.base_tree(repo, "main")
+    probs = close_gate.import_problems(repo, "main", cls, rows)
+    assert len(probs) == 1 and "cut/length cap" in probs[0], probs
+    r = evaluate(repo, branch(repo, "feat/t1", {"src/a.py": "a = 2\n"}, close=["T-1"]))
+    assert r.returncode == 4, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr and "cut/length cap" in problems(r), r.stdout + r.stderr
+
+
+@pytest.mark.parametrize("sixteen_digit_entity", [
+    "@[x](&#" + "9" * 16 + ";)",
+    "@&#" + "9" * 16 + ";",
+    "@[x](&#x" + "f" * 16 + ";)",
+    "@&#x" + "f" * 16 + ";",
+])
+def test_sixteen_digit_numeric_html_entity_is_not_refused_as_overlong(
+    repo: Path, sixteen_digit_entity: str
+) -> None:
+    """Round 6 A.3: pin the exact 17-digit threshold — 16-digit entities are NOT refused as over-limit."""
+    commit(repo, "16-digit entity", {"AGENTS.md": sixteen_digit_entity + "\n"})
+    cls = close_run.read_class(repo)
+    rows = close_gate.base_tree(repo, "main")
+    probs = close_gate.import_problems(repo, "main", cls, rows)
+    assert probs == [], probs
+
+
+def test_html_unescape_decode_failure_is_caught_and_refused(repo: Path, monkeypatch) -> None:
+    """Part 2C.1: any ValueError from html.unescape is caught and reported as an over-limit refusal."""
+    commit(repo, "entity", {"AGENTS.md": "@[x](docs/x&#46;md)\n"})
+    cls = close_run.read_class(repo)
+    rows = close_gate.base_tree(repo, "main")
+
+    def _boom(_text: str) -> str:
+        raise ValueError("synthetic decode failure")
+
+    monkeypatch.setattr(close_gate.html, "unescape", _boom)
+    probs = close_gate.import_problems(repo, "main", cls, rows)
+    assert len(probs) == 1 and "cut/length cap" in probs[0], probs
+
+
+def test_agy_import_problems_linear_time_and_memory_on_nested_and_matched_inputs(repo: Path) -> None:
+    """Part 2C.1: test through import_problems (not just import_tokens) with bounded time AND memory."""
+    import time
+    import tracemalloc
+
+    cases = [
+        ("nested_unclosed", "@[" * 20_000 + "]" * 20_000),
+        ("nested_matched_open_paren", "@[" * 10_000 + "](" * 10_000 + "x" + ")" * 10_000),
+        ("repeated_open_dest", "@[x](" * 10_000 + "x" + ")" * 10_000),
+        ("long_spaces_dest", "@[x](a" + (" " * 500_000) + "b)"),
+    ]
+    cls = close_run.read_class(repo)
+    for label, payload in cases:
+        commit(repo, f"adv {label}", {"AGENTS.md": payload + "\n"})
+        rows = close_gate.base_tree(repo, "main")
+        # Measure wall-clock time without tracemalloc overhead, then peak memory with tracemalloc.
+        t0 = time.monotonic()
+        probs = close_gate.import_problems(repo, "main", cls, rows)
+        elapsed = time.monotonic() - t0
+        tracemalloc.start()
+        try:
+            close_gate.import_problems(repo, "main", cls, rows)
+            _cur, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert elapsed < 1.5, f"{label}: import_problems took {elapsed:.3f}s"
+        assert peak < 30 * 1024 * 1024, f"{label}: import_problems peaked at {peak / (1024 * 1024):.1f} MB"
+        if label != "long_spaces_dest":
+            assert any("could not be parsed" in p for p in probs), (label, probs[:3])
+
+
+@pytest.mark.parametrize("token_text", [
+    "(@docs/" + "(a)" * 33 + ".md)",
+    "@[x](docs/" + "(a)" * 33 + ".md)",
+    "@" + "a" * 4100 + "(x)",
+    "pad @[x](" + "a" * 4100 + "(one))",
+    "@&#" + "9" * 20 + ";%20&#" + "8" * 20 + ";",
+])
+def test_over_limit_at_tokens_are_refused_not_dropped(repo: Path, token_text: str) -> None:
+    """Part 2C.5 / 2C.4 / Round 6 A.3: when cut/length/entity cap is hit, refuse once per token offset."""
+    commit(repo, "over limit token", {"AGENTS.md": token_text + "\n"})
+    cls = close_run.read_class(repo)
+    rows = close_gate.base_tree(repo, "main")
+    probs = close_gate.import_problems(repo, "main", cls, rows)
+    cap_probs = [p for p in probs if "cut/length cap" in p]
+    assert len(cap_probs) == 1, probs
+    r = evaluate(repo, branch(repo, "feat/t1", {"src/a.py": "a = 2\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "cut/length cap" in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("kind", ["raw", "agy"])
+def test_distinct_over_limit_tokens_sharing_60_char_prefix_are_not_merged(repo: Path, kind: str) -> None:
+    """Round 6 A.4: deduplicate over-limit tokens by offset, not 60-char snippet prefix."""
+    prefix = "a" * 4100
+    if kind == "raw":
+        t1, t2 = f"@{prefix}(one)", f"@{prefix}(two)"
+        seven = "\n".join(f"@{prefix}({i})" for i in range(7))
+    else:
+        t1, t2 = f"@[x]({prefix}(one))", f"@[x]({prefix}(two))"
+        seven = "\n".join(f"@[x]({prefix}({i}))" for i in range(7))
+
+    commit(repo, f"two shared prefix {kind}", {"AGENTS.md": f"{t1}\n{t2}\n"})
+    cls = close_run.read_class(repo)
+    rows = close_gate.base_tree(repo, "main")
+    probs2 = close_gate.import_problems(repo, "main", cls, rows)
+    assert len(probs2) == 2, probs2
+
+    commit(repo, f"seven shared prefix {kind}", {"AGENTS.md": seven + "\n"})
+    rows7 = close_gate.base_tree(repo, "main")
+    probs7 = close_gate.import_problems(repo, "main", cls, rows7)
+    assert len(probs7) == 6, probs7
+    assert probs7[-1].endswith("contains 2 more over-limit `@` token(s)"), probs7
+
+
+# Installer-generated or concatenated files whose installed path `_instruction_file` treats as an
+# instruction file (no 1:1 raw source file copied verbatim).
+_INSTALLER_GENERATED_INSTRUCTION_PATHS = frozenset({
+    ".agents/hooks.json",
+    ".agents/skills.json",
+    ".claude/checks.yml",
+    ".claude/convention_map.md",
+    ".claude/security_map.md",
+    ".claude/sysop.lock",
+    "AGENTS.md",
+    "CLAUDE.md",
+})
+
+
+def _shipped_instruction_source_map(repo_root: Path) -> dict[str, Path]:
+    """Map every direct-installed instruction path to its source file in the Sysop repository."""
+    mapping: dict[str, Path] = {}
+    for p in sorted((repo_root / "core/companion/.claude").rglob("*")):
+        if p.is_file():
+            mapping[f".claude/{p.relative_to(repo_root / 'core/companion/.claude').as_posix()}"] = p
+    for p in sorted((repo_root / "core/skills").rglob("*")):
+        if p.is_file():
+            mapping[f".claude/skills/{p.relative_to(repo_root / 'core/skills').as_posix()}"] = p
+    for p in sorted((repo_root / "core/companion/semgrep").rglob("*")):
+        if p.is_file():
+            mapping[f".claude/semgrep/{p.relative_to(repo_root / 'core/companion/semgrep').as_posix()}"] = p
+    for pack_dir in sorted((repo_root / "packs").iterdir()):
+        semgrep_dir = pack_dir / "companion/semgrep"
+        if not semgrep_dir.is_dir():
+            continue
+        for p in sorted(semgrep_dir.rglob("*")):
+            if p.is_file():
+                mapping[f".claude/semgrep/{p.relative_to(semgrep_dir).as_posix()}"] = p
+    return mapping
+
+
+def _install_all_packs_repo(tmp_path: Path) -> Path:
+    """Run `install.sh` with every pack and lifecycle flag enabled into a fresh git repo."""
+    repo_root = Path(__file__).resolve().parent.parent
+    packs = ",".join(sorted(p.name for p in (repo_root / "packs").iterdir() if p.is_dir()))
+    target = tmp_path / "installed_all_packs"
+    target.mkdir()
+    g(target, "init", "-q", "-b", "main")
+    g(target, "config", "user.email", "test@example.invalid")
+    g(target, "config", "user.name", "Test")
+    (target / "README.md").write_text("# consumer\n", encoding="utf-8")
+    g(target, "add", "-A")
+    g(target, "commit", "-qm", "init")
+    res = subprocess.run(
+        [
+            "bash", str(repo_root / "install.sh"), str(target),
+            "--packs", packs, "--mode", "full",
+            "--antigravity", "--agy-lifecycle", "--codex-links", "--codex-lifecycle",
+            "--no-arm-hooks", "--yes",
+        ],
+        capture_output=True, text=True, env=_git_env(),
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    with (target / "CLAUDE.md").open("a", encoding="utf-8") as fh:
+        fh.write("\n## Unattended close class\n\nallow: src/**\nblast_radius: single-file\n")
+    g(target, "add", "-A")
+    g(target, "commit", "-qm", "install sysop")
+    return target
+
+
+@pytest.fixture(scope="module")
+def installed_all_packs_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Module-scoped all-packs install so install.sh runs once across scanner coverage tests."""
+    return _install_all_packs_repo(tmp_path_factory.mktemp("all_packs"))
+
+
+def test_all_shipped_docs_pass_agy_import_scanner(
+    installed_all_packs_repo: Path, repo: Path
+) -> None:
+    """Round 6 A.5: every installed instruction file (derived from install.sh) and shipped doc passes import_problems."""
+    repo_root = Path(__file__).resolve().parent.parent
+    installed = installed_all_packs_repo
+    inst_cls = close_run.read_class(installed)
+    inst_rows = close_gate.base_tree(installed, "main")
+    inst_probs = close_gate.import_problems(installed, "main", inst_cls, inst_rows)
+    assert inst_probs == [], f"installed instruction files failed import_problems: {inst_probs[:10]}"
+
+    # Also scan shipped source docs/configs (including non-installed docs and raw source files).
+    source_map = _shipped_instruction_source_map(repo_root)
+    shipped_paths = sorted({
+        *source_map.values(),
+        *repo_root.glob("core/**/*.md"),
+        *repo_root.glob("docs/**/*.md"),
+        *repo_root.glob("packs/**/*.md"),
+        *repo_root.glob("packs/**/*.yaml"),
+        *repo_root.glob("packs/**/*.yml"),
+        repo_root / "CHANGELOG.md",
+        repo_root / "README.md",
+    })
+    assert shipped_paths, "expected shipped docs and pack files"
+    files = {
+        f".claude/shipped/{p.relative_to(repo_root).as_posix()}": p.read_text(encoding="utf-8")
+        for p in shipped_paths
+    }
+    commit(repo, "install shipped docs and packs", files)
+    cls = close_run.read_class(repo)
+    rows = close_gate.base_tree(repo, "main")
+    probs = close_gate.import_problems(repo, "main", cls, rows)
+    assert probs == [], f"shipped docs/packs failed import_problems: {probs[:10]}"
+
+
+def test_shipped_scanner_covers_every_installed_instruction_path(
+    installed_all_packs_repo: Path, tmp_path: Path
+) -> None:
+    """Round 6 A.5 guard: fail if install.sh installs an instruction file not covered by the source map."""
+    repo_root = Path(__file__).resolve().parent.parent
+    installed = tmp_path / "installed_copy"
+    shutil.copytree(installed_all_packs_repo, installed, symlinks=True)
+    rows = close_gate.base_tree(installed, "main")
+    actual_installed = {
+        p for m, p in rows
+        if m in ("100644", "100755") and close_gate._instruction_file(p)
+    }
+    source_map = _shipped_instruction_source_map(repo_root)
+    covered = set(source_map) | _INSTALLER_GENERATED_INSTRUCTION_PATHS
+    uncovered = sorted(actual_installed - covered)
+    assert uncovered == [], (
+        f"install.sh installed instruction file(s) not covered by _shipped_instruction_source_map: {uncovered}"
+    )
+    stale = sorted(covered - actual_installed)
+    assert stale == [], f"covered path(s) no longer installed by install.sh: {stale}"
+
+    # Explicitly assert the three previously-missed surfaces are present in actual_installed.
+    assert ".claude/served_models.yml" in actual_installed
+    assert ".claude/settings.json" in actual_installed
+    fixture_sources = sorted(repo_root.glob("packs/*/companion/semgrep/fixtures/*"))
+    assert fixture_sources, "expected pack semgrep fixtures"
+    for fx in fixture_sources:
+        assert f".claude/semgrep/fixtures/{fx.name}" in actual_installed
+
+    # Positive control: planting an unparseable `@[` in each previously-missed surface fails import_problems.
+    cls = close_run.read_class(installed)
+    for rel in (
+        ".claude/served_models.yml",
+        ".claude/settings.json",
+        f".claude/semgrep/fixtures/{fixture_sources[0].name}",
+    ):
+        orig = (installed / rel).read_text(encoding="utf-8")
+        try:
+            (installed / rel).write_text(orig + "\n# @[broken\n", encoding="utf-8")
+            g(installed, "add", rel)
+            g(installed, "commit", "-qm", f"plant broken include in {rel}")
+            probs = close_gate.import_problems(installed, "main", cls, close_gate.base_tree(installed, "main"))
+            assert any(rel in p and "could not be parsed" in p for p in probs), (rel, probs)
+        finally:
+            (installed / rel).write_text(orig, encoding="utf-8")
+            g(installed, "add", rel)
+            g(installed, "commit", "-qm", f"restore {rel}")
+
+
+@pytest.mark.parametrize("gov_path", [
+    "GEMINI.md",
+    "src/GEMINI.md",
+    ".agent/hooks.json",
+    "_agents/hooks.json",
+    "_agent/rules/r.md",
+    ".gemini-plugin/plugin.json",
+    ".antigravity-plugin/plugin.json",
+])
+def test_agy_governing_paths_are_excluded_and_gemini_md_imports_checked(repo: Path, gov_path: str) -> None:
+    """Q-795 widened: GEMINI.md and agy customization dirs belong to the always-excluded governing set."""
+    r = evaluate(repo, branch(repo, "feat/t1", {gov_path: "rule\n"}, close=["T-1"]))
+    assert r.returncode == 4 and gov_path in problems(r), r.stdout
+
+
+@pytest.mark.parametrize("gov_path", [
+    "GEMINI.md", "src/GEMINI.md", ".agent/hooks.json", "_agents/hooks.json", "_agent/rules/r.md",
+    ".gemini-plugin/plugin.json", ".antigravity-plugin/plugin.json", "src/.AGENT/x.md",
+])
+def test_agy_governing_paths_are_refused_by_a_class_that_admits_everything(gov_path: str) -> None:
+    """Phase 514's round (lens A, LOW 1): the test above passes with five of these directories
+    dropped from `GOVERNING_DIRS`, because its class admits none of them. Under `allow: **` and no
+    exclusion, only the governing rule can refuse a path, and the CODEOWNERS probe names each."""
+    everything = {"allow": [("**", close_run.glob_regex("**"))], "exclude": []}
+    assert "always excluded" in close_run.path_problem(everything, gov_path), gov_path
+
+
+def test_codeowners_probes_each_agy_governing_name() -> None:
+    """Phase 514's round (lens A, LOW 1): the six names the changelog tells a consumer to add are
+    each probed, so a `CODEOWNERS` without one fails the gate."""
+    for probe in ("GEMINI.md", ".agent/x", "_agents/x", "_agent/x", ".gemini-plugin/x",
+                  ".antigravity-plugin/x"):
+        assert probe in close_gate.GOVERNING_PROBES, probe
+
+
+def test_gemini_md_importing_admitted_path_is_refused(repo: Path) -> None:
+    """Q-795 widened: GEMINI.md is an instruction file whose @[label](path) imports are scanned."""
+    commit(repo, "gemini rule", {"GEMINI.md": "@[guide](docs/guide.md)\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {"docs/guide.md": "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "GEMINI.md imports" in problems(r) and "docs/guide.md" in problems(r), r.stdout
+
+
+def test_agy_shipped_agents_md_bridge_to_claude_md_still_passes(repo: Path) -> None:
+    """Q-795: the shipped AGENTS.md bridge targets governing CLAUDE.md, not an admitted path."""
+    commit(repo, "shipped bridge", {"AGENTS.md": "<!-- sysop:managed:agents-md -->\n@[CLAUDE.md](CLAUDE.md)\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {"src/a.py": "a = 2\n"}, close=["T-1"]))
+    assert r.returncode == 0, r.stdout
 
 
 def test_a_replace_ref_cannot_hide_an_import(repo: Path) -> None:

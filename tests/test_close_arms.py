@@ -1091,13 +1091,13 @@ REQUIRABLE = ({a for arms in close_arms.ARM_FOR.values() for a in arms} | {close
 
 def test_review_close_has_its_arms():
     assert [p.name for p in _arm_files()] == [
-        "1b-dirty-primary.md", "2a-ignored-refs.md", "2b-leak.md", "2b-no-conventions.md",
+        "1b-dirty-primary.md", "2a-ignored-refs.md", "2b-leak.md", "2b-map.md", "2b-no-conventions.md",
         "2b-twin-spawn.md", "3b-collect-exit.md", "3b-rollback.md", "3c-signals.md", "4-pre-pr.md",
         "4a-append.md", "4a-fix.md", "4a-moved.md", "4a-post-failure.md", "4a-post-prescan.md",
         "4a-published.md", "4b-batches.md",
         "4c-check-exit.md", "4c-unmerged.md", "4d-direct.md", "4d-pr.md", "6-direct.md",
         "6-pr-cleanup.md", "6-pr-gate.md", "prepare-resume.md", "request-review-land.md"]
-    assert set(close_arms.ARMS) == {"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-no-conventions", "2b-twin-spawn",
+    assert set(close_arms.ARMS) == {"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map", "2b-no-conventions", "2b-twin-spawn",
                                     "3b-collect-exit", "3b-rollback", "3c-signals", "4-pre-pr",
                                     "4a-append",
                                     "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan",
@@ -1206,7 +1206,7 @@ def test_every_step_file_names_its_own_loaded_line_and_its_stop():
 def test_the_close_runs_each_receipt_command():
     text = text_of(CLOSE_CORE)
     for cmd in ('python3 sysop/scripts/close_arms.py begin "<flags>" 1b-dirty-primary 2a-ignored-refs '
-                '2b-leak 2b-no-conventions 2b-twin-spawn 3b-collect-exit 3b-rollback 3c-signals '
+                '2b-leak 2b-map 2b-no-conventions 2b-twin-spawn 3b-collect-exit 3b-rollback 3c-signals '
                 '4-pre-pr 4a-append 4a-fix 4a-moved 4a-post-failure 4a-post-prescan 4a-published 4b-batches '
                 '4c-check-exit '
                 '4c-unmerged 4d-direct '
@@ -1237,6 +1237,8 @@ def test_the_close_runs_each_receipt_command():
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 4b-batches 1\n',
                 # Phase 403: a literal `1`, so the runner never writes the count itself.
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 4c-unmerged 1\n',
+                # Phase 515 (`Q-736`): Step 2b's map program check, with its exit written out.
+                'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-map 3`',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 4c-check-exit <code>\n',
                 'python3 sysop/scripts/close_arms.py arm "<close-id>" 4d\n',
                 # Phase 416 (P5): Step 6's own `arm`, run only when Step 6 runs.
@@ -1779,10 +1781,12 @@ def test_exiteds_help_names_each_2b_trigger():
                    # Phase 470 (`Q-747`): Step 1b's.
                    "Step 1b's tracked-file check (`1b-dirty-primary`, on any non-zero exit of "
                    "`git_check.py tracked-clean`);",
-                   # Phase 496 (`Q-485`): fourteen, with `2b-large-diff` retired.
-                   "Today nine steps' fourteen arms (`EXIT_ARMS`)"):
+                   # Phase 496 (`Q-485`): fourteen, with `2b-large-diff` retired; Phase 515
+                   # (`Q-736`): fifteen, with Step 2b's map program check.
+                   "Today nine steps' fifteen arms (`EXIT_ARMS`)",
+                   "its map program check (`2b-map`, on `convention_map.py check`'s exit 3, written out)"):
         assert clause in doc, clause
-    assert len(close_arms.EXIT_ARMS) == 14
+    assert len(close_arms.EXIT_ARMS) == 15
 
 
 def test_policys_help_names_the_arm_it_makes_due():

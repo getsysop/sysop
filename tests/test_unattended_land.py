@@ -442,8 +442,9 @@ def test_eligible_refuses_without_a_class_or_with_a_bad_agent(repo: Path) -> Non
 def test_class_prints_the_class_and_its_warnings(repo: Path) -> None:
     r = _run(repo, "class")
     assert r.returncode == 0 and "BLAST_RADIUS: single-module" in r.stdout
-    assert ("ALWAYS EXCLUDED: CLAUDE.md CLAUDE.local.md AGENTS.md AGENTS.override.md .mcp.json "
-            ".gitmodules .gitattributes .claude/ .agents/ .codex/ /sysop/** /.github/** /CODEOWNERS "
+    assert ("ALWAYS EXCLUDED: CLAUDE.md CLAUDE.local.md AGENTS.md AGENTS.override.md GEMINI.md .mcp.json "
+            ".gitmodules .gitattributes .claude/ .agents/ .agent/ _agents/ _agent/ "
+            ".gemini-plugin/ .antigravity-plugin/ .codex/ /sysop/** /.github/** /CODEOWNERS "
             "/docs/CODEOWNERS") in r.stdout
     assert "WARN" not in r.stdout
 
@@ -743,7 +744,7 @@ def test_the_selection_commands_run_as_written(repo: Path) -> None:
     unattended = [c for c in cmds.get("land-check", []) if "--unattended" in c]
     assert len(unattended) == 1, cmds["land-check"]
     (repo / "sysop/scripts").mkdir(parents=True)
-    for name in ("close_run.py", "pending_doc_hold.py"):
+    for name in ("close_run.py", "_key_value.py", "pending_doc_hold.py"):
         (repo / "sysop/scripts" / name).write_bytes((SCRIPT.parent / name).read_bytes())
     env = dict(_ENV, FAKE_GH=str(_state(repo)),
                PATH=f"{repo.parent / 'bin'}{os.pathsep}{_ENV.get('PATH', '')}")

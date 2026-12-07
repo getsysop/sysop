@@ -72,7 +72,7 @@ def test_nothing_from_the_checkout_is_imported_or_cached() -> None:
 
 def test_the_gate_refuses_a_non_regular_gate_at_the_base() -> None:
     guard = next(r for r in _runs(GATE) if "is not a regular file at the base" in r)
-    for name in ("close_gate.py", "close_run.py", "pending_doc_hold.py", "ci/close-gate-requirements.txt"):
+    for name in ("close_gate.py", "close_run.py", "_key_value.py", "pending_doc_hold.py", "ci/close-gate-requirements.txt"):
         assert name in guard
 
 

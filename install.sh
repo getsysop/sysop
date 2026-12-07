@@ -90,7 +90,7 @@ LOOP_EXCLUDE_SKILLS="intake add-task claim-task auto-build auto-fix auto-judge n
 # _shared/ partials NOT in the five loop skills' closure (leg-1 audit). Kept:
 # adversarial-review, permission-guard, promotion-write-target, test-assessment-rubric,
 # fanout-evidence (Phase 138), upstream-repo (Phase 147).
-LOOP_EXCLUDE_SHARED="codex-lifecycle decomposition-rubric guided-mode main-push-guard plan-review-preference ui-verify"
+LOOP_EXCLUDE_SHARED="agy-lifecycle codex-lifecycle decomposition-rubric guided-mode main-push-guard plan-review-preference ui-verify"
 # Companion scripts excluded from loop mode (lifecycle-coupled). Kept: run_checks*
 # (+ run_checks/ dir), _log.py, review_index.py, archive_review_tasks.py and the
 # _tracker_lock.py it imports,
@@ -99,7 +99,7 @@ LOOP_EXCLUDE_SHARED="codex-lifecycle decomposition-rubric guided-mode main-push-
 # _git_lib.sh (Phase 368, `Q-376`: the pre-merge-commit hook, armed in both
 # modes, sources it to resolve the protected branch) and default_branch.sh (the
 # command that hook's fallback warning tells the operator to run).
-LOOP_EXCLUDE_SCRIPTS="backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py codex_lifecycle.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py feature_branch.py convention_size.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py _closed_tasks.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_check.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
+LOOP_EXCLUDE_SCRIPTS="_lifecycle_common.py agy_hooks.py agy_lifecycle.py backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py codex_lifecycle.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py feature_branch.py convention_size.py convention_map.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py _closed_tasks.py _key_value.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_check.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
 # `Q-671`: set when `--update --mode loop` runs over a full install's lock. The
 # sweep then removes the lifecycle paths (they leave MANAGED_PATHS), and
 # install_permissions strips the full-only allow rules and Sysop's hooks, since
@@ -170,12 +170,17 @@ CODEX_LIFECYCLE_PROVIDED=0
 ANTIGRAVITY=0
 ANTIGRAVITY_PROVIDED=0
 ANTIGRAVITY_AGENTS_MD_MARKER="<!-- sysop:managed:agents-md -->"
-# Who owns .agents/skills.json (see the Antigravity section): read from the lock
-# before the run (PRIOR), and recorded for the lock this run writes (OWN).
+AGY_LIFECYCLE=0
+AGY_LIFECYCLE_PROVIDED=0
+# Who owns .agents/skills.json and .agents/hooks.json (see the Antigravity section):
+# read from the lock before the run (PRIOR), and recorded for the lock this run writes (OWN).
 AGY_MANIFEST_PRIOR=""
 AGY_MANIFEST_OWN=""
+AGY_HOOKS_PRIOR=""
+AGY_HOOKS_OWN=""
 AGY_AGENTS_MD_DONE=0
 AGY_SKILLS_JSON_DONE=0
+AGY_HOOKS_DONE=0
 
 # Location of the install manifest, relative to <target>.
 LOCK_REL=".claude/sysop.lock"
@@ -394,6 +399,14 @@ Options:
                         the flag.
   --no-antigravity      Turn Antigravity setup off; removes only what Sysop added, as the
                         lock records it (under --adopt, on the next --update).
+                        This also disables any opted-in Antigravity lifecycle hooks.
+  --agy-lifecycle       Preview the attended Antigravity (`agy`) lifecycle in full mode.
+                        Installs Sysop's Stop (envelope receipts) and SessionStart (full
+                        CLAUDE.md past 24 KB) hooks in .agents/hooks.json and turns on
+                        --antigravity unless --no-antigravity is given. The lock remembers
+                        the choice; loop mode suspends managed hooks.
+  --no-agy-lifecycle    Disable the Antigravity lifecycle hooks. Keeps AGENTS.md and
+                        .agents/skills.json if --antigravity is on.
   --codex-lifecycle     Preview the attended Codex lifecycle in full mode. Register
                         next-task, claim-task, document-work and review-close. This also
                         turns on the review links unless --no-codex-links is given.
@@ -527,6 +540,8 @@ while [[ $# -gt 0 ]]; do
     --no-codex-lifecycle) CODEX_LIFECYCLE=0; CODEX_LIFECYCLE_PROVIDED=1; shift ;;
     --no-antigravity) ANTIGRAVITY=0; ANTIGRAVITY_PROVIDED=1; shift ;;
     --antigravity)    ANTIGRAVITY=1; ANTIGRAVITY_PROVIDED=1; shift ;;
+    --agy-lifecycle)  AGY_LIFECYCLE=1; AGY_LIFECYCLE_PROVIDED=1; shift ;;
+    --no-agy-lifecycle) AGY_LIFECYCLE=0; AGY_LIFECYCLE_PROVIDED=1; shift ;;
     -y|--yes)      ASSUME_YES=1; shift ;;
     --packs)       PACKS_ARG="${2:-}"; PACKS_PROVIDED=1; shift 2 ;;
     --packs=*)     PACKS_ARG="${1#--packs=}"; PACKS_PROVIDED=1; shift ;;
@@ -1478,36 +1493,41 @@ lock_field() {
   local rc=0
   python3 - "$lock_path" "$@" <<'LOCKPY' || rc=$?
 import json, sys
-unlisted = sys.argv[2] == "--unlisted"
+args = sys.argv[2:]
+quiet = False
+if args[:1] == ["--quiet"]:
+    quiet = True
+    args = args[1:]
+unlisted = args[:1] == ["--unlisted"]
 try:
     with open(sys.argv[1]) as f:
         data = json.load(f)
 except FileNotFoundError:
     raise SystemExit(0)
 except ValueError:
-    if not unlisted:
+    if not unlisted and not quiet:
         print(f"lock: {sys.argv[1]} is malformed - treating it as absent", file=sys.stderr)
     raise SystemExit(0)
 except OSError as exc:
     print(f"lock: cannot read {sys.argv[1]}: {exc}", file=sys.stderr)
     raise SystemExit(3)
 if not isinstance(data, dict):
-    if not unlisted:
+    if not unlisted and not quiet:
         print(f"lock: {sys.argv[1]} is not a JSON object — treating it as absent",
               file=sys.stderr)
     raise SystemExit(0)
 if unlisted:
-    paths = data.get(sys.argv[3])
-    for path in sys.argv[4:]:
+    paths = data.get(args[1])
+    for path in args[2:]:
         if not isinstance(paths, list) or path not in paths:
             print(path)
     raise SystemExit(0)
-val = data.get(sys.argv[2])
-if len(sys.argv) == 4:
-    val = isinstance(val, list) and sys.argv[3] in val
-elif sys.argv[2] == "codex_lifecycle":
-    # This opt-in is stored only when true. An empty result is reserved for
-    # an absent or malformed lock, where the installer consults the links.
+val = data.get(args[0])
+if len(args) == 2:
+    val = isinstance(val, list) and args[1] in val
+elif args[0] in ("codex_lifecycle", "agy_lifecycle"):
+    # These opt-ins are stored only when true. An empty result is reserved for
+    # an absent or malformed lock, where the installer consults the tree.
     val = val is True
 if val is None:
     pass
@@ -1619,7 +1639,9 @@ write_lock_file() {
   SYSOP_CODEX_LINKS="$codex_links_json" \
   SYSOP_CODEX_LIFECYCLE="$CODEX_LIFECYCLE" \
   SYSOP_ANTIGRAVITY="$antigravity_json" \
+  SYSOP_AGY_LIFECYCLE="$AGY_LIFECYCLE" \
   SYSOP_AGY_MANIFEST="$AGY_MANIFEST_OWN" \
+  SYSOP_AGY_HOOKS="$AGY_HOOKS_OWN" \
   SYSOP_LOCK_PATH="$lock_path" \
   SYSOP_LOCK_VERSION="$LOCK_VERSION" \
   SYSOP_COMMIT="$commit" \
@@ -1642,18 +1664,26 @@ data = {
     "codex_links": os.environ.get("SYSOP_CODEX_LINKS", "false") == "true",
     **({"codex_lifecycle": True} if os.environ.get("SYSOP_CODEX_LIFECYCLE") == "1" else {}),
     "antigravity": os.environ.get("SYSOP_ANTIGRAVITY", "false") == "true",
+    **({"agy_lifecycle": True} if os.environ.get("SYSOP_AGY_LIFECYCLE") == "1" else {}),
     "installed_at": os.environ["SYSOP_INSTALLED_AT"],
     "updated_at": os.environ["SYSOP_UPDATED_AT"],
     "managed_paths": managed,
 }
 
-# Who owns .agents/skills.json: `created` or `entry`, written only when Sysop owns
-# something there, so an install that added nothing keeps the key out of the lock.
+# Who owns .agents/skills.json and .agents/hooks.json: `created` or `entry`, written
+# only when Sysop owns something there, so an install that added nothing keeps the key out.
 _agy_manifest = os.environ.get("SYSOP_AGY_MANIFEST", "")
 if _agy_manifest in ("created", "entry"):
     data = {
         **{k: v for k, v in data.items() if k not in ("installed_at", "updated_at", "managed_paths")},
         "antigravity_manifest": _agy_manifest,
+        **{k: data[k] for k in ("installed_at", "updated_at", "managed_paths")},
+    }
+_agy_hooks = os.environ.get("SYSOP_AGY_HOOKS", "")
+if _agy_hooks in ("created", "entry"):
+    data = {
+        **{k: v for k, v in data.items() if k not in ("installed_at", "updated_at", "managed_paths")},
+        "agy_hooks": _agy_hooks,
         **{k: data[k] for k in ("installed_at", "updated_at", "managed_paths")},
     }
 
@@ -1973,7 +2003,7 @@ detect_committed_divergence() {
   local shadow="$1"; shift
   local mp consumer_content shadow_content added removed
   for mp in "$@"; do
-    [[ "$mp" == ".claude/settings.json" || "$mp" == ".agents/skills.json" || "$mp" == "AGENTS.md" ]] && continue
+    [[ "$mp" == ".claude/settings.json" || "$mp" == ".agents/skills.json" || "$mp" == ".agents/hooks.json" || "$mp" == "AGENTS.md" ]] && continue
     # If the managed path isn't tracked in HEAD, skip (it's a fresh add the
     # consumer hasn't committed yet — Phase 7 snapshot handles uncommitted).
     if ! git -C "$TARGET" cat-file -e "HEAD:./$mp" 2>/dev/null; then
@@ -2946,10 +2976,14 @@ _codex_link_not_ours() {
   local relp="$1" name
   # Outside .agents/ entirely — not our namespace, normal sweep rules apply.
   [[ "$relp" == .agents/* ]] || return 1
-  # Antigravity-managed manifest under .agents/ — sweep only when the file holds
+  # Antigravity-managed files under .agents/ — sweep only when the file holds
   # exclusively Sysop's exact default entry.
   if [[ "$relp" == ".agents/skills.json" ]]; then
     _agy_skills_json_is_ours_only && return 1
+    return 0
+  fi
+  if [[ "$relp" == ".agents/hooks.json" ]]; then
+    _agy_hooks_json_is_ours_only && return 1
     return 0
   fi
   name="${relp#.agents/skills/}"
@@ -3308,6 +3342,132 @@ raise SystemExit(0 if data == expected else 1)
 AGYSKPY
 }
 
+_agy_lifecycle_active() {
+  [[ "$ANTIGRAVITY" -eq 1 && "$AGY_LIFECYCLE" -eq 1 && "$INSTALL_MODE" == full ]]
+}
+
+# 0 when `.agents/hooks.json` is a regular path Sysop may inspect/write: not a
+# symlink, and in an `.agents` that resolves inside the target.
+_agy_hooks_json_writable_here() {
+  [[ ! -L "$TARGET/.agents/hooks.json" ]] && _agy_agents_dir_inside
+}
+
+# 0 when `.agents/hooks.json` is a JSON object defining any `sysop-lifecycle` key (exact or modified).
+_agy_hooks_json_has_sysop_key() {
+  local dst="$TARGET/.agents/hooks.json"
+  [[ -f "$dst" ]] && _agy_hooks_json_writable_here || return 1
+  python3 - "$dst" <<'AGYHKKEYPY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        data = json.load(f)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(1)
+raise SystemExit(0 if isinstance(data, dict) and "sysop-lifecycle" in data else 1)
+AGYHKKEYPY
+}
+
+# 0 when the user explicitly requested opting out of Antigravity lifecycle or Antigravity setup.
+_agy_opt_out_requested() {
+  [[ ( "$AGY_LIFECYCLE_PROVIDED" -eq 1 && "$AGY_LIFECYCLE" -eq 0 ) ||
+     ( "$ANTIGRAVITY_PROVIDED" -eq 1 && "$ANTIGRAVITY" -eq 0 ) ]]
+}
+
+# 0 when `.agents/hooks.json` holds Sysop's exact `sysop-lifecycle` hook entry.
+_agy_hooks_json_has_sysop_entry() {
+  local dst="$TARGET/.agents/hooks.json"
+  [[ -f "$dst" ]] && _agy_hooks_json_writable_here || return 1
+  python3 - "$dst" <<'AGYHKHASPY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        data = json.load(f)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(1)
+expected = {
+    "SessionStart": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py session-start",
+            "timeout": 15,
+        }
+    ],
+    "Stop": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py stop",
+            "timeout": 15,
+        }
+    ],
+}
+raise SystemExit(0 if isinstance(data, dict) and data.get("sysop-lifecycle") == expected else 1)
+AGYHKHASPY
+}
+
+# 0 only when `.agents/hooks.json` holds exclusively Sysop's exact entry (regardless of lock state).
+_agy_hooks_json_exact_only() {
+  local dst="$TARGET/.agents/hooks.json"
+  [[ -f "$dst" ]] && _agy_hooks_json_writable_here || return 1
+  python3 - "$dst" <<'AGYHKONLYPY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        data = json.load(f)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(1)
+expected = {
+    "sysop-lifecycle": {
+        "SessionStart": [
+            {
+                "type": "command",
+                "command": "python3 -B ../sysop/scripts/agy_hooks.py session-start",
+                "timeout": 15,
+            }
+        ],
+        "Stop": [
+            {
+                "type": "command",
+                "command": "python3 -B ../sysop/scripts/agy_hooks.py stop",
+                "timeout": 15,
+            }
+        ],
+    }
+}
+raise SystemExit(0 if data == expected else 1)
+AGYHKONLYPY
+}
+
+# 0 only for a `.agents/hooks.json` Sysop created that still holds exclusively Sysop's exact entry.
+_agy_hooks_json_is_ours_only() {
+  [[ "$AGY_HOOKS_PRIOR" == "created" ]] || return 1
+  _agy_hooks_json_exact_only
+}
+
+_load_agy_lifecycle_choice() {
+  local agy_val="$1" choice
+  if [[ "$AGY_LIFECYCLE_PROVIDED" -eq 0 ]]; then
+    choice="$(lock_field --quiet agy_lifecycle)"
+    case "$choice" in
+      True) AGY_LIFECYCLE=1 ;;
+      "") # Recover from the tree only when a lock file exists or under --adopt;
+          # a fresh install with no flags and no lock must not turn Antigravity on.
+          if [[ -f "$TARGET/$LOCK_REL" || "$ADOPT_MODE" -eq 1 ]] && _agy_hooks_json_has_sysop_entry; then
+            AGY_LIFECYCLE=1
+            note "the lock records no Antigravity-lifecycle choice; Sysop's .agents/hooks.json entry is present, so the lifecycle stays on"
+            if [[ "$ANTIGRAVITY_PROVIDED" -eq 0 && "$ANTIGRAVITY" -eq 0 && "$agy_val" != False && "$agy_val" != false ]]; then
+              ANTIGRAVITY=1
+            fi
+          fi ;;
+    esac
+  fi
+  if [[ "$AGY_LIFECYCLE_PROVIDED" -eq 1 && "$AGY_LIFECYCLE" -eq 1 && "$ANTIGRAVITY_PROVIDED" -eq 0 ]]; then
+    ANTIGRAVITY=1
+  fi
+  if [[ "$AGY_LIFECYCLE" -eq 1 && "$ANTIGRAVITY" -eq 0 ]]; then
+    note "Antigravity lifecycle is inactive while --no-antigravity is set"
+  fi
+}
+
 # Pre-mutation preflight (pinned right after preflight_codex_links in main()).
 # Ensures `.agents` is not a regular file and its parent is writable, and that a
 # manifest Sysop would write is a JSON object (with list `entries` if set) and
@@ -3326,27 +3486,29 @@ preflight_antigravity() {
     err "  Move your .agents aside, or re-run with --no-antigravity."
     exit 1
   fi
-  _agy_skills_json_writable_here || return 0
+  _agy_agents_dir_inside || return 0
 
   local anchor="$TARGET"
   [[ -d "$TARGET/.agents" ]] && anchor="$TARGET/.agents"
   if [[ "$mode" != "shape" && ! -w "$anchor" ]]; then
-    err "$(rel "$anchor") is not writable, so Antigravity configuration can't be written."
-    err "  Fix its permissions, or re-run with --no-antigravity."
-    exit 1
+    if [[ ! -L "$TARGET/.agents/skills.json" ]] || ( _agy_lifecycle_active && [[ ! -L "$TARGET/.agents/hooks.json" ]] ); then
+      err "$(rel "$anchor") is not writable, so Antigravity configuration can't be written."
+      err "  Fix its permissions, or re-run with --no-antigravity."
+      exit 1
+    fi
   fi
 
   local relf=".agents/skills.json"
   local p="$TARGET/$relf"
-  [[ -e "$p" ]] || return 0
-  if [[ -d "$p" ]]; then
-    err "$relf exists and is a directory (expected a JSON file)."
-    err "  Move it aside, or re-run with --no-antigravity."
-    exit 1
-  fi
-  local writable=0 rc=0
-  [[ -w "$p" || "$mode" == "shape" ]] && writable=1
-  python3 - "$p" "$writable" <<'AGYJSONPY' || rc=$?
+  if [[ ! -L "$p" && -e "$p" ]]; then
+    if [[ -d "$p" ]]; then
+      err "$relf exists and is a directory (expected a JSON file)."
+      err "  Move it aside, or re-run with --no-antigravity."
+      exit 1
+    fi
+    local writable=0 rc=0
+    [[ -w "$p" || "$mode" == "shape" ]] && writable=1
+    python3 - "$p" "$writable" <<'AGYJSONPY' || rc=$?
 import copy, json, sys
 try:
     with open(sys.argv[1], encoding="utf-8-sig") as f:
@@ -3364,14 +3526,74 @@ if entries is not None and not isinstance(entries, list):
 has_entry = any(isinstance(e, dict) and e.get("path") == ".claude/skills" for e in entries or [])
 raise SystemExit(0 if has_entry or sys.argv[2] == "1" else 2)
 AGYJSONPY
-  if (( rc == 2 )); then
-    err "$relf is not writable, so Sysop can't add its .claude/skills entry."
-    err "  Fix its permissions, or re-run with --no-antigravity."
-    exit 1
-  elif (( rc != 0 )); then
-    err "$relf exists but is not a valid skills.json object."
-    err "  Fix $relf so Sysop can merge safely, or re-run with --no-antigravity."
-    exit 1
+    if (( rc == 2 )); then
+      err "$relf is not writable, so Sysop can't add its .claude/skills entry."
+      err "  Fix its permissions, or re-run with --no-antigravity."
+      exit 1
+    elif (( rc != 0 )); then
+      err "$relf exists but is not a valid skills.json object."
+      err "  Fix $relf so Sysop can merge safely, or re-run with --no-antigravity."
+      exit 1
+    fi
+  fi
+
+  if _agy_lifecycle_active && _agy_hooks_json_writable_here; then
+    local hrel=".agents/hooks.json"
+    local hp="$TARGET/$hrel"
+    if [[ -e "$hp" ]]; then
+      if [[ -d "$hp" ]]; then
+        err "$hrel exists and is a directory (expected a JSON file)."
+        err "  Move it aside, or re-run with --no-agy-lifecycle."
+        exit 1
+      fi
+      local hw=0 hrc=0
+      [[ -w "$hp" || "$mode" == "shape" ]] && hw=1
+      python3 - "$hp" "$hw" <<'AGYHKPREPY' || hrc=$?
+import copy, json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        data = json.load(f)
+    copy.deepcopy(data)
+    json.dumps(data)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(1)
+if not isinstance(data, dict):
+    raise SystemExit(1)
+expected = {
+    "SessionStart": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py session-start",
+            "timeout": 15,
+        }
+    ],
+    "Stop": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py stop",
+            "timeout": 15,
+        }
+    ],
+}
+if "sysop-lifecycle" in data and data["sysop-lifecycle"] != expected:
+    raise SystemExit(3)
+unchanged = data.get("sysop-lifecycle") == expected
+raise SystemExit(0 if unchanged or sys.argv[2] == "1" else 2)
+AGYHKPREPY
+      if (( hrc == 2 )); then
+        err "$hrel is not writable, so Sysop can't add its sysop-lifecycle hooks."
+        err "  Fix its permissions, or re-run with --no-agy-lifecycle."
+        exit 1
+      elif (( hrc == 3 )); then
+        err "$hrel already defines a different \"sysop-lifecycle\" hook entry."
+        err "  Sysop won't overwrite your hook; remove or rename that key, or re-run with --no-agy-lifecycle."
+        exit 1
+      elif (( hrc != 0 )); then
+        err "$hrel exists but is not a valid hooks.json object."
+        err "  Fix $hrel so Sysop can merge safely, or re-run with --no-agy-lifecycle."
+        exit 1
+      fi
+    fi
   fi
 }
 
@@ -3500,6 +3722,247 @@ AGYSKWRITEPY
   fi
 }
 
+_warn_agy_claude_md_size() {
+  local claude_md="$TARGET/CLAUDE.md"
+  [[ -f "$claude_md" ]] || return 0
+  # Warn only when AGENTS.md actually includes CLAUDE.md (Sysop's bridge or consumer include).
+  if [[ "$AGY_AGENTS_MD_DONE" -ne 1 ]]; then
+    local agents_md="$TARGET/AGENTS.md"
+    [[ -f "$agents_md" && ! -L "$agents_md" ]] || return 0
+    grep -Fq '@[CLAUDE.md](CLAUDE.md)' "$agents_md" 2>/dev/null || return 0
+  fi
+  local sz
+  sz="$(python3 -c 'import os, sys; print(os.path.getsize(sys.argv[1]))' "$claude_md" 2>/dev/null || echo 0)"
+  if [[ "$sz" =~ ^[0-9]+$ ]] && (( sz > 24000 )); then
+    if _agy_lifecycle_active; then
+      note "⚠ CLAUDE.md is ${sz} bytes (> Antigravity's 24,000-byte per-rule-file cap after @[CLAUDE.md](CLAUDE.md) expansion); Sysop's SessionStart hook (.agents/hooks.json) injects the remaining chunks automatically."
+    else
+      note "⚠ CLAUDE.md is ${sz} bytes (> Antigravity's 24,000-byte per-rule-file cap after @[CLAUDE.md](CLAUDE.md) expansion — Antigravity truncates beyond 24,000 bytes). Pass --agy-lifecycle in full mode to inject the remainder via SessionStart, or split rules into .agents/rules/*.md."
+    fi
+  fi
+}
+
+_install_agy_hooks_json() {
+  local dst="$TARGET/.agents/hooks.json"
+  AGY_HOOKS_OWN=""
+  AGY_HOOKS_DONE=0
+  if [[ -L "$dst" ]]; then
+    note "skip: .agents/hooks.json (a symlink — not written)"
+    return 0
+  fi
+  if ! _agy_agents_dir_inside; then
+    note "skip: .agents/hooks.json (.agents resolves outside the target through a symlink — not written)"
+    return 0
+  fi
+  local verb="write" rc=0
+  [[ -f "$dst" ]] && verb="merge"
+  [[ "$DRY_RUN" -eq 1 ]] || ensure_dir "$(dirname "$dst")"
+  python3 - "$dst" "$DRY_RUN" <<'AGYHKWRITEPY' || rc=$?
+import copy, json, os, sys
+dst, dry = sys.argv[1], sys.argv[2] == "1"
+data = {}
+original = None
+if os.path.isfile(dst):
+    try:
+        with open(dst, encoding="utf-8-sig") as f:
+            data = json.load(f)
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        sys.exit(f"{dst}: could not be read ({type(exc).__name__}: {exc})")
+    try:
+        original = copy.deepcopy(data)
+    except RecursionError:
+        sys.exit(f"{dst}: not a valid hooks.json object (nested too deeply to merge)")
+    if not isinstance(data, dict):
+        sys.exit(f"{dst}: not a valid hooks.json object (expected a JSON object)")
+sysop_hook = {
+    "SessionStart": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py session-start",
+            "timeout": 15,
+        }
+    ],
+    "Stop": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py stop",
+            "timeout": 15,
+        }
+    ],
+}
+if "sysop-lifecycle" in data and data["sysop-lifecycle"] != sysop_hook:
+    sys.exit(3)
+data["sysop-lifecycle"] = sysop_hook
+if original is not None and data == original:
+    sys.exit(10)
+try:
+    try:
+        out = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        out = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+except (RecursionError, UnicodeEncodeError) as exc:
+    sys.exit(f"{dst}: could not be written ({exc})")
+if dry:
+    sys.exit(0)
+with open(dst, "wb") as f:
+    f.write(out)
+AGYHKWRITEPY
+  if (( rc == 10 )); then
+    note ".agents/hooks.json (unchanged)"
+    if [[ -n "$AGY_HOOKS_PRIOR" ]]; then
+      AGY_HOOKS_OWN="$AGY_HOOKS_PRIOR"
+    elif _agy_hooks_json_exact_only; then
+      AGY_HOOKS_OWN="created"
+    else
+      AGY_HOOKS_OWN="entry"
+    fi
+  elif (( rc == 0 )); then
+    note "$verb: .agents/hooks.json (Antigravity SessionStart + Stop lifecycle hooks)"
+    if [[ "$ADOPT_MODE" -eq 1 ]]; then
+      AGY_HOOKS_OWN=""
+    elif [[ "$verb" == "write" ]]; then
+      AGY_HOOKS_OWN="created"
+    else
+      AGY_HOOKS_OWN="entry"
+    fi
+  elif (( rc == 3 )); then
+    err ".agents/hooks.json already defines a different \"sysop-lifecycle\" hook entry."
+    err "  Sysop won't overwrite your hook; remove or rename that key, or re-run with --no-agy-lifecycle."
+    exit 1
+  else
+    err ".agents/hooks.json: merge failed (exit $rc); fix it or re-run with --no-agy-lifecycle."
+    exit 1
+  fi
+  if [[ -n "$AGY_HOOKS_OWN" ]]; then
+    record_managed_path "$dst"
+    AGY_HOOKS_DONE=1
+  fi
+}
+
+_strip_agy_hooks_on_inactive() {
+  local dry="$DRY_RUN" tag=""
+  [[ "$dry" -eq 1 ]] && tag=" (planned)"
+  local hk="$TARGET/.agents/hooks.json"
+
+  if [[ "$ADOPT_MODE" -eq 1 ]]; then
+    if [[ -n "$AGY_HOOKS_PRIOR" && -f "$hk" ]] && _agy_hooks_json_writable_here \
+         && python3 - "$hk" <<'AGYHKADOPTPY'
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8-sig") as f:
+        text = f.read()
+    if not text.strip():
+        sys.exit(1)
+    data = json.loads(text)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    sys.exit(0)
+if not isinstance(data, dict):
+    sys.exit(0)
+sys.exit(0 if "sysop-lifecycle" in data else 1)
+AGYHKADOPTPY
+    then
+      AGY_HOOKS_OWN="$AGY_HOOKS_PRIOR"
+      record_managed_path "$hk"
+    fi
+    return 0
+  fi
+
+  if [[ -f "$hk" ]] && _agy_hooks_json_writable_here; then
+    if _agy_hooks_json_is_ours_only; then
+      if [[ "$UPDATE_MODE" -eq 0 ]]; then
+        note "remove: .agents/hooks.json (Antigravity lifecycle inactive)$tag"
+        if [[ "$dry" -eq 0 ]]; then
+          git -C "$TARGET" rm -f --quiet -- ".agents/hooks.json" 2>/dev/null || rm -f -- "$hk"
+        fi
+      fi
+    elif [[ -z "$AGY_HOOKS_PRIOR" ]] && _agy_opt_out_requested && _agy_hooks_json_exact_only; then
+      # Standalone Sysop hooks file without a lock record (e.g. lost lock + explicit opt-out):
+      # delete it cleanly rather than stranding an empty `{}`.
+      note "remove: .agents/hooks.json (Antigravity lifecycle inactive)$tag"
+      if [[ "$dry" -eq 0 ]]; then
+        git -C "$TARGET" rm -f --quiet -- ".agents/hooks.json" 2>/dev/null || rm -f -- "$hk"
+      fi
+    elif [[ "$AGY_HOOKS_PRIOR" == "created" || "$AGY_HOOKS_PRIOR" == "entry" ]] || { _agy_opt_out_requested && _agy_hooks_json_has_sysop_key; }; then
+      local hrc=0
+      python3 - "$hk" "$dry" <<'AGYHKSTRIPPY' || hrc=$?
+import json, os, sys
+p, dry = sys.argv[1], sys.argv[2] == "1"
+try:
+    with open(p, encoding="utf-8-sig") as f:
+        text = f.read()
+    if not text.strip():
+        raise SystemExit(1)
+    data = json.loads(text)
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    raise SystemExit(3)
+if not isinstance(data, dict):
+    raise SystemExit(3)
+expected = {
+    "SessionStart": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py session-start",
+            "timeout": 15,
+        }
+    ],
+    "Stop": [
+        {
+            "type": "command",
+            "command": "python3 -B ../sysop/scripts/agy_hooks.py stop",
+            "timeout": 15,
+        }
+    ],
+}
+if "sysop-lifecycle" not in data:
+    raise SystemExit(1)
+if data.get("sysop-lifecycle") != expected:
+    raise SystemExit(2)
+stripped = {k: v for k, v in data.items() if k != "sysop-lifecycle"}
+try:
+    try:
+        out = (json.dumps(stripped, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    except UnicodeEncodeError:
+        out = (json.dumps(stripped, indent=2) + "\n").encode("utf-8")
+except (RecursionError, UnicodeEncodeError):
+    raise SystemExit(3)
+if dry:
+    raise SystemExit(0 if os.access(p, os.W_OK) else 3)
+try:
+    with open(p, "wb") as f:
+        f.write(out)
+except OSError:
+    raise SystemExit(3)
+raise SystemExit(0)
+AGYHKSTRIPPY
+      if (( hrc == 0 )); then
+        note "strip: Sysop's sysop-lifecycle entry removed from .agents/hooks.json (your hooks kept)$tag"
+      elif (( hrc == 2 )); then
+        if [[ -n "$AGY_HOOKS_PRIOR" ]]; then
+          AGY_HOOKS_OWN="$AGY_HOOKS_PRIOR"
+          record_managed_path "$hk"
+        fi
+        note "⚠ .agents/hooks.json has a modified sysop-lifecycle entry, so Sysop did not remove it (its hooks will keep running); remove the sysop-lifecycle key yourself or restore it and re-run with --no-agy-lifecycle$tag"
+      elif (( hrc == 3 )) && [[ -n "$AGY_HOOKS_PRIOR" ]]; then
+        AGY_HOOKS_OWN="$AGY_HOOKS_PRIOR"
+        record_managed_path "$hk"
+        note "⚠ .agents/hooks.json could not be read or written as a JSON object, so Sysop's sysop-lifecycle entry was not removed; fix or delete the file and re-run with --no-agy-lifecycle$tag"
+      fi
+    elif _agy_hooks_json_has_sysop_key; then
+      if [[ "$INSTALL_MODE" == "loop" ]]; then
+        if _agy_hooks_json_has_sysop_entry; then
+          note "⚠ .agents/hooks.json already contains an unmanaged \"sysop-lifecycle\" entry (left untouched; loop mode does not install sysop/scripts/agy_hooks.py — switch to --mode full --agy-lifecycle to manage it or pass --no-agy-lifecycle to remove Sysop's entry)$tag"
+        else
+          note "⚠ .agents/hooks.json already contains a custom/modified \"sysop-lifecycle\" entry (left untouched; loop mode does not install sysop/scripts/agy_hooks.py — remove or rename that key yourself)$tag"
+        fi
+      elif _agy_hooks_json_has_sysop_entry; then
+        note "⚠ .agents/hooks.json already contains an unmanaged \"sysop-lifecycle\" entry (left untouched because --agy-lifecycle was not passed; those hooks now point at sysop/scripts/agy_hooks.py — pass --agy-lifecycle to manage them or --no-agy-lifecycle to remove Sysop's entry)$tag"
+      else
+        note "⚠ .agents/hooks.json already contains a custom/modified \"sysop-lifecycle\" entry (left untouched; Sysop won't overwrite or remove a modified entry — remove or rename that key yourself)$tag"
+      fi
+    fi
+  fi
+}
+
 _strip_agy_on_opt_out() {
   local removed=0 dry="$DRY_RUN" tag=""
   [[ "$dry" -eq 1 ]] && tag=" (planned)"
@@ -3543,6 +4006,7 @@ AGYADOPTHOLDSPY
       AGY_MANIFEST_OWN="$AGY_MANIFEST_PRIOR"
       record_managed_path "$ask"
     fi
+    _strip_agy_hooks_on_inactive
     return 0
   fi
 
@@ -3639,6 +4103,8 @@ AGYSKSTRIPPY
     fi
   fi
 
+  _strip_agy_hooks_on_inactive
+
   if [[ "$dry" -eq 0 && "$UPDATE_MODE" -eq 0 ]] && [[ -d "$TARGET/.agents" && ! -L "$TARGET/.agents" ]]; then
     rmdir "$TARGET/.agents" 2>/dev/null || true
   fi
@@ -3648,24 +4114,42 @@ AGYSKSTRIPPY
 
 install_antigravity() {
   AGY_MANIFEST_OWN=""
+  AGY_HOOKS_OWN=""
+  AGY_HOOKS_DONE=0
   if [[ "$ANTIGRAVITY" -eq 0 ]]; then
     _strip_agy_on_opt_out
     return 0
   fi
-  hdr "antigravity setup (AGENTS.md, .agents/skills.json)"
+  if _agy_lifecycle_active; then
+    hdr "antigravity setup (AGENTS.md, .agents/skills.json, .agents/hooks.json)"
+  else
+    hdr "antigravity setup (AGENTS.md, .agents/skills.json)"
+  fi
   _install_agy_agents_md
   _install_agy_skills_json
+  if _agy_lifecycle_active; then
+    _install_agy_hooks_json
+  else
+    _strip_agy_hooks_on_inactive
+    if [[ "$AGY_LIFECYCLE" -eq 1 && "$INSTALL_MODE" == loop ]]; then
+      note "Antigravity lifecycle hooks are suspended in loop mode (remembered in the lock for a full install)"
+    fi
+  fi
+  _warn_agy_claude_md_size
   local -a parts=()
   local tag=""
   [[ "$DRY_RUN" -eq 1 ]] && tag=" (planned)"
   [[ "$AGY_AGENTS_MD_DONE" -eq 1 ]] && parts+=("AGENTS.md bridge")
   [[ "$AGY_SKILLS_JSON_DONE" -eq 1 ]] && parts+=(".agents/skills.json")
+  [[ "$AGY_HOOKS_DONE" -eq 1 ]] && parts+=(".agents/hooks.json")
   if (( ${#parts[@]} == 0 )); then
     record "Antigravity: nothing written (AGENTS.md and .agents/skills.json are yours)$tag"
-  elif (( ${#parts[@]} == 1 )); then
-    record "Antigravity: ${parts[0]}$tag"
   else
-    record "Antigravity: ${parts[0]} + ${parts[1]}$tag"
+    local summary="${parts[0]}" i
+    for (( i = 1; i < ${#parts[@]}; i++ )); do
+      summary+=" + ${parts[i]}"
+    done
+    record "Antigravity: ${summary}$tag"
   fi
 }
 
@@ -4366,7 +4850,7 @@ install_permissions() {
       return 0
     fi
     # Fail CLOSED: if the filter can't be built, do NOT fall back to the full
-    # master — that would over-grant the 127-rule allow-list AND re-add the hooks
+    # master — that would over-grant the 128-rule allow-list AND re-add the hooks
     # block referencing scripts loop mode never installs (broken at runtime).
     # Skip settings.json instead (the consumer sees more permission prompts, but
     # no over-grant and no dangling hooks); the loud error keeps it visible.
@@ -5697,6 +6181,7 @@ _resolve_setup_choices() {
     esac
   fi
   _load_codex_lifecycle_choice "$codex_val"
+  _load_agy_lifecycle_choice "$agy_val"
 }
 
 cmd_adopt() {
@@ -6761,6 +7246,8 @@ main() {
   if [[ -f "$TARGET/$LOCK_REL" ]]; then
     AGY_MANIFEST_PRIOR="$(lock_field antigravity_manifest)"
     [[ "$AGY_MANIFEST_PRIOR" == "created" || "$AGY_MANIFEST_PRIOR" == "entry" ]] || AGY_MANIFEST_PRIOR=""
+    AGY_HOOKS_PRIOR="$(lock_field --quiet agy_hooks)"
+    [[ "$AGY_HOOKS_PRIOR" == "created" || "$AGY_HOOKS_PRIOR" == "entry" ]] || AGY_HOOKS_PRIOR=""
   fi
   if [[ "$CHECK_MODE" -eq 1 ]]; then
     cmd_check
@@ -7108,7 +7595,7 @@ main() {
     local -a snap_candidates=()
     local mp
     for mp in "${old_managed[@]}"; do
-      [[ "$mp" == ".claude/settings.json" || "$mp" == ".agents/skills.json" || "$mp" == "AGENTS.md" ]] && continue
+      [[ "$mp" == ".claude/settings.json" || "$mp" == ".agents/skills.json" || "$mp" == ".agents/hooks.json" || "$mp" == "AGENTS.md" ]] && continue
       snap_candidates+=("$mp")
     done
     # Phase 128 (adversarial review Finding 1 — HIGH data-loss guard): a migration
@@ -7433,6 +7920,12 @@ main() {
           elif [[ "$ondisk" == ".agents/skills.json" && "$AGY_MANIFEST_PRIOR" == "created" ]]; then
             note "⚠ keep: $ondisk (Sysop created it, but it no longer holds only Sysop's entry, so it is yours — kept)"
           elif [[ "$ondisk" == ".agents/skills.json" ]]; then
+            note "⚠ keep: $ondisk (not recorded as a file Sysop created — kept)"
+          elif [[ "$ondisk" == ".agents/hooks.json" ]] && [[ -L "$TARGET/$ondisk" || ! -f "$TARGET/$ondisk" ]]; then
+            note "⚠ keep: $ondisk (a symlink or not a regular file — Sysop does not remove it)"
+          elif [[ "$ondisk" == ".agents/hooks.json" && "$AGY_HOOKS_PRIOR" == "created" ]]; then
+            note "⚠ keep: $ondisk (Sysop created it, but it no longer holds only Sysop's entry, so it is yours — kept)"
+          elif [[ "$ondisk" == ".agents/hooks.json" ]]; then
             note "⚠ keep: $ondisk (not recorded as a file Sysop created — kept)"
           else
             note "⚠ keep: $ondisk (no longer Sysop's link — yours to remove)"

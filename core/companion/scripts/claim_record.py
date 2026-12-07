@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """claim_record.py — `/claim-task` Step 7f item 1: write `## Test decision` and `## Plan` into the body file.
 
-    python3 sysop/scripts/claim_record.py "<CLAIM_ID>" "<RUN_ID>" "<BODY_PATH>" '<TEST_DECISION>' [--codex-return]
+    python3 sysop/scripts/claim_record.py "<CLAIM_ID>" "<RUN_ID>" "<BODY_PATH>" '<TEST_DECISION>' [--codex-return | --agy-return]
 
 Run in the main checkout. Option C: writes the planner's test decision and plan into the task's
 body file and reports whether the sealed plan-review report is present.
@@ -13,10 +13,10 @@ command-length limit), moved verbatim.
 import os, sys, json, subprocess, tempfile
 from pathlib import Path
 
-if len(sys.argv) not in (5, 6) or sys.argv[5:] not in ([], ["--codex-return"]):
-    print("ERROR: expected claim, run, body, test decision, and optional --codex-return", file=sys.stderr)
+if len(sys.argv) not in (5, 6) or sys.argv[5:] not in ([], ["--codex-return"], ["--agy-return"]):
+    print("ERROR: expected claim, run, body, test decision, and optional --codex-return or --agy-return", file=sys.stderr)
     sys.exit(2)
-codex_return = sys.argv[5:] == ["--codex-return"]
+return_flag = sys.argv[5] if len(sys.argv) == 6 else ""
 claim_id, run_id, body_rel, test_decision = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 if "<" in claim_id or "<" in run_id or "<" in body_rel:
     print("ERROR: placeholder not substituted: {!r} {!r} {!r}".format(
@@ -69,13 +69,13 @@ body = body.resolve()
 # lost one must not look the same (Step 7c's transport check writes the same distinction
 # to review-transport.md).
 sealed = None
-if codex_return:
-    from codex_lifecycle import Refuse, read_codex_plan_review
-
+if return_flag:
+    from _lifecycle_common import Refuse, read_plan_review
+    harness, label = ("codex", "Codex") if return_flag == "--codex-return" else ("agy", "Antigravity")
     try:
-        sealed = read_codex_plan_review(run_dir, claim_id)
+        sealed = read_plan_review(run_dir, claim_id, harness)
     except (Refuse, OSError, ValueError) as exc:
-        print(f"ERROR: no validated Codex plan-review return in this run: {exc}", file=sys.stderr)
+        print(f"ERROR: no validated {label} plan-review return in this run: {exc}", file=sys.stderr)
         sys.exit(4)
 else:
     env_path = main_root / "sysop" / "runtime" / "subagent-envelopes" / (claim_id + ".review.json")
@@ -336,7 +336,9 @@ block += [
     plan_text,
     fence,
     "",
-    "### Codex review report (validated return text)" if codex_return else "### Sealed review report",
+    ("### Codex review report (validated return text)" if return_flag == "--codex-return"
+     else "### Antigravity review report (validated return text)" if return_flag == "--agy-return"
+     else "### Sealed review report"),
     "",
 ]
 if sealed:
@@ -391,7 +393,9 @@ except BaseException:
         os.unlink(tmp)
     raise
 print("wrote {} ({} bytes)".format(body, len(out)))
-if codex_return:
+if return_flag == "--codex-return":
     print("codex_review_report: present (validated return text)")
+elif return_flag == "--agy-return":
+    print("agy_review_report: present (validated return text)")
 else:
     print("sealed_report: " + ("present" if sealed else "ABSENT"))

@@ -26,6 +26,8 @@ for _var in (
     "CLAUDE_CODE_ENTRYPOINT",
     "CODEX_THREAD_ID",
     "SYSOP_CODEX_LIFECYCLE",
+    "ANTIGRAVITY_AGENT",
+    "SYSOP_AGY_LIFECYCLE",
 ):
     os.environ.pop(_var, None)
 

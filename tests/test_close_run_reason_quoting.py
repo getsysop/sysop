@@ -52,7 +52,7 @@ def repo(tmp_path: Path) -> Path:
                 "git branch feat/a"):
         assert _sh(root, cmd).returncode == 0, cmd
     (root / "sysop/scripts").mkdir(parents=True)
-    for name in ("close_run.py", "pending_doc_hold.py"):
+    for name in ("close_run.py", "_key_value.py", "pending_doc_hold.py"):
         shutil.copy2(SCRIPTS / name, root / "sysop/scripts" / name)
     return root
 

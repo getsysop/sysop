@@ -396,5 +396,8 @@ also registers those two review skills natively with the Codex CLI
 default sandbox stops the loop). A full install can also opt into an attended preview of the
 whole lifecycle in Codex (`--codex-lifecycle`,
 [install-and-update § Preview the full lifecycle in Codex](./install-and-update.md#preview-the-full-lifecycle-in-codex));
-it has run end to end only on a throwaway project. The guided slash-command experience in this guide is the
+it has run end to end only on a throwaway project. Google Antigravity has an attended preview too
+(`--agy-lifecycle`,
+[install-and-update § Preview the full lifecycle in Antigravity](./install-and-update.md#preview-the-full-lifecycle-in-antigravity));
+it has not yet run end to end on the released code. The guided slash-command experience in this guide is the
 Claude Code path; the underlying workflow is not Claude-specific.

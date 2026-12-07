@@ -237,6 +237,61 @@ Pass `--antigravity` and Sysop configures workspace rules and skill discovery fo
 
 **The choice is sticky.** `--antigravity` is persisted as `"antigravity": true` in `.claude/sysop.lock`, and `--no-antigravity` as `false`, so future `bash sysop/scripts/sysop-update.sh` runs honor it automatically; a lock with no `antigravity` field leaves it off. Opting out on an existing install removes only what Sysop added, as `.claude/sysop.lock` records it (`antigravity_manifest`: `created` when Sysop wrote the file, `entry` when it added its entry to yours). A consumer-modified `AGENTS.md` is spared. `.agents/skills.json` is deleted only when Sysop created it and it still holds just Sysop's entry; a file you had before is kept, with Sysop's entry stripped if Sysop added it; a file Sysop added nothing to (you already had a `.claude/skills` entry) is not touched. `--dry-run` names what an opt-out would remove. If the manifest cannot be read or written, the opt-out warns and keeps it on record; fix or delete the file and opt out again. Pass `--antigravity` to turn it back on.
 
+### Preview the full lifecycle in Antigravity
+
+Add `--agy-lifecycle` to a full install or update. For an existing loop
+install, use `--update --mode full --agy-lifecycle` together. Commit the
+installed payload before creating a task worktree, then open a new Antigravity
+(`agy`) session from the consumer repository root. Use `/next-task`, then
+`/claim-task <task-id>`. Run `/document-work` in the claimed worktree, then
+start a fresh Antigravity session in the primary checkout. Use
+`/review-close --dry-run` for a preview or `/review-close` for an attended
+merge.
+
+The preview requires a local, authenticated `agy` CLI on PATH and exporting
+`SYSOP_AGY_LIFECYCLE=1` in every shell running Sysop lifecycle commands
+(Antigravity is never auto-selected from ambient environment variables). Sysop
+reads project settings and conventions from `CLAUDE.md` — when `AGENTS.md`
+includes `CLAUDE.md` and `CLAUDE.md` exceeds Antigravity's 24,000-byte rule
+cap, Sysop warns at install time and installs a `SessionStart` hook
+(`agy_hooks.py session-start`) that injects the remaining chunks automatically
+so Antigravity sees the full policy. Claim phases (`plan`, `review`, `exec`,
+`answers` — running the `planner`, `plan-review`, and `executor` roles) run via native
+`invoke_subagent` (with `agy_lifecycle.py claim-start`/`claim-result` receipts
+and a `Stop` hook that seals final-message, nonce-bound envelopes from
+`transcript_full.jsonl`; exact cross-tier Carbon/Neon models are not available
+for claim phases because `invoke_subagent` maps them to `inherit`). Close reviewers (`Step 2b` convention gate, security
+twin, and fix re-check) launch fresh, read-only `agy -p --settings <read-only
+profile>` subprocesses outside any repository against a neutralized
+`git ls-tree` + `git cat-file --batch` snapshot (no `--add-dir` to the pin or
+primary checkout, bypassing `.gitattributes` and smudge filters, and all
+customization paths renamed to plain data), selecting per-role models from
+`agy_roles:` in `.claude/served_models.yml` (overridable in
+`.claude/served_models.local.yml`) without modifying `.claude/skills/`.
+Before merging or pushing, the agent shows the reviewed branches and SHAs and
+waits for explicit approval (`approve-agy` / `require-agy`).
+
+**What the preview has been run on.** It has not yet run end to end on the
+released code. Its one complete run, attended, on a throwaway project with a
+single task, used an earlier build whose close reviewer has since been rebuilt,
+and it was reported by the session that wrote the adapter rather than repeated.
+The released adapter has been exercised by its tests, against a stand-in for
+`agy`, and by live probes of single parts during review. Treat it as a preview:
+Claude Code is still the path that has been driven day to day.
+
+`--agy-lifecycle` also turns on `--antigravity` (`AGENTS.md` and
+`.agents/skills.json`), unless `--no-antigravity` is given on the same run.
+`--no-agy-lifecycle` removes Sysop's `"sysop-lifecycle"` hook entry from
+`.agents/hooks.json` while keeping `--antigravity` setup if enabled.
+`--no-antigravity` removes both, but the lock keeps `agy_lifecycle: true`, so a
+later `--antigravity` brings the hook back unless you also pass
+`--no-agy-lifecycle`. Loop mode suspends managed hooks while
+remembering `agy_lifecycle: true` in the lock for a later full install. If the
+lock is malformed (or lost and rebuilt with `--adopt`), Sysop's exact
+`"sysop-lifecycle"` entry in `.agents/hooks.json` restores the lifecycle choice. `.agents/hooks.json` is
+deleted only when the lock records `agy_hooks: "created"` and it holds
+exclusively Sysop's exact entry; consumer hooks are always preserved.
+
 ## Required permissions
 
 The bash installer writes `<target>/.claude/settings.json` with a scoped allow-list for every Bash command the Sysop skills invoke (git merges, worktrees, branch deletes, pushes, scripts in `sysop/scripts/`). This file matters most under Claude Code's `dontAsk` permission mode, which auto-denies any call not covered by an allow-rule — without it, skills like `/review-close` halt mid-merge with no prompt when the harness blocks `git merge --ff-only`. Under the interactive modes the same gaps cost you a prompt rather than a halt. `dontAsk` also denies every file edit no rule covers, inside the project too. The list seeds a rule for each Sysop record a skill writes with a file tool: `tasks/index.yml` and the task bodies in `tasks/open/`, `review_tasks.md`, `sysop/SYSOP_ISSUES.md`, the give-back staging directory, named paths under `sysop/runtime/` (never its `locks/`), and the documents `/review-close` writes (`PROJECT_STATUS.md`, `CHANGELOG.md`, `UI_Iterations.md`). It also seeds one read rule, for the plugin cache a plugin install's `/review-close` reads its step files from. Everything else a skill edits is denied under `dontAsk` — your own code, the `.claude/*.project.*` overlays, `CLAUDE.md`, and any path outside the project — so run the skills that edit those in another mode. The rules bind only when Claude Code is started at the project root: started in a subdirectory, none of them applies. Know what you're granting: the full-mode list pre-authorizes the lifecycle git flow, including `git push origin` and `git push --force-with-lease` (the worktree close path), plus `git add` (the review skills stage paths built at runtime) — the installer says this out loud at install time, and the file is yours to trim (delete any rule you don't want; the affected skill just prompts instead, or reports the gap and stops). **The allow-list is already tiered by mode:** a `--mode loop` install ships a small check subset (no push, merge, or rebase grants, no hooks; its git write grants are `git add`, the `docs:` commit, and `git worktree add`/`remove` for placing review agents off the default branch; its file-edit rules are the give-back two, `review_tasks.md`, `sysop/runtime/audit-scope.txt` and `sysop/runtime/pending-docs/`). The installer merges with any existing `settings.json` rather than overwriting (set-union on `permissions.allow`); the one exception is `--mode loop` from a full install, which removes the full-mode rules the loop set lacks and names each. See WORKFLOW.md § 8.2a for the rule-by-skill table and the conscious omissions (no `Bash(git *)`, no `git push --force` without lease).
@@ -353,7 +408,7 @@ Sysop's whole payload is the set you committed as `chore: install Sysop` — the
   ```
 
   Delete the *links*, never `.agents/` or `.agents/skills/` recursively — those directories may hold your own entries. Avoid a trailing slash on the link itself (`rm -rf .agents/skills/codebase-review/`): on macOS that deletes the real skill through the link, while GNU `rm` refuses. If removing the links leaves the parents empty, leaving the empty dirs behind is fine; they may not be ours to delete. If you added the manual `AGENTS.md` block instead, remove that block too.
-- **Remove the Antigravity setup** (if you have it — see [§ Antigravity](#antigravity)): run `bash sysop/scripts/sysop-update.sh --no-antigravity` before deleting `sysop/`. It removes the `AGENTS.md` bridge only while it is still Sysop's two lines, and acts on `.agents/skills.json` only as far as the lock's `antigravity_manifest` says Sysop added to it: a file Sysop created and still holding just its entry is deleted, and otherwise Sysop's entry is stripped; with no recorded owner the file is left alone. By hand: delete `AGENTS.md` only if it is exactly `<!-- sysop:managed:agents-md -->` then `@[CLAUDE.md](CLAUDE.md)`, and remove the `{"path": ".claude/skills", "exclude": ["_shared"]}` entry from `.agents/skills.json` only if the lock records `antigravity_manifest` — otherwise that entry is yours.
+- **Remove the Antigravity setup** (if you have it — see [§ Antigravity](#antigravity)): run `bash sysop/scripts/sysop-update.sh --no-antigravity` before deleting `sysop/`. It removes the `AGENTS.md` bridge only while it is still Sysop's two lines, and acts on `.agents/skills.json` only as far as the lock's `antigravity_manifest` says Sysop added to it: a file Sysop created and still holding just its entry is deleted, and otherwise Sysop's entry is stripped; with no recorded owner the file is left alone. By hand: delete `AGENTS.md` only if it is exactly `<!-- sysop:managed:agents-md -->` then `@[CLAUDE.md](CLAUDE.md)`, and remove the `{"path": ".claude/skills", "exclude": ["_shared"]}` entry from `.agents/skills.json` only if the lock records `antigravity_manifest` — otherwise that entry is yours — and remove the `"sysop-lifecycle"` entry from `.agents/hooks.json` (deleting the file if the lock records `agy_hooks: "created"` and nothing else is in it), or its hooks will call `sysop/scripts/agy_hooks.py` after `sysop/` is gone.
 - **Disarm the git hooks** — the one untracked, unrecoverable surface. `install.sh` copies Sysop's two hooks into `.git/hooks/` (which git never tracks): `rm -f .git/hooks/pre-commit .git/hooks/pre-merge-commit`. Remove only hooks Sysop armed — if you had your own, `install_hooks.sh` backed them up alongside as `*.bak.<timestamp>`.
 - **Delete the recorded PR heads** (`§ Merge policy: pr` only). Each `/review-close` records its merged PR's head as a local ref under `refs/sysop/merged-pr-heads/`, so the next close and `/sitrep` can tell the claim flips that close landed from a branch's own work. If one of those PRs' squash is reverted on `main`, delete that PR's ref (`git update-ref -d refs/sysop/merged-pr-heads/<N>`), because a recorded head reads as landed until it is removed. Refs are never tracked or pushed, so no revert reaches them: `git for-each-ref --format='%(refname)' refs/sysop/ | xargs -n 1 git update-ref -d`.
 - **Plugin users:** also `/plugin uninstall <plugin>@sysop` per installed Sysop plugin.

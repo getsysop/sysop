@@ -812,7 +812,7 @@ def test_the_prescribed_commands_run_as_written(repo: Path) -> None:
     assert set(cmds) == {"reader", "hand-off", "seal", "land-check", "landed", "re-request", "abandon",
                          "class", "eligible", "stop", "clear", "hold", "unhold"}, cmds
     (repo / "sysop/scripts").mkdir(parents=True)
-    for name in ("close_run.py", "pending_doc_hold.py"):
+    for name in ("close_run.py", "_key_value.py", "pending_doc_hold.py"):
         (repo / "sysop/scripts" / name).write_bytes((SCRIPT.parent / name).read_bytes())
     env = dict(_ENV, FAKE_GH=str(_state(repo)),
                PATH=f"{repo.parent / 'bin'}{os.pathsep}{_ENV.get('PATH', '')}")

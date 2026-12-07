@@ -87,10 +87,13 @@ if not os.path.abspath(yaml.__file__).startswith(os.path.abspath(sys.prefix) + o
 import argparse  # noqa: E402
 import base64  # noqa: E402
 import datetime  # noqa: E402
+import html  # noqa: E402
 import json  # noqa: E402
 import posixpath  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
+import unicodedata  # noqa: E402
+import urllib.parse  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 # The script's own directory is APPENDED, after the standard library, and only once the standard
@@ -104,7 +107,9 @@ import close_run as cr  # noqa: E402
 CHECK_NAME = "sysop/close-gate"
 INDEX = "tasks/index.yml"
 GATING_FIELDS = ("manual_smoke", "solo", "user_action", "blast_radius")
-INSTRUCTION_NAMES = frozenset(map(cr.fold, ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md")))
+INSTRUCTION_NAMES = frozenset(map(cr.fold, (
+    "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md",
+)))
 CODEOWNERS_PLACES = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")  # GitHub's search order
 
 
@@ -272,36 +277,441 @@ def link_problems(root: Path, tip: str, rows: list[tuple[str, str]]) -> list[str
     return out
 
 
+def _is_cf(ch: str) -> bool:
+    return unicodedata.category(ch) == "Cf"
+
+
+def _is_ws_or_cf(ch: str) -> bool:
+    return ch.isspace() or _is_cf(ch)
+
+
+def _strip_ws_and_cf(text: str) -> str:
+    start = 0
+    end = len(text)
+    while start < end and _is_ws_or_cf(text[start]):
+        start += 1
+    while end > start and _is_ws_or_cf(text[end - 1]):
+        end -= 1
+    return text[start:end]
+
+
+# Exact ECMAScript `\s` (WhiteSpace + LineTerminator):
+#   \t (U+0009), \n (U+000A), \v (U+000B), \f (U+000C), \r (U+000D),
+#   U+0020, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF.
+# Unlike Python `\s`, JS `\s` excludes U+001C-U+001F and U+0085 and includes U+FEFF.
+JS_WHITESPACE = frozenset({
+    "\t", "\n", "\x0b", "\x0c", "\r",
+    "\u0020", "\u00a0", "\u1680",
+    *(chr(cp) for cp in range(0x2000, 0x200B)),
+    "\u2028", "\u2029", "\u202f", "\u205f", "\u3000", "\ufeff",
+})
+_JS_WS_CLASS = "".join(sorted(JS_WHITESPACE))
+
 # Claude Code's import syntax as its extractor reads it: `@` then a run of non-space characters,
-# where `\ ` escapes a space (read from the 2.1.296 binary by Phase 374's round 2). Matched in the
-# RAW text, with no Markdown awareness at all: the extractor's lexer reads imports inside HTML
-# blocks, comments, list-item fences and links that a Markdown-aware reader skips, and two rounds
-# broke two attempts to imitate it. Reading too much refuses an honest merge; reading too little
-# lets one through, so this errs wide (Wade's ruling at Phase 374's round 2).
+# where `\ ` escapes a space (read from the 2.1.296 binary by Phase 374's round 2). Only U+FEFF
+# is in JS `\s`; the other 169 Unicode format (`Cf`) characters stay inside `@` + non-`\s` paths,
+# and Python `\s` also matches U+001C-U+001F and U+0085 which JS `\s` does not. So RAW_IMPORT
+# keeps the Python `\s` base regex, RAW_IMPORT_JS matches the exact JS `\s` token, both are
+# unioned (never replacing the base regex), and `_add_import_candidates` unions each token with
+# its Cf-terminated and Cf-removed forms. Matched in the RAW text, with no Markdown awareness at
+# all: the extractor's lexer reads imports inside HTML blocks, comments, list-item fences and
+# links that a Markdown-aware reader skips, and two rounds broke two attempts to imitate it.
+# Reading too much refuses an honest merge; reading too little lets one through, so this errs
+# wide (Wade's ruling at Phase 374's round 2).
 RAW_IMPORT = re.compile(r"@((?:[^\s\\]|\\ )+)")
+RAW_IMPORT_JS = re.compile(rf"@((?:[^{_JS_WS_CLASS}\\]|\\ )+)")
 AGENT_DIRS = frozenset(map(cr.fold, cr.GOVERNING_DIRS))
 _CUT = re.compile(r"[\]\[()<>\"'`,;!?|*{}]")
+_COMMONMARK_ESCAPABLE = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~ ")
+
+
+def _unescape_commonmark(text: str) -> str:
+    """Unescape backslash-escaped ASCII punctuation / spaces in linear time."""
+    if "\\" not in text:
+        return text
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == "\\" and i + 1 < n and text[i + 1] in _COMMONMARK_ESCAPABLE:
+            out.append(text[i + 1])
+            i += 2
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+_MAX_CUT_PREFIX_LEN = 4096
+_MAX_CUTS_PER_TOKEN = 64
+_OVERLONG_ENTITY_RE = re.compile(r"&#(?:[xX][0-9a-fA-F]{17,}|[0-9]{17,})")
+
+
+def _safe_html_unescape(text: str, over_limit: list[str] | None = None) -> str | None:
+    """Decode HTML character entities while bounding numeric entity length against ValueError."""
+    if _OVERLONG_ENTITY_RE.search(text):
+        if over_limit is not None:
+            over_limit.append(text[:60])
+        return None
+    try:
+        return html.unescape(text)
+    except (ValueError, OverflowError):
+        if over_limit is not None:
+            over_limit.append(text[:60])
+        return None
+
+
+def _add_single_candidate(
+    tok: str, out: list[str], seen: set[str], over_limit: list[str] | None = None
+) -> None:
+    raw = tok.split("#", 1)[0]
+    if not raw:
+        return
+    stripped = raw.strip()
+    ws_cf_stripped = _strip_ws_and_cf(raw)
+    cands = {
+        raw.rstrip(),
+        raw.rstrip(".,:;!?"),
+        stripped,
+        stripped.rstrip(".,:;!?").rstrip(),
+        ws_cf_stripped,
+        _strip_ws_and_cf(ws_cf_stripped.rstrip(".,:;!?")),
+    }
+    cuts = 0
+    for cut in _CUT.finditer(stripped):
+        if cut.start() > _MAX_CUT_PREFIX_LEN or cuts >= _MAX_CUTS_PER_TOKEN:
+            if over_limit is not None:
+                over_limit.append(stripped[:60])
+            break
+        prefix = stripped[:cut.start()].rstrip()
+        if prefix:
+            cands.add(prefix)
+            cands.add(prefix.rstrip(".,:;!?").rstrip())
+            cf_prefix = _strip_ws_and_cf(prefix)
+            if cf_prefix:
+                cands.add(cf_prefix)
+                cands.add(_strip_ws_and_cf(cf_prefix.rstrip(".,:;!?")))
+        cuts += 1
+    # Err wide on backslash path separators (e.g. `@[x](docs\guide.md)`).
+    for c in list(cands):
+        if "\\" in c:
+            cands.add(c.replace("\\", "/"))
+    for c in sorted(cands, key=len, reverse=True):
+        if c and c not in seen:
+            seen.add(c)
+            out.append(c)
+
+
+def _add_import_candidates(
+    raw_tok: str,
+    out: list[str],
+    seen: set[str],
+    *,
+    unescape_all: bool = False,
+    over_limit: list[str] | None = None,
+) -> None:
+    base = _unescape_commonmark(raw_tok) if unescape_all else raw_tok.replace("\\ ", " ")
+    variants = [base]
+    # Err wide on HTML character entities (numeric or named, decoded before `#` fragment split) and
+    # percent-encoding (e.g. `%20`) so encoded paths can never evade the scanner.
+    h: str | None = None
+    if "&" in base:
+        h = _safe_html_unescape(base, over_limit=over_limit)
+        if h is not None and h != base:
+            variants.append(h)
+    if "%" in base:
+        u = urllib.parse.unquote(base)
+        if u != base:
+            variants.append(u)
+            if "&" in u:
+                hu = _safe_html_unescape(u, over_limit=over_limit)
+                if hu is not None and hu != u:
+                    variants.append(hu)
+    if h is not None and "%" in base:
+        uh = urllib.parse.unquote(h)
+        if uh not in variants:
+            variants.append(uh)
+    # Union with Cf-terminated (before first Cf) and Cf-removed forms without replacing the base token.
+    cf_extras: list[str] = []
+    for v in variants:
+        if v.isascii():
+            continue
+        first_cf = next((i for i, ch in enumerate(v) if _is_cf(ch)), -1)
+        if first_cf >= 0:
+            cf_term = v[:first_cf]
+            if cf_term and cf_term not in variants and cf_term not in cf_extras:
+                cf_extras.append(cf_term)
+            cf_removed = "".join(ch for ch in v if not _is_cf(ch))
+            if cf_removed and cf_removed not in variants and cf_removed not in cf_extras:
+                cf_extras.append(cf_removed)
+    for v in (*variants, *cf_extras):
+        _add_single_candidate(v, out, seen, over_limit=over_limit)
+
+
+def _scan_agy_line(
+    line: str,
+    targets: list[str],
+    seen: set[str],
+    unparseable: list[str],
+    over_limit_spans: list[tuple[int, int, str]] | None = None,
+    *,
+    line_offset: int = 0,
+) -> None:
+    """Linear-time, linear-memory scanner for Antigravity `@[label](dest)` includes on a single line.
+
+    Measured on agy 1.5.25: Antigravity expands `@[label](path)` raw inside inline backticks and
+    both backtick and tilde code fences, so scanning raw text is required. Handles nested balanced
+    `[label]` brackets, backslash-escaped punctuation (`\\)`, `\\]`...), arbitrary balanced
+    parenthesis depth (`a((1)).md`), angle-bracketed destinations (`<a)b.md>`), quoted or
+    parenthesized CommonMark titles (`"t)"`, `'t)'`, `(t)`), HTML entities, percent-encoding,
+    and Unicode whitespace. Errs wide: emits both title-stripped and full raw destination
+    candidates, and records any unparseable include (including nested at-bracket sequences inside
+    a label) in *unparseable* with snippets capped to 60 characters for strict O(L) memory.
+    """
+    if "@[" not in line:
+        return
+    n = len(line)
+    # Single O(L) pass for all `@[` offsets so nested-label checks are O(1) without slicing.
+    at_positions: list[int] = []
+    search_pos = 0
+    while True:
+        found = line.find("@[", search_pos)
+        if found < 0:
+            break
+        at_positions.append(found)
+        search_pos = found + 2
+
+    # Single O(L) stack pass for balanced `[` ... `]` pairs (respecting `\` escapes).
+    bracket_match: dict[int, int] = {}
+    bstack: list[int] = []
+    k = 0
+    while k < n:
+        ch = line[k]
+        if ch == "\\" and k + 1 < n:
+            k += 2
+            continue
+        if ch == "[":
+            bstack.append(k)
+        elif ch == "]" and bstack:
+            bracket_match[bstack.pop()] = k
+        k += 1
+
+    for idx, pos in enumerate(at_positions):
+        next_at = at_positions[idx + 1] if idx + 1 < len(at_positions) else n
+        open_b = pos + 1
+        close_b = bracket_match.get(open_b)
+        if close_b is None or close_b + 1 >= n or line[close_b + 1] != "(":
+            unparseable.append(line[pos:min(n, pos + 60)])
+            continue
+        # Reject any `@[` whose `[label]` contains another `@[` as unparseable.
+        # Every destination scan below stops at `next_at`, keeping scanned destination
+        # spans pairwise disjoint so total work stays O(L).
+        if next_at < close_b:
+            unparseable.append(line[pos:min(n, pos + 60)])
+            continue
+
+        open_p = close_b + 1
+        p = open_p + 1
+        while p < next_at and _is_ws_or_cf(line[p]):
+            p += 1
+
+        dest_forms: list[str] = []
+        close_p = -1
+        if p < next_at and line[p] == "<":
+            # Angle-bracketed destination: `<dest>` with optional whitespace + title + `)`.
+            p += 1
+            dstart = p
+            dend = -1
+            while p < next_at:
+                if line[p] == "\\" and p + 1 < next_at:
+                    p += 2
+                    continue
+                if line[p] == ">":
+                    dend = p
+                    p += 1
+                    break
+                p += 1
+            if dend > dstart:
+                while p < next_at and _is_ws_or_cf(line[p]):
+                    p += 1
+                if p < next_at and line[p] == ")":
+                    close_p = p
+                elif p < next_at and line[p] in ('"', "'", "("):
+                    opener = line[p]
+                    closer = ")" if opener == "(" else opener
+                    p += 1
+                    tdepth = 1 if opener == "(" else 0
+                    tclosed = False
+                    while p < next_at:
+                        if line[p] == "\\" and p + 1 < next_at:
+                            p += 2
+                            continue
+                        if opener == "(" and line[p] == "(":
+                            tdepth += 1
+                        elif line[p] == closer:
+                            if opener == "(":
+                                tdepth -= 1
+                                if tdepth == 0:
+                                    tclosed = True
+                                    p += 1
+                                    break
+                            else:
+                                tclosed = True
+                                p += 1
+                                break
+                        p += 1
+                    if tclosed:
+                        while p < next_at and _is_ws_or_cf(line[p]):
+                            p += 1
+                        if p < next_at and line[p] == ")":
+                            close_p = p
+                if close_p >= 0:
+                    inner = line[dstart:dend]
+                    if _strip_ws_and_cf(inner):
+                        dest_forms.append(inner)
+        else:
+            # Bare destination: arbitrary balanced parens, backslash escapes, unescaped spaces,
+            # and optional trailing quoted (`"..."`, `'...'`) or parenthesized `(...)` title.
+            dstart = p
+            dend = -1
+            pdepth = 0
+            while p < next_at:
+                if line[p] == "\\" and p + 1 < next_at:
+                    p += 2
+                    continue
+                if line[p] == "(":
+                    pdepth += 1
+                    p += 1
+                    continue
+                if line[p] == ")":
+                    if pdepth == 0:
+                        close_p = p
+                        break
+                    pdepth -= 1
+                    p += 1
+                    continue
+                if line[p] in ('"', "'") and pdepth == 0 and p > dstart and _is_ws_or_cf(line[p - 1]):
+                    q = line[p]
+                    t = p + 1
+                    qclosed = -1
+                    while t < next_at:
+                        if line[t] == "\\" and t + 1 < next_at:
+                            t += 2
+                            continue
+                        if line[t] == q:
+                            qclosed = t
+                            break
+                        t += 1
+                    if qclosed < 0:
+                        break
+                    after = qclosed + 1
+                    while after < next_at and _is_ws_or_cf(line[after]):
+                        after += 1
+                    if after < next_at and line[after] == ")":
+                        dend = p
+                        close_p = after
+                        break
+                    p = qclosed + 1
+                    continue
+                p += 1
+            if close_p >= 0:
+                # Err wide: always emit the full raw destination (handles filenames with spaces,
+                # parens, or quotes such as `docs/notes (1)` or `docs/a "b"`, and `_CUT` already
+                # emits every prefix before `(` / `"` / `'`, covering parenthesized titles too).
+                # When a quoted title was matched, also emit the pre-title slice unstripped so
+                # escaped trailing spaces (`docs/x.md\ "t"`) unescape cleanly before stripping.
+                full_raw = line[dstart:close_p]
+                if _strip_ws_and_cf(full_raw):
+                    dest_forms.append(full_raw)
+                if dend >= 0:
+                    before_title = line[dstart:dend]
+                    if _strip_ws_and_cf(before_title) and before_title not in dest_forms:
+                        dest_forms.append(before_title)
+
+        if dest_forms:
+            tok_ol: list[str] | None = [] if over_limit_spans is not None else None
+            for form in dest_forms:
+                _add_import_candidates(form, targets, seen, unescape_all=True, over_limit=tok_ol)
+                _add_import_candidates(form, targets, seen, unescape_all=False, over_limit=tok_ol)
+            if over_limit_spans is not None and tok_ol:
+                over_limit_spans.append((line_offset + pos, line_offset + close_p + 1, tok_ol[0]))
+        else:
+            unparseable.append(line[pos:min(n, pos + 60)])
+
+
+def scan_agy_imports(text: str) -> tuple[list[str], list[str]]:
+    """Return ``(candidates, unparseable_snippets)`` from Antigravity `@[label](dest)` includes."""
+    targets, unparseable, _ = _scan_agy_imports_full(text)
+    return targets, unparseable
+
+
+def _scan_agy_imports_full(text: str) -> tuple[list[str], list[str], list[tuple[int, int, str]]]:
+    """Return ``(candidates, unparseable_snippets, over_limit_spans)`` from Antigravity includes."""
+    targets: list[str] = []
+    seen: set[str] = set()
+    unparseable: list[str] = []
+    over_limit_spans: list[tuple[int, int, str]] = []
+    offset = 0
+    for raw_line in text.splitlines(keepends=True):
+        line = raw_line.rstrip("\r\n")
+        _scan_agy_line(
+            line,
+            targets,
+            seen,
+            unparseable,
+            over_limit_spans=over_limit_spans,
+            line_offset=offset,
+        )
+        offset += len(raw_line)
+    return targets, unparseable, over_limit_spans
+
+
+def _merge_over_limit_spans(
+    covered: list[tuple[int, int, str]],
+    additions: list[tuple[int, int, str]],
+) -> list[tuple[int, int, str]]:
+    """Merge two sorted lists of pairwise-disjoint `(start, end, snippet)` spans in O(N)."""
+    if not additions:
+        return covered
+    if not covered:
+        return additions
+    merged: list[tuple[int, int, str]] = []
+    i = j = 0
+    while i < len(covered) and j < len(additions):
+        if covered[i][0] <= additions[j][0]:
+            merged.append(covered[i])
+            i += 1
+        else:
+            merged.append(additions[j])
+            j += 1
+    merged.extend(covered[i:])
+    merged.extend(additions[j:])
+    return merged
 
 
 def import_tokens(text: str) -> list[str]:
-    """Every candidate path an `@` in <text> could import: the token, with `\\ ` unescaped and any
-    `#fragment` dropped, plus each prefix of it cut at a character that ends a path in prose or
-    Markdown (`]`, `)`, a quote, a backtick, trailing punctuation). Over-reading is the point."""
+    """Every candidate path an `@` in <text> could import: Claude Code's bare `@path` and
+    Antigravity's `@[label](path)`, each unescaped and with any `#fragment` dropped, plus
+    each prefix of it cut at a character that ends a path in prose or Markdown (`]`, `)`, a quote,
+    a backtick, trailing punctuation). Over-reading is the point."""
     out: list[str] = []
-    for m in RAW_IMPORT.finditer(text):
-        tok = m.group(1).replace("\\ ", " ").split("#", 1)[0]
-        cands = {tok, tok.rstrip(".,:;!?")}
-        for cut in _CUT.finditer(tok):
-            cands.add(tok[:cut.start()].rstrip(".,:;!?"))
-        for c in sorted(cands, key=len, reverse=True):
-            if c and c not in out:
-                out.append(c)
+    seen: set[str] = set()
+    for pattern in (RAW_IMPORT, RAW_IMPORT_JS):
+        for m in pattern.finditer(text):
+            _add_import_candidates(m.group(1), out, seen)
+    agy_targets, _ = scan_agy_imports(text)
+    for c in agy_targets:
+        if c not in seen:
+            seen.add(c)
+            out.append(c)
     return out
 
 
 def _instruction_file(path: str) -> bool:
-    """A file an agent loads as instructions without being told to: one of the four names
-    anywhere, or any file under a governing agent directory (`.claude/`, `.agents/`, `.codex/`)."""
+    """A file an agent loads as instructions without being told to: one of the five names
+    (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`) anywhere,
+    or any file under a governing agent directory (`.claude/`, `.agents/`, `.agent/`, `_agents/`,
+    `_agent/`, `.gemini-plugin/`, `.antigravity-plugin/`, `.codex/`)."""
     parts = [cr.fold(p) for p in path.split("/")]
     return parts[-1] in INSTRUCTION_NAMES or any(p in AGENT_DIRS for p in parts[:-1])
 
@@ -354,7 +764,9 @@ def import_problems(root: Path, tip: str, cls: dict, rows: list[tuple[str, str]]
     kind, governing ones included, because Claude Code loads imports recursively (round 2's
     chain ran `CLAUDE.md` -> a Markdown file under `.github/` -> `docs/guide.md`). A target counts when it exists at
     the base or after the merge (so a merge cannot add the file a dangling import waits for),
-    compared folded. A token that names nothing, like `@codex review`, does not count."""
+    compared folded. A bare `@` token that names nothing (like `@codex review`) does not count
+    unless it exceeds the scanner's cut/length cap, whereas any unparseable Antigravity include
+    sequence is refused err-wide."""
     known = _folded_paths(root, tip)
     if tree:
         for k, v in _folded_paths(root, tree).items():
@@ -367,7 +779,43 @@ def import_problems(root: Path, tip: str, cls: dict, rows: list[tuple[str, str]]
     while queue:
         path = queue.pop(0)
         _, text = cr.git(root, "cat-file", "-p", f"{tip}:{path}")
-        for tok in import_tokens(text):
+        agy_targets, unparseable, over_limit_spans = _scan_agy_imports_full(text)
+        for bad in unparseable[:5]:
+            out.append(
+                f"{path} contains an `@[` include ({bad!r}) that could not be parsed to a target; "
+                "reword or simplify it so the gate can verify its target"
+            )
+        if len(unparseable) > 5:
+            out.append(f"{path} contains {len(unparseable) - 5} more unparseable `@[` include(s)")
+        toks: list[str] = []
+        tok_seen: set[str] = set()
+        for pattern in (RAW_IMPORT, RAW_IMPORT_JS):
+            cov_idx = 0
+            n_cov = len(over_limit_spans)
+            pass_ol: list[tuple[int, int, str]] = []
+            for m in pattern.finditer(text):
+                start, end = m.start(), m.end()
+                while cov_idx < n_cov and over_limit_spans[cov_idx][1] <= start:
+                    cov_idx += 1
+                is_covered = cov_idx < n_cov and over_limit_spans[cov_idx][0] < end
+                raw_ol: list[str] | None = None if is_covered else []
+                _add_import_candidates(m.group(1), toks, tok_seen, over_limit=raw_ol)
+                if raw_ol:
+                    pass_ol.append((start, end, raw_ol[0]))
+            over_limit_spans = _merge_over_limit_spans(over_limit_spans, pass_ol)
+        over_limit = [snippet for _, _, snippet in over_limit_spans]
+        for cap_tok in over_limit[:5]:
+            out.append(
+                f"{path} contains an `@` token ({cap_tok!r}) exceeding the scanner's cut/length cap or entity limit; "
+                "reword or simplify it so the gate can verify its target"
+            )
+        if len(over_limit) > 5:
+            out.append(f"{path} contains {len(over_limit) - 5} more over-limit `@` token(s)")
+        for c in agy_targets:
+            if c not in tok_seen:
+                tok_seen.add(c)
+                toks.append(c)
+        for tok in toks:
             for target in import_targets(path, tok, depth):
                 for actual in known.get(cr.fold(target), []):
                     if not cr.path_problem(cls, actual):
@@ -454,8 +902,10 @@ def _prefix(glob: str) -> str:
     return "/".join(segs)
 
 
-GOVERNING_PROBES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".claude/x",
-                    ".agents/x", ".codex/x", ".mcp.json", ".gitmodules", ".gitattributes")
+GOVERNING_PROBES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md",
+                    ".claude/x", ".agents/x", ".agent/x", "_agents/x", "_agent/x",
+                    ".gemini-plugin/x", ".antigravity-plugin/x", ".codex/x",
+                    ".mcp.json", ".gitmodules", ".gitattributes")
 
 
 def codeowners_probes(cls: dict, changed: list[str], is_file=lambda p: False) -> list[str]:

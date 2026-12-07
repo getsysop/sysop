@@ -1573,8 +1573,12 @@ The set is now derived by a program: every `##` section of `CLAUDE.md` except th
 Cost, measured with the shipped reader when the set changed: the reference consumer's set went from
 61,232 to 104,845 characters, and a smaller consumer's from 4,165 to 12,065 (onto the write-once
 arm). Part of the reference consumer's addition is process prose that
-binds no diff; that was accepted over a consumer-declared exclusion list, a setting nobody has asked
-for.
+binds no diff; that was accepted at first over a consumer-declared exclusion list, a setting nobody
+had then asked for. The reference consumer then asked for it: its rules had moved from `CLAUDE.md`
+into its convention map, the derived set kept 8 sections, all but one of them process prose (41,441 characters), and
+the close never again reached the zero-total arm where its own program cut the map. So
+`## Convention sections` now takes `exclude:` lines, each a section the consumer names, printed as
+`EXCLUDED` with that reason; one that names no section is a `NOTE:`, never a silent drop.
 
 Still refused: moving `## Testing Patterns` under `## Prevention Conventions` in § 6.1. It fixes
 the template and none of the consumers who already followed it.
@@ -1583,6 +1587,51 @@ the template and none of the consumers who already followed it.
 Sysop's own repo, whose `CLAUDE.md` then held no section the measurement read, it would have halted
 the close in the repo that ships it. A project may keep every rule in the convention map, which
 step 0 also reads.
+
+## Step 2b — the convention-map copy
+
+The non-zero arm's prompt named no map, so a consumer whose path-routed rules live in its
+convention map had them reach no reviewer once its `CLAUDE.md` set was non-zero. A copy of the
+whole map is too large (the reference consumer's two maps are 422,050 characters), and a generic
+cut by heading globs keeps every section without a glob, which there is a 63,342-character rule
+catalog, on every target. The consumer knows its map's grammar, so it names the program that cuts
+it (`map:`), and `convention_map.py` runs it per target and checks the result.
+
+- **The contract is the reference consumer's existing one** (its program's arguments, copy path
+  and `COPY:` line), so adopting it changed no consumer script.
+- **The default branch's committed copy runs**, from the main checkout: `run` refuses a linked
+  worktree and a program whose git object differs from `refs/heads/<default>:<program>` (compared with
+  `git hash-object --path`, so a checkout conversion such as `core.autocrlf` is not a difference), so neither
+  a checked-out branch nor an uncommitted edit chooses a reviewer's rules (the round measured both
+  running before the check). `python3 -I` keeps the script's own directory off the import path; it
+  does not stop a program that adds a path itself, which is why § 6.1 asks for the standard library
+  only.
+- **A program the unattended close class admits is refused**, and the close stops: an unattended
+  merge could otherwise rewrite the program that cuts every later reviewer's rules. Refusing at
+  Step 2b left the governance gate and its `CODEOWNERS` probes unchanged. The class is asked about
+  the path exactly as git tracks it: its `allow:` lines match case-sensitively, so on a
+  case-insensitive filesystem a miscased `map:` line named the same file under a spelling the class
+  missed (the round measured it running).
+- **A `##` heading one slip from the block's stops the close** (`## Convention sections:`, the
+  singular, no space, indented, bold): read as no block, it was a map that silently never ran.
+  Another level or a setext heading is only a `NOTE:`, because a consumer may have a
+  `### Convention sections` of its own inside a rule section (round 2 measured that stopping every
+  close, the advice to rename it included).
+- **The block's reader is stdlib only** (`_key_value.py`, shared with `close_run.py`'s two
+  sections), so the measurement and the verdict lookup need no PyYAML; the first build imported it
+  through `close_run.py` and stopped both on an interpreter without it.
+- **Any failure stops the close.** Falling back to no map would be a weaker gate that reports
+  nothing.
+- **The verdict key covers the program's bytes**, so a changed program does not reuse a verdict
+  made on the old copy. The maps and `CLAUDE.md` were already in the key.
+- **The receipt line is a plain `READ:`, one per file**: one
+  reviewer can be handed the conventions file and more than one map copy (`4a-fix`'s re-check
+  covers every target whose notes its commit fixes), so `review_pins.py receipt` passes a copy when
+  exactly one of the reviewer's `READ:` lines matches it, its count and its last line. Two lines
+  that both match one copy are a mismatch. The first build labelled the map copy's line apart
+  (`MAP READ <12 hex>:`) to keep "exactly one line"; that changed the line a consumer's reviewers
+  already wrote, and was dropped. `convention_map.py path` finds an earlier cut by target, so a
+  re-check or a resume hands the copy Step 2b handed rather than cutting a new one.
 
 ## Step 2b — verdict reuse
 

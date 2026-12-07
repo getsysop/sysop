@@ -237,6 +237,44 @@ def test_every_shipped_script_compiles_on_every_interpreter(py, version):
 
 # ── the class, swept ────────────────────────────────────────────────────────
 
+_BUILTIN_GENERICS = {"list", "dict", "tuple", "set", "frozenset", "type"}
+
+
+def _evaluated_310_annotation(node) -> bool:
+    """An annotation 3.9 cannot evaluate: `X | Y`, or `list[...]`-style on a builtin inside one."""
+    import ast
+    return any(isinstance(n, ast.BinOp) and isinstance(n.op, ast.BitOr) for n in ast.walk(node))
+
+
+def test_no_shipped_script_evaluates_a_310_only_annotation():
+    """Phase 515's round 2 (HIGH): `convention_map.py` annotated `-> tuple[str, list[str]] | None`
+    with no `from __future__ import annotations`, so importing it raised TypeError on the 3.9
+    floor and every close stopped at Step 2b. `compile()` never evaluates annotations, so the
+    floor test above passed it. Without the future import, a function's argument and return
+    annotations, and a module- or class-level annotated assignment, are evaluated at runtime."""
+    import ast
+    bad = []
+    for p in [*(REPO_ROOT / "core").rglob("*.py"), *(REPO_ROOT / "packs").rglob("*.py")]:
+        if "semgrep" in p.parts and "fixtures" in p.parts:
+            continue  # sample code a rule scans; nothing imports or runs it
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        if any(isinstance(n, ast.ImportFrom) and n.module == "__future__"
+               and any(a.name == "annotations" for a in n.names) for n in tree.body):
+            continue
+        for n in ast.walk(tree):
+            anns = []
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                anns = [a.annotation for a in [*n.args.args, *n.args.kwonlyargs, *n.args.posonlyargs,
+                                                n.args.vararg, n.args.kwarg] if a and a.annotation]
+                anns += [n.returns] if n.returns else []
+            if isinstance(n, ast.AnnAssign):
+                anns = [n.annotation]
+            for a in anns:
+                if not isinstance(a, ast.Constant) and _evaluated_310_annotation(a):
+                    bad.append(f"{p.relative_to(REPO_ROOT)}:{a.lineno}")
+    assert not bad, f"3.10-only annotations evaluated on the 3.9 floor: {bad}"
+
+
 def test_no_shipped_script_slices_path_parents():
     """The class, not the five instances.
 
