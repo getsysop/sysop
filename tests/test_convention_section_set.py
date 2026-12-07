@@ -5,7 +5,9 @@
 a consumer's own rule section (a `## Conventions` holding evidence rules) was never handed to
 the gate. `convention_size.py` with no argument now derives the set: every `## ` section except
 the ones `WORKFLOW.md` § 6.1 names as describing the project or configuring a skill. On Wade's
-ruling (2026-11-24) the exclusions are § 6.1's names only, with no consumer setting.
+ruling (2026-11-24) the exclusions were § 6.1's names only, with no consumer setting; Phase 515
+added `## Convention sections`' `exclude:` lines on his ruling of 2026-12-07
+(`tests/test_convention_map.py`).
 
 `--write` cuts the copy the write-once arm hands every agent, so no model retypes it (#868).
 

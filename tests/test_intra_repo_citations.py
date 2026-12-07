@@ -199,7 +199,7 @@ CITATION_ANCHORS = {
     # `claim_record.py`, so its citation names the script and its sibling's line moved up.
     ("core/skills/review-close/SKILL.md", "claim_record.py:93"):
         'emits `fence + "markdown"` below',
-    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1679"):
+    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1683"):
         "and not line.strip().strip(mark[0])",
     ("core/skills/auto-fix/SKILL.md", "archive_review_tasks.py:175"):
         "Merged|Complete",

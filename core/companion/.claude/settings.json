@@ -71,6 +71,7 @@
       "Bash(python3 sysop/scripts/convention_size.py:*)",
       "Bash(python3 sysop/scripts/gate_verdict.py:*)",
       "Bash(python3 sysop/scripts/security_map_filter.py:*)",
+      "Bash(python3 sysop/scripts/convention_map.py:*)",
       "Bash(python3 sysop/scripts/claim_artifacts.py:*)",
       "Bash(python3 sysop/scripts/workspace_locate.py:*)",
       "Bash(python3 sysop/scripts/resolve_append_conflict.py:*)",

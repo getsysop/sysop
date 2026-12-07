@@ -219,7 +219,7 @@ class TestOptOutPersistence:
         assert _lock(target)["antigravity"] is False
         assert not (target / "AGENTS.md").exists()
         assert not (target / ".agents" / "skills.json").exists()
-        assert "antigravity" not in r.stdout.lower(), r.stdout
+        assert "antigravity" not in r.stdout.replace(str(INSTALL_SH.parent), "<source>").lower(), r.stdout
 
     def test_a_lock_recording_true_keeps_setup_on_a_plain_update(self, tmp_path):
         """A lock written while setup was on by default records `true`; that is honoured as a

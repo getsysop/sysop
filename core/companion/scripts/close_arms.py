@@ -121,11 +121,12 @@ Subcommands (each prints one line per fact):
         branch is empty, a placeholder or not a local branch, or git could not compare.
     exited <close-id> <arm-id> <code>
         Where an arm's trigger is a command's exit code, run after that command with the code
-        written out. Today nine steps' fourteen arms (`EXIT_ARMS`): Step 1b's tracked-file
+        written out. Today nine steps' fifteen arms (`EXIT_ARMS`): Step 1b's tracked-file
         check (`1b-dirty-primary`, on any non-zero exit of `git_check.py tracked-clean`); Step 2a's ignored-file
         check (`2a-ignored-refs`, on any non-zero exit, and the resume, with a literal `1`,
         when a Step 2a step 3a question is recorded); Step 2b's conventions
-        measure (`2b-no-conventions`, on a `TOTAL` of `0`), its security gate (`2b-twin-spawn`, on
+        measure (`2b-no-conventions`, on a `TOTAL` of `0`), its map program check (`2b-map`,
+        on `convention_map.py check`'s exit 3, written out), its security gate (`2b-twin-spawn`, on
         `SPAWN`) and its leak assertion (`2b-leak`, any of the five commands printing other
         than its clean line), each run with a literal `1`; Step
         3b's collect (`3b-collect-exit`) and its `git worktree remove` (`3b-rollback`); Step
@@ -174,7 +175,7 @@ import time
 from pathlib import Path
 
 # The arms this script knows. `begin` refuses a skill that marks any other set.
-ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-no-conventions",
+ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map", "2b-no-conventions",
                   "2b-twin-spawn", "3b-collect-exit", "3b-rollback", "3c-signals", "4-pre-pr",
                   "4a-append", "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan",
                   "4a-published", "4b-batches", "4c-check-exit", "4c-unmerged", "4d-direct", "4d-pr", "6-direct",
@@ -219,8 +220,8 @@ MOVED_ARM = "4a-moved"
 TIP_LOG_MAX = 20
 # The arms `exited` makes due: each one's trigger is a command's non-zero exit, or a value a
 # command printed that the core compares with a literal and passes on as `1`.
-EXIT_ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-no-conventions",
-                       "2b-twin-spawn", "3b-collect-exit", "3b-rollback", "3c-signals",
+EXIT_ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map",
+                       "2b-no-conventions", "2b-twin-spawn", "3b-collect-exit", "3b-rollback", "3c-signals",
                        "4a-post-failure", "4a-post-prescan", "4a-published", "4b-batches",
                        "4c-check-exit", "4c-unmerged"})
 ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{4}")
@@ -294,7 +295,9 @@ def append(p: Path, *fields: str) -> None:
 # record kind -> its field count, the kind included.
 SHAPES = {"begin": 2, "policy": 3, "required": 3, "loaded": 4, "checked": 3, "reviewed": 4,
           "codex-review": 3, "codex-review-reset": 2,
-          "codex": 3, "codex-source": 2, "codex-approved": 2, "codex-approved-set": 3}
+          "codex": 3, "codex-source": 2, "codex-approved": 2, "codex-approved-set": 3,
+          "agy-review": 3, "agy-review-reset": 2,
+          "agy": 3, "agy-source": 2, "agy-approved": 2, "agy-approved-set": 3}
 
 
 class Vanished(Exception):
@@ -511,25 +514,66 @@ def parse_flags(text: str) -> dict:
     return out
 
 
+HARNESS_LABELS = {"codex": "Codex", "agy": "Antigravity"}
+HARNESS_ENV_VARS = {"codex": "SYSOP_CODEX_LIFECYCLE", "agy": "SYSOP_AGY_LIFECYCLE"}
+
+
+def active_harness() -> tuple:
+    """Return ``(harness, source)`` where *harness* is ``"claude"``, ``"codex"``, or ``"agy"``.
+
+    Only ``SYSOP_AGY_LIFECYCLE=1`` selects Antigravity; with ``SYSOP_AGY_LIFECYCLE`` unset or ``0``,
+    selection matches ``main``'s ``codex_source()`` identically for every input.
+    """
+    codex_override = os.environ.get("SYSOP_CODEX_LIFECYCLE")
+    if codex_override is not None and codex_override not in ("0", "1"):
+        raise Refuse(f"SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex), got {codex_override!r}")
+    agy_override = os.environ.get("SYSOP_AGY_LIFECYCLE")
+    if agy_override is not None and agy_override not in ("0", "1"):
+        raise Refuse(f"SYSOP_AGY_LIFECYCLE must be 0 (Claude Code) or 1 (Antigravity), got {agy_override!r}")
+    if codex_override == "1" and agy_override == "1":
+        raise Refuse("SYSOP_CODEX_LIFECYCLE=1 and SYSOP_AGY_LIFECYCLE=1 cannot both be set")
+    if agy_override == "1":
+        return "agy", "SYSOP_AGY_LIFECYCLE=1"
+    if codex_override is not None:
+        return ("codex", "SYSOP_CODEX_LIFECYCLE=1") if codex_override == "1" else ("claude", "")
+    if os.environ.get("CLAUDECODE") == "1":
+        return "claude", ""
+    if os.environ.get("CODEX_THREAD_ID"):
+        return "codex", "CODEX_THREAD_ID"
+    return "claude", ""
+
+
 def codex_source() -> str:
     """The selector that chose Codex, or an empty string for Claude Code."""
-    override = os.environ.get("SYSOP_CODEX_LIFECYCLE")
-    if override is not None:
-        if override not in ("0", "1"):
-            raise Refuse(f"SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex), got {override!r}")
-        return "SYSOP_CODEX_LIFECYCLE=1" if override == "1" else ""
-    if os.environ.get("CLAUDECODE") == "1":
-        return ""
-    return "CODEX_THREAD_ID" if os.environ.get("CODEX_THREAD_ID") else ""
+    harness, source = active_harness()
+    return source if harness == "codex" else ""
+
+
+def harness_hint(harness: str, source: str) -> str:
+    if harness == "codex":
+        if source == "CODEX_THREAD_ID":
+            return "CODEX_THREAD_ID selected Codex. For Claude Code, unset CODEX_THREAD_ID or set SYSOP_CODEX_LIFECYCLE=0"
+        if source == "SYSOP_CODEX_LIFECYCLE=1":
+            return "SYSOP_CODEX_LIFECYCLE=1 selected Codex. For Claude Code, set SYSOP_CODEX_LIFECYCLE=0"
+        return ("The original close receipt did not record which variable selected Codex. "
+                "For Claude Code, set SYSOP_CODEX_LIFECYCLE=0")
+    if harness == "agy":
+        if source == "SYSOP_AGY_LIFECYCLE=1":
+            return "SYSOP_AGY_LIFECYCLE=1 selected Antigravity. For Claude Code, set SYSOP_AGY_LIFECYCLE=0"
+        return ("The original close receipt did not record which variable selected Antigravity. "
+                "For Claude Code, set SYSOP_AGY_LIFECYCLE=0")
+    return ""
 
 
 def codex_hint(source: str) -> str:
-    if source == "CODEX_THREAD_ID":
-        return "CODEX_THREAD_ID selected Codex. For Claude Code, unset CODEX_THREAD_ID or set SYSOP_CODEX_LIFECYCLE=0"
-    if source == "SYSOP_CODEX_LIFECYCLE=1":
-        return "SYSOP_CODEX_LIFECYCLE=1 selected Codex. For Claude Code, set SYSOP_CODEX_LIFECYCLE=0"
-    return ("The original close receipt did not record which variable selected Codex. "
-            "For Claude Code, set SYSOP_CODEX_LIFECYCLE=0")
+    return harness_hint("codex", source)
+
+
+def receipt_harness(recs: list) -> str:
+    for row in recs:
+        if row[0] in ("codex", "agy"):
+            return row[0]
+    return "claude"
 
 
 def cmd_begin(args: list) -> int:
@@ -541,9 +585,10 @@ def cmd_begin(args: list) -> int:
                      "has none, the skill and sysop/scripts/ are from different versions: run "
                      "sysop/scripts/sysop-update.sh (with --yes in a non-interactive shell), then the close")
     flags, arms = parse_flags(args[0]), args[1:]
-    source = codex_source()
-    if source and set(flags) - {"--dry-run", "--prepare", "--resume"}:
-        raise Refuse(f"Codex preview supports attended close, dry-run, prepare and resume. {codex_hint(source)}")
+    harness, source = active_harness()
+    if harness != "claude" and set(flags) - {"--dry-run", "--prepare", "--resume"}:
+        label = HARNESS_LABELS[harness]
+        raise Refuse(f"{label} preview supports attended close, dry-run, prepare and resume. {harness_hint(harness, source)}")
     if set(arms) != ARMS or len(arms) != len(ARMS):
         raise Refuse(f"the skill marks arms {sorted(arms)} and this close_arms.py knows "
                      f"{sorted(ARMS)}: the skill and sysop/scripts/ are from different "
@@ -570,10 +615,10 @@ def cmd_begin(args: list) -> int:
         except (OSError, Refuse, Vanished):
             continue
     append(p, "begin", utc())
-    if source:
+    if harness != "claude":
         mode = "prepare" if "--prepare" in flags else "dry-run" if "--dry-run" in flags else "merge"
-        append(p, "codex", mode, utc())
-        append(p, "codex-source", source)
+        append(p, harness, mode, utc())
+        append(p, f"{harness}-source", source)
     if "--land" in flags:
         append(p, "policy", policy, why)
     for arm in due:
@@ -585,15 +630,20 @@ def cmd_begin(args: list) -> int:
 
 
 def close_harness_hint(recs):
-    source = next((r[1] for r in recs if r[0] == "codex-source"), "")
-    return f"{codex_hint(source)} and start a fresh close."
+    harness = receipt_harness(recs)
+    if harness == "claude":
+        harness = "codex"
+    source = next((r[1] for r in recs if r[0] == f"{harness}-source"), "")
+    return f"{harness_hint(harness, source)} and start a fresh close."
 
 
 def reviewed_set(recs):
     # The latest row for a branch is the commit Step 4a's tip check uses.
     tips = {r[1]: r[2] for r in recs if r[0] == "reviewed"}
     if not tips:
-        raise Refuse(f"Codex approval requires at least one reviewed branch and commit. {close_harness_hint(recs)}")
+        harness = receipt_harness(recs)
+        label = HARNESS_LABELS.get(harness, "Codex")
+        raise Refuse(f"{label} approval requires at least one reviewed branch and commit. {close_harness_hint(recs)}")
     return sorted(tips.items())
 
 
@@ -602,43 +652,70 @@ def approval_key(tips):
     return hashlib.sha256(pairs.encode("utf-8")).hexdigest()
 
 
-def require_codex_approval(recs):
-    if any(row[0] == "codex" for row in recs):
+def require_harness_approval(recs):
+    harness = receipt_harness(recs)
+    if harness != "claude":
+        label = HARNESS_LABELS[harness]
+        cmd = f"approve-{harness}"
         key = approval_key(reviewed_set(recs))
-        approved = [r[1] for r in recs if r[0] == "codex-approved-set"]
+        approved = [r[1] for r in recs if r[0] == f"{harness}-approved-set"]
         if not approved:
-            raise Refuse("Codex close has no approval for this set of reviewed commits: run approve-codex "
+            raise Refuse(f"{label} close has no approval for this set of reviewed commits: run {cmd} "
                          f"after the human approves it. {close_harness_hint(recs)}")
         if approved[-1] != key:
             raise Refuse("the reviewed commits changed after the human approved them: show the new "
-                         "branches and SHAs, ask again, and run approve-codex on a yes. "
+                         f"branches and SHAs, ask again, and run {cmd} on a yes. "
                          f"{close_harness_hint(recs)}")
 
 
-def cmd_approve_codex(args: list) -> int:
+require_codex_approval = require_harness_approval
+
+
+def _approve_harness(args: list, harness: str) -> int:
+    cmd = f"approve-{harness}"
+    label = HARNESS_LABELS[harness]
     if len(args) != 1:
-        raise Refuse("usage: approve-codex <close-id>")
+        raise Refuse(f"usage: {cmd} <close-id>")
     p = receipt(args[0])
     recs = records(p)
     kinds = {row[0] for row in recs}
-    if "checked" in kinds or not any(row[:2] == ["codex", "merge"] for row in recs):
-        raise Refuse("approve-codex requires an active Codex close that can merge")
+    if "checked" in kinds or not any(row[:2] == [harness, "merge"] for row in recs):
+        raise Refuse(f"{cmd} requires an active {label} close that can merge")
     tips = reviewed_set(recs)
-    append(p, "codex-approved-set", approval_key(tips), utc())
+    append(p, f"{harness}-approved-set", approval_key(tips), utc())
     for branch, sha in tips:
         print(f"REVIEWED: {branch} {sha}")
-    print(f"CODEX APPROVAL RECORDED: {args[0]}")
+    print(f"{harness.upper()} APPROVAL RECORDED: {args[0]}")
     return 0
+
+
+def _require_harness(args: list, harness: str) -> int:
+    cmd = f"require-{harness}"
+    label = HARNESS_LABELS[harness]
+    if len(args) != 1:
+        raise Refuse(f"usage: {cmd} <close-id>")
+    recs = records(receipt(args[0]))
+    if not any(row[0] == harness for row in recs):
+        article = "an" if label[0] in "AEIOU" else "a"
+        raise Refuse(f"this close ID was not started as {article} {label} close")
+    require_harness_approval(recs)
+    return 0
+
+
+def cmd_approve_codex(args: list) -> int:
+    return _approve_harness(args, "codex")
 
 
 def cmd_require_codex(args: list) -> int:
-    if len(args) != 1:
-        raise Refuse("usage: require-codex <close-id>")
-    recs = records(receipt(args[0]))
-    if not any(row[0] == "codex" for row in recs):
-        raise Refuse("this close ID was not started as a Codex close")
-    require_codex_approval(recs)
-    return 0
+    return _require_harness(args, "codex")
+
+
+def cmd_approve_agy(args: list) -> int:
+    return _approve_harness(args, "agy")
+
+
+def cmd_require_agy(args: list) -> int:
+    return _require_harness(args, "agy")
 
 
 def cmd_policy(args: list) -> int:
@@ -773,16 +850,19 @@ def cmd_reviewed(args: list) -> int:
     sha = branch_commit(args[1])
     if rest[:1] == ["--expect"]:
         recs = records(p)
-        unpushed_main = any(r[0] == "codex" for r in recs) and checked_out(args[1])
+        harness = receipt_harness(recs)
+        unpushed_main = harness != "claude" and checked_out(args[1])
         problem = ""
         if sha != rest[1]:  # a short or mistyped SHA never equals the full one
             problem = f"{args[1]} is at {sha}, not the reviewed {rest[1]}"
         elif unpushed_main:
             pins = set()
+            reset_kind = f"{harness}-review-reset"
+            review_kind = f"{harness}-review"
             for row in recs:
-                if row[:2] == ["codex-review-reset", "unpushed-main"]:
+                if row[:2] == [reset_kind, "unpushed-main"]:
                     pins.clear()
-                elif row[:2] == ["codex-review", "unpushed-main"]:
+                elif row[:2] == [review_kind, "unpushed-main"]:
                     pins.add(row[2])
             if not pins:
                 problem = "no review of unpushed-main was recorded in this pass"
@@ -790,14 +870,18 @@ def cmd_reviewed(args: list) -> int:
                 problem = f"the unpushed-main reviewers did not all review {rest[1]}"
         if problem:
             if unpushed_main:
-                append(p, "codex-review-reset", "unpushed-main")
+                append(p, f"{harness}-review-reset", "unpushed-main")
             raise Refuse(f"{problem}: review it again at its current commit")
         rest = []
-    elif not rest and checked_out(args[1]) and any(r[0] == "codex" for r in records(p)):
-        # The unpushed default-branch group: its reviewers are pinned at HEAD, and the branch
-        # can move between that pin and this record, so the record must name the pinned commit.
-        raise Refuse(f"a Codex close records the checked-out {args[1]} only with "
-                     "--expect <the SHA its review read>")
+    elif not rest and checked_out(args[1]):
+        harness = receipt_harness(records(p))
+        if harness != "claude":
+            label = HARNESS_LABELS[harness]
+            article = "an" if label[0] in "AEIOU" else "a"
+            # The unpushed default-branch group: its reviewers are pinned at HEAD, and the branch
+            # can move between that pin and this record, so the record must name the pinned commit.
+            raise Refuse(f"{article} {label} close records the checked-out {args[1]} only with "
+                         "--expect <the SHA its review read>")
     if rest:
         was = [r[2] for r in records(p) if r[0] == "reviewed" and r[1] == args[1]]
         g = subprocess.run(["git", "rev-parse", "--verify", "-q", f"{sha}^1"],
@@ -1018,7 +1102,8 @@ def cmd_unchecked(args: list) -> int:
 
 
 COMMANDS = {"begin": cmd_begin, "approve-codex": cmd_approve_codex,
-            "require-codex": cmd_require_codex, "policy": cmd_policy, "read-policy": cmd_read_policy, "arm": cmd_arm,
+            "require-codex": cmd_require_codex, "approve-agy": cmd_approve_agy,
+            "require-agy": cmd_require_agy, "policy": cmd_policy, "read-policy": cmd_read_policy, "arm": cmd_arm,
             "conflicts": cmd_conflicts, "notes": cmd_notes, "reviewed": cmd_reviewed,
             "tip": cmd_tip, "exited": cmd_exited,
             "loaded": cmd_loaded, "check": cmd_check, "unchecked": cmd_unchecked}

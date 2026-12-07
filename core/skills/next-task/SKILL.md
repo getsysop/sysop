@@ -14,6 +14,9 @@ arguments and run the resolver from the installed project's root. The
 resolver prints a `/claim-task` command; after the verbatim output, give its
 `$claim-task` form.
 
+On Antigravity (`agy`), use the text following `/next-task` in the user's
+request as the arguments and run the resolver from the installed project's root.
+
 **Show the human the script's output.** The script's stdout is shown to you, not reliably to the human, so they see it only if your reply carries it: make it, verbatim and complete, the first thing in your reply, inside one fenced code block. Nothing of your own goes before it or into it — no summary, paraphrase or reordering, and no recommendation restated ahead of it; any line of your own comes after it.
 
 > **Structural read-only guard:** the `disallowed-tools` frontmatter (Claude Code 2.1.152+) removes the file-write tools while this skill is active. Partial by design — `Bash` stays allowed for the resolver invocation, so the guard covers the dedicated write tools, not shell redirects. Non-Claude-Code harnesses ignore the key.

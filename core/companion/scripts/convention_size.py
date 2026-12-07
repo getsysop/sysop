@@ -47,6 +47,7 @@ from pathlib import Path
 # long, with no info string; a comment opens where `<!--` starts its line.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from security_map_filter import blocked  # noqa: E402
+from _key_value import section_pairs_in  # noqa: E402  (stdlib only: no PyYAML for Step 2b)
 
 # The sections `WORKFLOW.md` § 6.1 names that are not rules a diff can break. Its two
 # rule-bearing names, `Prevention Conventions` and `Testing Patterns`, are kept like any other
@@ -64,6 +65,7 @@ DESCRIPTIVE = {
     "Pre-merge verification": _CONFIG,
     "Merge policy": _CONFIG,
     "Second reader": _CONFIG,
+    "Convention sections": _CONFIG,
     "Unattended close class": _CONFIG,
     "Plan review": _CONFIG,
     "Sysop upstream repo": _CONFIG,
@@ -113,6 +115,76 @@ def load(path) -> str:
             return f.read()
     except (OSError, UnicodeDecodeError) as e:
         raise Unreadable(f"{path} could not be read ({type(e).__name__}: {e})") from e
+
+
+class Malformed(Unreadable):
+    """`## Convention sections` is present but cannot be read as its `key: value` lines."""
+
+
+# `## Convention sections`: the consumer's own adjustments to the set. `exclude:` (repeatable)
+# names one section to leave out, as `DESCRIPTIVE` would; `map:` names the program that cuts each
+# target's convention-map copy (`convention_map.py`).
+CONFIG_TITLE = "Convention sections"
+CONFIG_KEYS = ("exclude", "map")
+_DECLARED = f"declared in ## {CONFIG_TITLE}"
+# A heading-shaped line and its text: `#` to `######` after up to three spaces (a tab-indented
+# line is code, not a heading), the closing `#` run left off.
+HEADING_LINE = re.compile(r" {0,3}(#{1,6})(.*?)[ \t]*#*[ \t]*")
+# The block's name with everything but letters gone, as a slip writes it: the singular, a colon,
+# bold, a hyphen, `Conventions sections`. A longer name (`… for review`) is another section.
+_NEAR_KEYS = {"conventionsection", "conventionsections", "conventionssection", "conventionssections"}
+
+
+def _near_key(text: str) -> str:
+    return re.sub(r"[^a-z]", "", re.sub(r"\([^()]*\)\s*$", "", text.strip()).casefold())
+
+
+def config(text: str, doc=None, notes=None) -> dict:
+    """`## Convention sections` in <text>: {"exclude": [names], "map": "<program words>" or ""}.
+    The section is found by this file's own reader (a column-0 `##`), then its lines are read by
+    the shared `key: value` reader. Raises `Malformed` for two such sections, an unknown key, a
+    second `map:`, or an empty value."""
+    doc = doc or Doc(text, [])
+    for i, ln in enumerate(doc.lines):
+        # A `##` heading one slip from the block's (`## Convention sections:`, the singular,
+        # `##Convention sections`, indented, bold) would otherwise read as no block at all: a map
+        # that silently never runs, so it stops. Another level (`### Convention sections` as a
+        # subsection of a rule section, `#`) or a setext heading may be the consumer's own
+        # heading, so it is named, not refused.
+        if doc.fenced[i]:
+            continue
+        h = HEADING_LINE.fullmatch(ln)
+        setext = (not h and i + 1 < len(doc.lines) and re.fullmatch(r" {0,3}(?:=+|-+)[ \t]*", doc.lines[i + 1])
+                  and _near_key(ln) in _NEAR_KEYS)
+        if not (h and _near_key(h.group(2).replace("*", "")) in _NEAR_KEYS) and not setext:
+            continue
+        m = H2.fullmatch(ln)
+        if m and norm(_name(m)) == norm(CONFIG_TITLE):
+            continue
+        if h and h.group(1) == "##":
+            raise Malformed(f"CLAUDE.md line {i + 1} ({ln.strip()[:60]!r}) looks like "
+                            f"`## {CONFIG_TITLE}` but is not read as it; write `## {CONFIG_TITLE}`, "
+                            "or rename the heading if it is not that block")
+        if notes is not None:
+            notes.append(f"NOTE: CLAUDE.md line {i + 1} ({ln.strip()[:60]!r}) is not read as "
+                         f"`## {CONFIG_TITLE}`; only a `##` heading is.")
+    spans = [(name, a, b) for name, a, b in doc.sections if norm(name) == norm(CONFIG_TITLE)]
+    out: dict = {"exclude": [], "map": ""}
+    if not spans:
+        return out
+    if len(spans) > 1:
+        raise Malformed(f"CLAUDE.md has {len(spans)} `## {CONFIG_TITLE}` sections; keep one")
+    name, a, b = spans[0]
+    # The heading as written: `norm` found it, and the reader matches its title exactly.
+    pairs = section_pairs_in(text[a:b], name, CONFIG_KEYS, repeatable=("exclude",), error=Malformed)
+    for key, value in pairs or []:
+        if not value:
+            raise Malformed(f"`## {CONFIG_TITLE}`: {key} has no value")
+        if key == "exclude":
+            out["exclude"].append(value)
+        else:
+            out["map"] = value
+    return out
 
 
 class Doc:
@@ -180,20 +252,28 @@ class Doc:
         return out
 
 
-def derive(text: str, notes=None) -> tuple:
+def derive(text: str, notes=None, doc=None) -> tuple:
     """(kept, excluded): every `## ` section name outside a block, in file order and once each,
     split by `DESCRIPTIVE`. `excluded` pairs each name with why it is left out."""
-    doc = Doc(text, [] if notes is None else notes)
+    notes = [] if notes is None else notes
+    doc = doc or Doc(text, notes)  # a caller's Doc has already put its notes in `notes`
+    declared = {norm(n): n for n in config(text, doc, notes)["exclude"]}
     kept, excluded, seen = [], [], set()
     for name, _, _ in doc.sections:
         if name in seen:
             continue
         seen.add(name)
-        why = _EXCLUDED.get(norm(name))
+        why = _EXCLUDED.get(norm(name)) or (_DECLARED if norm(name) in declared else "")
         if why:
             excluded.append((name, why))
         else:
             kept.append(name)
+    present = {norm(n) for n, _, _ in doc.sections}
+    for key, name in declared.items():
+        if key not in present:
+            # A misspelt exclusion leaves its section in the set; say so rather than guess.
+            notes.append(f"NOTE: `## {CONFIG_TITLE}` excludes {name!r}, which names no section "
+                         "of CLAUDE.md; nothing was left out for it.")
     return kept, excluded
 
 
@@ -219,7 +299,10 @@ def main(argv: list) -> int:
     if argv:
         sections = argv
     else:
-        sections, excluded = derive(text)
+        try:
+            sections, excluded = derive(text, notes, doc)
+        except Malformed as e:
+            sys.exit(f"ERROR: {e}")
         for name, why in excluded:
             print(f"EXCLUDED  ## {name}   ({why})")
         # A heading a block holds is read as text. One whose name no section outside a block

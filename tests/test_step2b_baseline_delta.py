@@ -191,6 +191,23 @@ def test_a_pre_existing_dirty_tree_does_not_false_fail(repo: Path) -> None:
     assert _delta(repo), "ordinary uncommitted work present before 2b must not trip the gate"
 
 
+def test_step_2b_s_own_copies_are_not_an_agent_s_when_runtime_is_tracked(repo: Path) -> None:
+    """Phase 515: Step 2b writes the conventions copy and each target's convention-map copy after
+    the baseline. Where `sysop/runtime/` is not ignored they show as untracked files, and must not
+    read as an agent's; another file there still does."""
+    (repo / ".gitignore").write_text("")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "track runtime")
+    _capture(repo)
+    runtime = repo / "sysop" / "runtime"
+    runtime.mkdir(parents=True, exist_ok=True)
+    (runtime / "2b-conventions.md").write_text("## A\n")
+    (runtime / "2b-conventions-map-0123456789ab.md").write_text("# map\n")
+    assert _delta(repo), "Step 2b's own copies read as an agent's"
+    (runtime / "2b-conventions-map-nothex.md").write_text("# not a map copy\n")
+    assert not _delta(repo), "a file only shaped like a map copy must still be caught"
+
+
 def test_an_agent_created_untracked_file_is_caught(repo: Path) -> None:
     _capture(repo)
     (repo / "agent-probe.py").write_text("scratch\n")

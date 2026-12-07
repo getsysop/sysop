@@ -179,6 +179,50 @@ inline_models:
   - haiku
   - fable
 
+# ── Antigravity (`agy`) roles ─────────────────────────────────────────────────
+# Read at runtime by `agy_lifecycle.py` (`resolve-role`, `claim-start`,
+# `review`) — NEVER rewritten into `.claude/skills/`, so Claude Code and Antigravity
+# can share one checkout without interfering. Defaults follow Claude's three-tier
+# ladder except `mechanical`, which deliberately runs Hydrogen instead of Neon:
+#   - Carbon ↔ Opus (deepest reasoning; low/medium/high, no xhigh)
+#   - Neon ↔ Sonnet (the balanced coding workhorse; low to xhigh)
+#   - Hydrogen ↔ Haiku (fast execution; low to xhigh)
+# Hydrogen is the only tier `invoke_subagent` can actually select (`flash`), so
+# pinning `mechanical` to Hydrogen gives mechanical work a real subagent model
+# instead of falling back to `inherit`.
+# `gemini-4-argon` is deprecated and must not be pinned.
+# `review` passes exact model IDs to `agy -p --model`; `claim-start` and `resolve-role`
+# also print `SUBAGENT_MODEL` for native `invoke_subagent` (`inherit` / `pro` /
+# `flash` / `flash_lite`: `flash_lite` runs `gemini-3.5-flash-lite`, `flash` runs
+# `gemini-4-hydrogen-tiered-high`, and `pro` runs `gemini-4-hydrogen-tiered-xhigh`).
+# Bare `flash_lite`/`flash-lite` and exactly `gemini-<ver>-flash-lite` map to
+# `flash_lite`; Hydrogen models map to `pro` when the final segment is `xhigh`
+# and to `flash` otherwise (so `mechanical` / `gemini-4-hydrogen-medium` and
+# `quick` / `gemini-4-hydrogen-low` run as `gemini-4-hydrogen-tiered-high` under
+# `flash`). Every other model ID — Carbon, Neon, `gemini-3.x-flash` IDs other
+# than exactly `gemini-<ver>-flash-lite` (`gemini-3.5-flash`, `gemini-3.8-flash-*`,
+# `gemini-3.1-flash-lite-preview`, because `flash` runs Hydrogen, not 3.x Flash),
+# and Claude / GPT-OSS IDs listed by `agy models` — maps to `inherit` (the parent
+# session's model), so exact cross-tier Carbon/Neon models are not available for
+# claim phases.
+# Override any role in `.claude/served_models.local.yml` under `agy_roles:`.
+# Because `.claude/served_models.local.yml` is shared with Claude Code, empty
+# files, empty/null `agy_roles:`, and unknown top-level keys (such as notes,
+# YAML anchor holders, or Claude-only `roles:`/`served:`) resolve to defaults
+# (matching Claude's loader); near-misses of `agy_roles:` (e.g. `agy-roles:`,
+# `agyroles:`, or `agy_models:`) warn on stderr; and refusals apply to malformed
+# YAML, non-mapping YAML (`[]`, `42`, `- a`), non-mapping `agy_roles:`, and
+# unknown/invalid entries inside `agy_roles:`.
+agy_roles:
+  reasoning:       gemini-4-carbon-high
+  planner:         reasoning
+  plan-review:     reasoning
+  security-gate:   reasoning
+  executor:        gemini-4-neon-high
+  convention-gate: gemini-4-neon-high
+  mechanical:      gemini-4-hydrogen-medium
+  quick:           gemini-4-hydrogen-low
+
 # ── overriding for your project (without losing sunset updates) ────────────────
 # This file is Sysop-owned: `sysop-update.sh` overwrites it so sunset fixes keep flowing.
 # Do NOT edit the roles above to pick your own models — your edits would be clobbered.

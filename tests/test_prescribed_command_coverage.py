@@ -209,10 +209,12 @@ def _fenced_lines():
 # passed by luck (the path regex stops at the `:`), but they inflated the
 # population and would have failed the moment the doc illustrated a rule for a
 # script the template does not seed. Found by measuring the round's own fix.
-# This command is prescribed only in the Codex adapter. Giving Claude Code
+# These commands are prescribed only in the Codex / Antigravity adapters. Giving Claude Code
 # permission to start a second authenticated harness would cross that boundary.
 CODEX_ADAPTER = "core/skills/_shared/codex-lifecycle.md"
 CODEX_COMMAND = ("python3", "sysop/scripts/codex_lifecycle.py")
+AGY_ADAPTER = "core/skills/_shared/agy-lifecycle.md"
+AGY_COMMAND = ("python3", "sysop/scripts/agy_lifecycle.py")
 
 RULE_DECLARATION = re.compile(r'"Bash\(')
 
@@ -381,6 +383,9 @@ def test_every_fenced_invocation_has_a_covering_rule():
         and not ((word, script) == CODEX_COMMAND and all(
             site.startswith(CODEX_ADAPTER + ":") for site in sites
         ))
+        and not ((word, script) == AGY_COMMAND and all(
+            site.startswith(AGY_ADAPTER + ":") for site in sites
+        ))
     ]
     assert not missing, (
         "shipped files prescribe these commands in a fenced code block and the "
@@ -397,6 +402,11 @@ def test_every_fenced_invocation_has_a_covering_rule():
 def test_codex_launcher_has_no_claude_permission_rule():
     assert CODEX_COMMAND in _fenced_invocations()
     assert not _is_covered(*CODEX_COMMAND, _template_rules())
+
+
+def test_agy_launcher_has_no_claude_permission_rule():
+    assert AGY_COMMAND in _fenced_invocations()
+    assert not _is_covered(*AGY_COMMAND, _template_rules())
 
 
 def test_loop_mode_covers_the_scripts_it_ships():

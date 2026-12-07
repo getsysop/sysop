@@ -7,6 +7,79 @@ a check that now runs. Each entry is dated by the snapshot's publication and nam
 private development phases it carries. The per-phase journal those phases were recorded in is the
 maintainer's working record and is not in the public tree.
 
+## 2026-12-07 — v0.2.11, private phases 514–516
+
+- **`v0.2.11`.** This snapshot is tagged `v0.2.11`, with a GitHub Release carrying this entry.
+  The next bullet is an instruction; the rest are what changed. `--ref` pins to it as it does to
+  the earlier tags, once the tag is fetched into your clone.
+- **Update the plugin and the scripts together: a close on one without the other stops at its
+  first command.** `/review-close` gained an arm (the convention-map copy, below), and
+  `close_arms.py begin` refuses a skill whose arms differ from its own, naming
+  `sysop/scripts/sysop-update.sh`; the stop comes before anything changes. An `--update` from
+  `v0.2.10` adds no Antigravity file and no Codex link unless you pass a flag that asks for one
+  (measured: a `v0.2.10` install updated to this snapshot exits 0 with no `AGENTS.md` and no
+  `.agents/`, and every changed script is byte-equal to the new tree). **If you use the unattended
+  land, read the next two bullets before you update:** both can fail its gate until you act.
+- **Breaking for an unattended land: your `CODEOWNERS` needs six more lines.** The unattended
+  close gate now treats Antigravity's instruction files as it treats `CLAUDE.md` and `.claude/`:
+  `GEMINI.md` and the `.agent/`, `_agents/`, `_agent/`, `.gemini-plugin/` and
+  `.antigravity-plugin/` directories are never admitted by a close class, and the gate checks that
+  `CODEOWNERS` gives each to your code owner. So a `CODEOWNERS` that passed `v0.2.10`'s gate fails
+  it (exit 4) on every unattended land, whichever agent you run, until you add these lines with
+  your other governing rules at the bottom of the file:
+
+  ```text
+  GEMINI.md @<your-login>
+  .agent/ @<your-login>
+  _agents/ @<your-login>
+  _agent/ @<your-login>
+  .gemini-plugin/ @<your-login>
+  .antigravity-plugin/ @<your-login>
+  ```
+
+- **The unattended gate follows Antigravity's `@[label](path)` includes.** An instruction file that
+  includes a path your close class admits now fails the gate through agy's include form, as it
+  already did through Claude Code's `@path`, wherever the include sits: agy expands it inside code
+  spans and fences too. Also breaking: an instruction file, any file under an agent directory
+  (`.claude/`, `.agents/` and the like), or any file one of those imports, that holds an at-sign
+  directly before an opening square bracket the gate cannot parse as an include (in prose, a code
+  span or a regex), or an `@` token the scanner cannot cut within its limits, fails it too (exit 4)
+  until reworded.
+- **`/review-close` can hand each reviewer your own cut of the convention map, and you can leave
+  sections out of the convention set.** A `## Convention sections` block in `CLAUDE.md` takes
+  `exclude: <section name>` lines, each a section Step 2b's convention gate then leaves out (printed
+  as `EXCLUDED`; one that names no section is reported, never silently dropped), and one `map:
+  <program> [<words>]` line. Step 2b runs your default branch's committed copy of that program once
+  per review target, from your main checkout, as `python3 -I <program> <words> <target> <default
+  branch>`, where `<target>` is a branch or the literal `unpushed-main`, and hands each reviewer the
+  copy it writes beside the `CLAUDE.md` sections, whatever their size, with its own `READ:` receipt
+  line (a reviewer gives one per file it was handed, and each copy's check takes the line that
+  matches it). The program writes `sysop/runtime/2b-conventions-map-<the first 12 hex of
+  sha256(target)>.md` and prints `COPY: <path> (<n> characters)`. Any failure stops the close rather
+  than reviewing without the map, as do a program that differs from the default branch's copy, a
+  path not spelled as git tracks it, a `##` heading one slip from `## Convention sections`, and a
+  program your `## Unattended close class` admits: name it on one of the class's `exclude:` lines. A
+  convention verdict is not reused across a change to the program. Without the block nothing
+  changes. `WORKFLOW.md` § 6.1 has the template.
+- **Full installs can opt into an attended Antigravity (`agy`) lifecycle preview.** Pass
+  `--agy-lifecycle` to run `/next-task`, `/claim-task`, `/document-work` and `/review-close` in
+  Antigravity; it also turns on `--antigravity` unless you pass `--no-antigravity`. Export
+  `SYSOP_AGY_LIFECYCLE=1` in every shell that runs them: Antigravity is never chosen from other
+  variables, so with it unset or `0` the harness is chosen as in `v0.2.10`; any other value, empty
+  included, stops every close, Claude Code's too, with a message naming the variable. A claim's
+  planner, plan reviewer and executor run as agy subagents, which cannot take every model a role
+  names, so those roles run on the session's model. Each close reviewer runs as a fresh, read-only
+  `agy -p` session outside the repository, on a copy of the reviewed tree read from git's objects,
+  so none of the branch's hooks, filters or agent settings reach it, and on the model `agy_roles:`
+  in `.claude/served_models.yml` names (override it in `served_models.local.yml`; reading an
+  override needs PyYAML). The close shows the reviewed branches and commits and merges only on your
+  explicit approval. A `CLAUDE.md` over agy's 24,000-byte rule cap reaches the session in parts,
+  through a hook in `.agents/hooks.json`. `--no-agy-lifecycle` removes that hook and keeps the
+  `--antigravity` setup. With `--antigravity` alone, the installer now warns when `CLAUDE.md` is
+  over that cap and your `AGENTS.md` includes it. It is a preview: it has not yet run end to end on
+  the released code, and its one complete run used an earlier build whose close reviewer has since
+  been rebuilt.
+
 ## 2026-12-03 — v0.2.10, private phases 496–513
 
 - **`v0.2.10`.** This snapshot is tagged `v0.2.10`, with a GitHub Release carrying this entry.

@@ -451,7 +451,7 @@ class TestDocs:
             f"§ 8.3 partial manifest out of sync — "
             f"unlisted: {sorted(on_disk - listed)}, dead rows: {sorted(listed - on_disk)}"
         )
-        words = {9: "Nine", 10: "Ten", 11: "Eleven", 12: "Twelve"}
+        words = {9: "Nine", 10: "Ten", 11: "Eleven", 12: "Twelve", 13: "Thirteen"}
         assert f"{words[len(on_disk)]} partials are present:" in block, (
             f"the manifest's count word does not match {len(on_disk)} partials"
         )

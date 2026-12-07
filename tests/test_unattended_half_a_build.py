@@ -224,7 +224,7 @@ def test_the_commands_the_night_prescribes_run_as_written(repo: Path) -> None:
     stops = command_blocks(u, r"python3 sysop/scripts/close_run\.py stop ")
     assert len(elig) == 1 and len(holds) == 2 and len(stops) == 1, (elig, holds, stops)
     (repo / "sysop/scripts").mkdir(parents=True)
-    for name in ("close_run.py", "pending_doc_hold.py"):
+    for name in ("close_run.py", "_key_value.py", "pending_doc_hold.py"):
         shutil.copy2(TESTS.parent / "core/companion/scripts" / name, repo / "sysop/scripts" / name)
     _ready(repo)
 

@@ -71,8 +71,11 @@ def repo(tmp_path: Path) -> Path:
                 "git branch feat/a", "git branch feat/b"):
         assert _sh(root, cmd).returncode == 0, cmd
     (root / "sysop/scripts").mkdir(parents=True)
-    # As a full-mode install lays them out: close_run.py imports the shared pending-doc reader.
-    for name in ("close_run.py", "pending_doc_hold.py", "close_arms.py"):
+    # As a full-mode install lays them out: close_run.py imports the shared pending-doc reader,
+    # and (for the resume's convention-map program digest) convention_size.py and its imports.
+    for name in ("close_run.py", "_key_value.py", "pending_doc_hold.py", "close_arms.py",
+                 "convention_size.py", "security_map_filter.py", "security_partition.py",
+                 "gate_verdict.py"):
         shutil.copy2(SCRIPT.parent / name, root / "sysop/scripts" / name)
     # PyYAML is a declared hard dependency, found in the project's venv as a consumer keeps it.
     # A placed worktree has no `.venv`; the venv pytest runs in stands in (CI has none, and its
