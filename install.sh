@@ -98,8 +98,9 @@ LOOP_EXCLUDE_SHARED="agy-lifecycle codex-lifecycle decomposition-rubric guided-m
 # resolve/check/migrate_skill_model.py — mode-agnostic; operate on shipped skills),
 # _git_lib.sh (Phase 368, `Q-376`: the pre-merge-commit hook, armed in both
 # modes, sources it to resolve the protected branch) and default_branch.sh (the
-# command that hook's fallback warning tells the operator to run).
-LOOP_EXCLUDE_SCRIPTS="_lifecycle_common.py agy_hooks.py agy_lifecycle.py backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py codex_lifecycle.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py feature_branch.py convention_size.py convention_map.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py _closed_tasks.py _key_value.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_check.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
+# command that hook's fallback warning tells the operator to run), and git_check.py
+# (Phase 526, `Q-804`: both review skills check the index before each of their commits).
+LOOP_EXCLUDE_SCRIPTS="_lifecycle_common.py agy_hooks.py agy_lifecycle.py backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py codex_lifecycle.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py feature_branch.py convention_size.py convention_map.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py published_merge.py reverted_heads.py _closed_tasks.py _key_value.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
 # `Q-671`: set when `--update --mode loop` runs over a full install's lock. The
 # sweep then removes the lifecycle paths (they leave MANAGED_PATHS), and
 # install_permissions strips the full-only allow rules and Sysop's hooks, since
@@ -325,10 +326,36 @@ declare -A DIVERGENCE_LAYER_SHADOWS=()
 declare -A DIVERGENCE_LAYER_UNTRACKED=()
 OLD_COMMIT=""
 PRESERVED_PATHS=()
-# The preserved paths whose upstream copy also changed since OLD_COMMIT, each mapped
-# to its source path relative to REPO_ROOT (for the summary's `git diff` line).
+# The preserved paths whose upstream copy differs from the copy the consumer's edit was
+# based on, each mapped to its source path relative to REPO_ROOT (for the summary's
+# `git diff` line). PRESERVED_BASE maps each to "<base commit> <base blob>" when the base is
+# known, and KEPT_BASE_PREV holds the previous lock's record: each `kept_behind_upstream`
+# path, mapped to its `kept_base` pair or to "" when the lock records no base for it.
 declare -A PRESERVED_UPSTREAM_CHANGED=()
+declare -A PRESERVED_BASE=()
+# Kept hook templates are read apart from scripts: a populated hook descends from the whole
+# of core/companion/git-hooks/, examples/ included, which the installer never copies, so its
+# lag is that directory's change from the old install to this update (HOOKS_DIR_STATE: same,
+# differs or unknown, read once by _hooks_dir_state), and nothing about it is stored.
+PRESERVED_HOOKS=()
+HOOKS_DIR_STATE=""
+# The commit a kept hook is read from: the lock as committed when an earlier --update
+# advanced it on disk without a commit (set beside the snapshot's anchor), else OLD_COMMIT.
+# HOOKS_DIR_BASE is that commit resolved, for the note and the printed diff.
+HOOKS_BASE=""
+HOOKS_DIR_BASE=""
+declare -A KEPT_BASE_PREV=()
 declare -A ACCEPT_UPSTREAM=()
+# A sysop/scripts file --update keeps as the consumer's, unmanaged (out of managed_paths):
+# OLD_MANAGED_NEW holds the old lock's managed paths in their sysop/ spelling;
+# KEPT_UNLISTED holds a file there the old lock did not list that differs from this update's
+# copy, and KEPT_UNSHIPPED an edited copy this update does not install.
+declare -A OLD_MANAGED_NEW=()
+# Set while the migration's dry-run probe runs the pipeline: the probe derives every path
+# the pipeline installs, so nothing is kept there, and nothing it marks may reach the real run.
+NS_PROBE=0
+KEPT_UNLISTED=()
+KEPT_UNSHIPPED=()
 # Phase 128: sysop/ namespace migration state. MIGRATION_MODE is set when the
 # --update flow detects an old-layout tree OR an old-spelled lock. NS_MOVE_OLD/NEW
 # hold the FULL old→new move map (index-aligned) — every moved-prefix path in the
@@ -442,8 +469,14 @@ Options:
                         (Phase 24b, --update only) Take upstream content for the
                         target-relative PATH even if it has been modified by the
                         consumer since the lock's sysop_commit. Repeatable.
-                        Out-of-scope paths (not under sysop/scripts/* or sysop/scripts/hooks/*)
+                        Also takes Sysop's copy over a sysop/scripts/* file
+                        your last install did not list, which --update
+                        otherwise keeps as yours when it differs.
+                        Out-of-scope paths (not under sysop/scripts/*)
                         ignore the flag — they always overwrite anyway.
+                        Refused for a hook template (sysop/scripts/hooks/*):
+                        an edited hook is yours, and --update prints the
+                        git-hooks/ diff to merge into it by hand.
   --accept-upstream-list FILE
                         (Phase 24b) Same as --accept-upstream, but reads one
                         target-relative path per line from FILE. Blank lines and
@@ -1036,6 +1069,24 @@ _phase_24b_in_scope() {
   return 1
 }
 
+# Is the on-disk copy of a path this update does not install the consumer's edit? The
+# same scope and comparison as copy_file's keep: the file differs from the old install's
+# copy in DIVERGENCE_SHADOW, read at either spelling. $1 is the on-disk spelling, $2 the
+# sysop/ one. With no copy to compare (--force, or an old install that could not be
+# rebuilt) it answers no, and the sweep removes the file as before.
+_dropped_copy_is_edited() {
+  local ondisk="$1" norm="$2" anc=""
+  [[ -n "$DIVERGENCE_SHADOW" ]] || return 1
+  _phase_24b_in_scope "$norm" || return 1
+  [[ -f "$TARGET/$ondisk" ]] || return 1
+  local c
+  for c in "$ondisk" "$norm" "$(_ns_new_to_old "$norm")"; do
+    [[ -f "$DIVERGENCE_SHADOW/$c" ]] && { anc="$DIVERGENCE_SHADOW/$c"; break; }
+  done
+  [[ -n "$anc" ]] || return 1
+  ! cmp -s "$anc" "$TARGET/$ondisk" 2>/dev/null
+}
+
 # ─── Phase 128: sysop/ vendor-namespace migration ───
 # Design doc: tools/SYSOP_NAMESPACE_SPEC.md — maintainer-side, never in the public
 # tree, and deleted as spent by Phase 194 once every leg it specified had shipped
@@ -1175,6 +1226,45 @@ copy_file() {
   local src="$1" dst="$2"
   ensure_dir "$(dirname "$dst")"
 
+  # A sysop/scripts file the old lock did not list is not Sysop's: the consumer's own, or
+  # an edited copy an earlier update kept when it did not install it (the sweep below).
+  # When it differs from this update's copy it stays, out of managed_paths, unless
+  # --accept-upstream names it. An empty old list reads nothing (a lock with no
+  # managed_paths), and --force overwrites as it always has.
+  if [[ "$UPDATE_MODE" -eq 1 ]] && [[ "$FORCE" -eq 0 ]] && [[ "$NS_PROBE" -eq 0 ]] \
+     && (( ${#OLD_MANAGED_NEW[@]} > 0 )) && _phase_24b_in_scope "$dst"; then
+    local _urel="${dst#"$TARGET"/}" _udst="$dst"
+    # A migration's dry run has not moved the tree: read the old spelling, as the
+    # Phase 24b block below does, so the plan matches the real run.
+    if [[ "$MIGRATION_MODE" -eq 1 ]] && [[ "$DRY_RUN" -eq 1 ]] && [[ ! -e "$dst" && ! -L "$dst" ]]; then
+      local _uold; _uold="$(_ns_new_to_old "$_urel")"
+      [[ "$_uold" != "$_urel" ]] && [[ -e "$TARGET/$_uold" || -L "$TARGET/$_uold" ]] && _udst="$TARGET/$_uold"
+    fi
+    if [[ -z "${OLD_MANAGED_NEW[$_urel]+x}" ]] && [[ -e "$_udst" || -L "$_udst" ]] \
+       && ! cmp -s "$src" "$_udst" 2>/dev/null; then
+      if [[ "${ACCEPT_UPSTREAM[$_urel]:-0}" == "1" ]] && [[ -f "$_udst" && ! -L "$_udst" ]]; then
+        # Copied here: the Phase 24b block below would read the old install's copy, when
+        # its release ships this name, and keep the file it was just told to replace.
+        ACCEPT_UPSTREAM[$_urel]="applied"
+        note "↻ accept-upstream: $_urel (not managed by your last install; overwriting per --accept-upstream)"
+        do_or_say "copy: $(rel "$src") → $(rel "$dst")" cp "$src" "$dst"
+        record_managed_path "$dst"
+        return 0
+      else
+        # A link or a non-file is never copied over: cp writes through a link and into a
+        # directory. Like a hook, it is moved aside by hand.
+        local _take="use --accept-upstream $_urel to take Sysop's"
+        if [[ "$_urel" == sysop/scripts/hooks/* ]] || [[ -L "$_udst" || ! -f "$_udst" ]]; then
+          _take="move it aside and re-run to take Sysop's"
+          [[ "${ACCEPT_UPSTREAM[$_urel]:-0}" == "1" ]] && ACCEPT_UPSTREAM[$_urel]="applied"
+        fi
+        note "⚠ keep: $_urel (your last install did not manage it, and it differs from this update's copy, so it is yours and not updated; $_take)"
+        KEPT_UNLISTED+=("$_urel")
+        return 0
+      fi
+    fi
+  fi
+
   # Phase 24b: preserve consumer-modified managed paths (scoped to sysop/scripts/*
   # and sysop/scripts/hooks/*). Out-of-scope paths take the standard overwrite.
   # Short-circuits unless: --update mode, shadow tree available, scope filter
@@ -1224,13 +1314,59 @@ copy_file() {
         # MANAGED_PATHS so the lock stays accurate; numstat won't see this
         # path (working tree didn't change), so report_post_overwrite_deltas
         # emits a dedicated preserved-paths block above its numstat table.
-        # Whether upstream also moved the file is the three-way half: the old
-        # install's copy against this update's. A kept copy upstream changed
-        # lacks that change, and the skills this run refreshes may call it.
-        local _upstream="upstream unchanged since then"
-        if ! cmp -s "$_anc" "$src"; then
-          _upstream="upstream ALSO changed it since then, and your copy lacks that change"
+        # The three-way half compares this update's copy with the copy the
+        # consumer's edit was based on: the old install's, unless the lock
+        # recorded an earlier base. Comparing with the old install's alone
+        # read a move back to the base, or an upstream revert, as a change.
+        # Which side holds the difference is not known, so the note says both.
+        if [[ "$_relp" == sysop/scripts/hooks/* ]]; then
+          # A hook is never offered upstream's copy: the skeleton would replace every
+          # check a populated hook holds. Its note reads the git-hooks/ directory instead.
+          _hooks_dir_state
+          local _hb="${HOOKS_DIR_BASE:-${HOOKS_BASE:-$OLD_COMMIT}}"
+          local _hstate="whether Sysop's git-hooks/ differs from ${_hb:0:12} could not be read"
+          [[ "$HOOKS_DIR_STATE" == same ]] && _hstate="Sysop's git-hooks/ unchanged from ${_hb:0:12}"
+          [[ "$HOOKS_DIR_STATE" == differs ]] && _hstate="Sysop's git-hooks/ differs from ${_hb:0:12}"
+          note "⚠ preserved: $_relp (consumer-modified since ${OLD_COMMIT:0:12}; $_hstate; a hook is yours to reconcile by hand)"
+          PRESERVED_HOOKS+=("$_relp")
+          PRESERVED_PATHS+=("$_relp")
+          record_managed_path "$dst"
+          return 0
+        fi
+        local _upstream="upstream unchanged since then" _bc="$OLD_COMMIT" _bb="" _sb="" _lag=0
+        if [[ -n "${KEPT_BASE_PREV[$_relp]+x}" ]] && [[ -z "${KEPT_BASE_PREV[$_relp]}" ]]; then
+          _lag=1   # recorded by an update that kept no base: carried as before
+        else
+          # Blob ids are hashed in the source repository, never in the directory the
+          # installer was started from: git hashes in its own object format, so a
+          # SHA-256 working directory gave the same bytes another id than the lock's.
+          local _had_base=0
+          if [[ -n "${KEPT_BASE_PREV[$_relp]:-}" ]]; then
+            _had_base=1
+            _bc="${KEPT_BASE_PREV[$_relp]%% *}"
+            _bb="${KEPT_BASE_PREV[$_relp]##* }"
+          else
+            _bb="$(git -C "$REPO_ROOT" hash-object --no-filters -- "$_anc" 2>/dev/null)" || _bb=""
+          fi
+          _sb="$(git -C "$REPO_ROOT" hash-object --no-filters -- "$src" 2>/dev/null)" || _sb=""
+          if [[ -n "$_bb" ]] && [[ -n "$_sb" ]]; then
+            [[ "$_sb" != "$_bb" ]] && _lag=1
+            PRESERVED_BASE[$_relp]="$_bc $_bb"
+          elif (( _had_base )); then
+            # A recorded base this run cannot compare with: carry the entry and its base.
+            _lag=1
+            PRESERVED_BASE[$_relp]="$_bc $_bb"
+          elif ! cmp -s "$_anc" "$src"; then
+            _lag=1
+          fi
+        fi
+        if (( _lag )); then
+          _upstream="upstream's copy differs from the one your edit was based on"
+          [[ -n "${PRESERVED_BASE[$_relp]:-}" ]] && _upstream+=" (at ${_bc:0:12})"
+          _upstream+=", so yours may lack a change this release has, or hold one it lacks"
           PRESERVED_UPSTREAM_CHANGED[$_relp]="${src#"$REPO_ROOT"/}"
+        elif ! cmp -s "$_anc" "$src"; then
+          _upstream="upstream's copy is back to the one your edit was based on (at ${_bc:0:12})"
         fi
         note "⚠ preserved: $_relp (consumer-modified since ${OLD_COMMIT:0:12}; $_upstream; use --accept-upstream $_relp to overwrite)"
         PRESERVED_PATHS+=("$_relp")
@@ -1242,6 +1378,26 @@ copy_file() {
 
   do_or_say "copy: $(rel "$src") → $(rel "$dst")" cp "$src" "$dst"
   record_managed_path "$dst"
+}
+
+# Whether core/companion/git-hooks/ (examples/ included) differs between the old install (as
+# committed: HOOKS_BASE) and this update's copy, which is REPO_ROOT's working tree (under
+# --ref, the pinned worktree).
+# Read once per run; anything git cannot answer is "unknown", never "same".
+_hooks_dir_state() {
+  [[ -n "$HOOKS_DIR_STATE" ]] && return 0
+  HOOKS_DIR_STATE=unknown
+  local _old="" _rc=0
+  _old="$(git -C "$REPO_ROOT" rev-parse --verify --quiet "${HOOKS_BASE:-$OLD_COMMIT}^{commit}" 2>/dev/null)" || return 0
+  [[ -n "$_old" ]] || return 0
+  HOOKS_DIR_BASE="$_old"
+  git -C "$REPO_ROOT" diff --quiet --no-ext-diff --no-textconv "$_old" -- core/companion/git-hooks \
+    >/dev/null 2>&1 || _rc=$?
+  case "$_rc" in
+    0) HOOKS_DIR_STATE=same ;;
+    1) HOOKS_DIR_STATE=differs ;;
+  esac
+  return 0
 }
 
 # Display path relative to its enclosing root (REPO_ROOT for sources, TARGET for dests).
@@ -1544,6 +1700,44 @@ LOCKPY
   return 0
 }
 
+# `Q-765`: fill KEPT_BASE_PREV from the lock's `kept_behind_upstream` and `kept_base`, so
+# copy_file compares a kept copy with the base an earlier update recorded for it. A path the
+# lock lists with no well-formed base maps to "", which copy_file carries as before. An
+# unreadable lock was refused by lock_field; a malformed one records nothing here.
+load_kept_base_prev() {
+  local lock_path="$TARGET/$LOCK_REL" _p _c _b
+  [[ -f "$lock_path" ]] || return 0
+  while IFS=$'\t' read -r _p _c _b; do
+    [[ -n "$_p" ]] || continue
+    if [[ -n "$_c" ]] && [[ -n "$_b" ]]; then
+      KEPT_BASE_PREV[$_p]="$_c $_b"
+    else
+      KEPT_BASE_PREV[$_p]=""
+    fi
+  done < <(python3 - "$lock_path" <<'KEPTPY' 2>/dev/null || true
+import json, re, sys
+try:
+    with open(sys.argv[1]) as f:
+        data = json.load(f)
+except (OSError, ValueError, RecursionError):
+    raise SystemExit(0)
+if not isinstance(data, dict) or not isinstance(data.get("kept_behind_upstream"), list):
+    raise SystemExit(0)
+hexid = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+bases = data.get("kept_base") if isinstance(data.get("kept_base"), dict) else {}
+for p in data["kept_behind_upstream"]:
+    if not (isinstance(p, str) and p.startswith("sysop/scripts/") and p.isprintable()):
+        continue
+    b = bases.get(p)
+    c = blob = ""
+    if (isinstance(b, dict) and isinstance(b.get("commit"), str) and isinstance(b.get("blob"), str)
+            and hexid.fullmatch(b["commit"]) and hexid.fullmatch(b["blob"])):
+        c, blob = b["commit"], b["blob"]
+    print(f"{p}\t{c}\t{blob}")
+KEPTPY
+)
+}
+
 # Phase 306 (`Q-542`): read a top-level lock field as COMMITTED in the target's
 # HEAD, rather than as it stands in the working tree. Echoes empty — never fails
 # — on every state where there is no committed answer: an unborn HEAD, a target
@@ -1635,6 +1829,33 @@ write_lock_file() {
   local source_dirty_json="false"
   [[ "$SOURCE_DIRTY" -eq 1 ]] && source_dirty_json="true"
 
+  # `Q-765`: the scripts this run kept for the consumer's edits while upstream's copy
+  # differs from the one the edit was based on, with each one's base where it is known,
+  # and how a previous record carries forward (below).
+  local kept_nl="" kept_base_nl="" kept_carry="none" _kp
+  if (( ${#PRESERVED_UPSTREAM_CHANGED[@]} > 0 )); then
+    for _kp in "${!PRESERVED_UPSTREAM_CHANGED[@]}"; do
+      kept_nl+="$_kp"$'\n'
+      if [[ -n "${PRESERVED_BASE[$_kp]:-}" ]]; then
+        kept_base_nl+="$_kp ${PRESERVED_BASE[$_kp]}"$'\n'
+      fi
+    done
+  fi
+  # A file kept because the old lock did not list it differs from this release's copy, which
+  # the skills expect, so `begin` names it too. It has no base, and managed_paths still
+  # leaves it out (the writer below drops hook templates).
+  for _kp in ${KEPT_UNLISTED[@]+"${KEPT_UNLISTED[@]}"}; do
+    kept_nl+="$_kp"$'\n'
+  done
+  if [[ "$ADOPT_MODE" -eq 1 ]]; then
+    kept_carry="adopt"
+  elif [[ "$UPDATE_MODE" -eq 1 ]]; then
+    kept_carry="update"
+  fi
+
+  SYSOP_KEPT_NEW="$kept_nl" \
+  SYSOP_KEPT_BASE="$kept_base_nl" \
+  SYSOP_KEPT_CARRY="$kept_carry" \
   SYSOP_SOURCE_DIRTY="$source_dirty_json" \
   SYSOP_CODEX_LINKS="$codex_links_json" \
   SYSOP_CODEX_LIFECYCLE="$CODEX_LIFECYCLE" \
@@ -1756,6 +1977,52 @@ except OSError as exc:
             lock_path, exc
         )
     )
+
+# `Q-765`: `kept_behind_upstream` lists the scripts an update kept for the consumer's edits
+# while upstream's copy differs from the one the edit was based on, so `/review-close`'s
+# `begin` can name each; `kept_base` maps each to that base, as the commit it came from and
+# its git blob id. The installer decides every entry an `--update` keeps, against the base
+# this lock records or else the old install's copy, so a move back to the base or an
+# upstream revert clears it. An entry with no recorded base carries forward while
+# `--update` still keeps the path, as it did before bases were recorded. `--adopt`, which
+# copies nothing, carries each entry and its base while the path is still managed and on
+# disk. Taking upstream's copy, a copy that now matches it, or a plain install (which
+# overwrites) clears it. Written only when it holds a path, so a lock with nothing kept is
+# byte-for-byte what it was (Phase 148).
+import re as _re
+_carry = os.environ.get("SYSOP_KEPT_CARRY", "none")
+_kept = set(p for p in os.environ.get("SYSOP_KEPT_NEW", "").splitlines() if p)
+_base = {}
+for _ln in os.environ.get("SYSOP_KEPT_BASE", "").splitlines():
+    _parts = _ln.rsplit(" ", 2)
+    if len(_parts) == 3:
+        _base[_parts[0]] = {"commit": _parts[1], "blob": _parts[2]}
+_HEX = _re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
+_prev_kept = prev.get("kept_behind_upstream") if isinstance(prev, dict) else None
+_prev_base = prev.get("kept_base") if isinstance(prev, dict) else None
+for _k in _prev_kept if isinstance(_prev_kept, list) else []:
+    if not isinstance(_k, str):
+        continue
+    if _carry == "adopt" and _k in managed and os.path.isfile(
+            os.path.join(os.path.dirname(os.path.dirname(lock_path)), _k)):
+        _kept.add(_k)
+        _b = _prev_base.get(_k) if isinstance(_prev_base, dict) else None
+        if (isinstance(_b, dict) and isinstance(_b.get("commit"), str)
+                and isinstance(_b.get("blob"), str) and _HEX.fullmatch(_b["commit"])
+                and _HEX.fullmatch(_b["blob"])):
+            _base[_k] = {"commit": _b["commit"], "blob": _b["blob"]}
+# Hook templates are kept too, but no skill passes them anything: git runs the armed copy.
+_kept = sorted(p for p in _kept
+               if p.startswith("sysop/scripts/") and not p.startswith("sysop/scripts/hooks/"))
+_base = {p: _base[p] for p in _kept if p in _base
+         and _HEX.fullmatch(_base[p]["commit"]) and _HEX.fullmatch(_base[p]["blob"])}
+if _kept:
+    data = {
+        **{k: v for k, v in data.items() if k != "managed_paths"},
+        "kept_behind_upstream": _kept,
+        **({"kept_base": _base} if _base else {}),
+        "managed_paths": managed,
+    }
 
 if isinstance(prev, dict):
     prev_installed = prev.get("installed_at")
@@ -2029,12 +2296,14 @@ detect_committed_divergence() {
       fi
     fi
 
-    # Count lines unique to each side via `diff`.
+    # Count lines unique to each side via `diff`. `$(…)` strips each side's trailing newline,
+    # so a non-empty side is printed with one: without it a one-line append counted as +2 / -1,
+    # and an empty side gets none, or it would count as a line.
     # `diff` exit code: 0 = no diff, 1 = differ, 2 = error. We've already
     # established they differ, so just count.
-    added=$(diff <(printf '%s' "$shadow_content") <(printf '%s' "$consumer_content") \
+    added=$(diff <(printf '%s' "${shadow_content:+$shadow_content$'\n'}") <(printf '%s' "${consumer_content:+$consumer_content$'\n'}") \
               | grep -c '^>' 2>/dev/null || true)
-    removed=$(diff <(printf '%s' "$shadow_content") <(printf '%s' "$consumer_content") \
+    removed=$(diff <(printf '%s' "${shadow_content:+$shadow_content$'\n'}") <(printf '%s' "${consumer_content:+$consumer_content$'\n'}") \
                 | grep -c '^<' 2>/dev/null || true)
     DIVERGED_PATHS+=("$mp"$'\t'"${added:-0}"$'\t'"${removed:-0}")
   done
@@ -2207,7 +2476,7 @@ report_pre_overwrite_divergence() {
   say "  These files contain committed content that differs from Sysop's"
   say "  prior install. The overwrite below will replace them, and consumer-added"
   say "  content will be lost unless re-applied AFTER --update completes, except in"
-  say "  the sysop/scripts/ files it keeps: the preserved-paths block below names those."
+  say "  the sysop/scripts/ files it keeps: the preserved and kept-as-yours blocks below name those."
   say ""
   local entry mp added removed
   for entry in "${DIVERGED_PATHS[@]}"; do
@@ -2236,34 +2505,93 @@ report_post_overwrite_deltas() {
     say ""
     local pp
     for pp in "${PRESERVED_PATHS[@]}"; do
-      if [[ -n "${PRESERVED_UPSTREAM_CHANGED[$pp]:-}" ]]; then
-        printf '  ↻  %s   (consumer-modified; UPSTREAM CHANGED it too; --accept-upstream to overwrite)\n' "$pp"
+      if [[ "$pp" == sysop/scripts/hooks/* ]]; then
+        case "$HOOKS_DIR_STATE" in
+          same)    printf '  ↻  %s   (consumer-modified hook; Sysop'"'"'s git-hooks/ unchanged)\n' "$pp" ;;
+          differs) printf '  ↻  %s   (consumer-modified hook; Sysop'"'"'s git-hooks/ CHANGED; merge by hand)\n' "$pp" ;;
+          *)       printf '  ↻  %s   (consumer-modified hook; git-hooks/ change unread; merge by hand)\n' "$pp" ;;
+        esac
+      elif [[ -n "${PRESERVED_UPSTREAM_CHANGED[$pp]:-}" ]]; then
+        printf '  ↻  %s   (consumer-modified; UPSTREAM DIFFERS from its base; --accept-upstream to overwrite)\n' "$pp"
       else
-        printf '  ↻  %s   (consumer-modified; upstream unchanged; --accept-upstream to overwrite)\n' "$pp"
+        printf '  ↻  %s   (consumer-modified; upstream unchanged from its base; --accept-upstream to overwrite)\n' "$pp"
       fi
     done
     say ""
     say "  preserved: ${#PRESERVED_PATHS[@]} managed path(s) preserved due to consumer modification."
-    say "  Re-run with --accept-upstream <relpath> (repeatable) or --accept-upstream-list <file> to override."
+    if (( ${#PRESERVED_PATHS[@]} > ${#PRESERVED_HOOKS[@]} )); then
+      say "  Re-run with --accept-upstream <relpath> (repeatable) or --accept-upstream-list <file> to override."
+      (( ${#PRESERVED_HOOKS[@]} > 0 )) && say "  Not for a hook: the update refuses --accept-upstream for one."
+    fi
     if (( ${#PRESERVED_UPSTREAM_CHANGED[@]} > 0 )); then
       say ""
-      say "  ⚠ upstream changed ${#PRESERVED_UPSTREAM_CHANGED[@]} of them since ${OLD_COMMIT:0:12}. Each kept copy lacks"
-      say "    upstream's change, and the skills this update refreshed may rely on it. Read the"
-      say "    change, then take it (--accept-upstream, re-applying your edit if it is still"
-      say "    needed) or merge it by hand:"
+      say "  ⚠ upstream's copy of ${#PRESERVED_UPSTREAM_CHANGED[@]} of them differs from the one your edit was based on."
+      say "    Each kept copy may lack a change this release has, or hold one it lacks (after a"
+      say "    move back), and the skills this update refreshed may rely on the difference. Read"
+      say "    it, then take upstream's copy (--accept-upstream, re-applying your edit if it is"
+      say "    still needed) or merge it by hand:"
       # Under --ref, REPO_ROOT is a temporary worktree the EXIT trap removes, so
       # name the clone and the pinned commit; otherwise the source's working tree
       # is what was installed, and a one-sided diff reads exactly that.
-      local _diff_root="$REPO_ROOT" _diff_to=""
+      local _diff_root="$REPO_ROOT" _diff_to="" _diff_from
       if [[ -n "$REF_WORKTREE" ]] && [[ -n "$SYSOP_SRC_CLONE" ]] && [[ -n "$REF_COMMIT" ]]; then
         _diff_root="$SYSOP_SRC_CLONE"
         _diff_to="${REF_COMMIT:0:12} "
       fi
       for pp in "${PRESERVED_PATHS[@]}"; do
         [[ -n "${PRESERVED_UPSTREAM_CHANGED[$pp]:-}" ]] || continue
-        printf '      git -C %q diff %s %s-- %q\n' "$_diff_root" "${OLD_COMMIT:0:12}" "$_diff_to" "${PRESERVED_UPSTREAM_CHANGED[$pp]}"
+        # From the entry's base commit, which is the old install's unless the lock
+        # recorded an earlier one.
+        _diff_from="${PRESERVED_BASE[$pp]:-$OLD_COMMIT}"
+        _diff_from="${_diff_from%% *}"   # the commit alone: a short one would carry the blob
+        printf '      git -C %q diff %s %s-- %q\n' "$_diff_root" "${_diff_from:0:12}" "$_diff_to" "${PRESERVED_UPSTREAM_CHANGED[$pp]}"
       done
+      say "    The lock records each kept script (not a hook template) under kept_behind_upstream,"
+      say "    and /review-close names it with a KEPT: line when a close begins, until upstream's"
+      say "    copy is taken or an update returns to the copy your edit was based on."
     fi
+    if (( ${#PRESERVED_HOOKS[@]} > 0 )) && [[ "$HOOKS_DIR_STATE" != same ]]; then
+      say ""
+      if [[ "$HOOKS_DIR_STATE" == differs ]]; then
+        say "  ⚠ Sysop's git hooks differ between your last install and this update, and ${#PRESERVED_HOOKS[@]} hook(s)"
+        say "    you edited are kept."
+      else
+        say "  ⚠ ${#PRESERVED_HOOKS[@]} hook(s) you edited are kept, and whether Sysop's git hooks differ"
+        say "    between your last install and this update could not be read."
+      fi
+      say "    A populated hook descends from core/companion/git-hooks/, its examples/ included,"
+      say "    which the installer does not copy. Read the difference and merge by hand what your"
+      say "    hook should have (after --ref to an older release, it shows what that release lacks):"
+      local _hdiff_root="$REPO_ROOT" _hdiff_to=""
+      if [[ -n "$REF_WORKTREE" ]] && [[ -n "$SYSOP_SRC_CLONE" ]] && [[ -n "$REF_COMMIT" ]]; then
+        _hdiff_root="$SYSOP_SRC_CLONE"
+        _hdiff_to="${REF_COMMIT:0:12} "
+      fi
+      local _hdiff_from="${HOOKS_DIR_BASE:-${HOOKS_BASE:-$OLD_COMMIT}}"
+      printf '      git -C %q diff %s %s-- %q\n' "$_hdiff_root" "${_hdiff_from:0:12}" "$_hdiff_to" "core/companion/git-hooks"
+      say "    Once this update is committed, the next one compares with this release."
+    fi
+  fi
+
+  # The sysop/scripts files this update kept as the consumer's, out of managed_paths. Neither is
+  # in numstat (neither changed), and a skill that runs one runs the consumer's copy.
+  if (( ${#KEPT_UNLISTED[@]} + ${#KEPT_UNSHIPPED[@]} > 0 )); then
+    hdr "kept as yours, no longer managed"
+    say ""
+    local kp
+    for kp in ${KEPT_UNSHIPPED[@]+"${KEPT_UNSHIPPED[@]}"}; do
+      printf '  ⊘  %s   (edited; this update does not install it; git rm it if you do not want it)\n' "$kp"
+    done
+    for kp in ${KEPT_UNLISTED[@]+"${KEPT_UNLISTED[@]}"}; do
+      if [[ "$kp" == sysop/scripts/hooks/* ]]; then
+        printf '  ⊘  %s   (not in your last install; differs from this update'"'"'s copy; move it aside to take Sysop'"'"'s)\n' "$kp"
+      else
+        printf '  ⊘  %s   (not in your last install; differs from this update'"'"'s copy; --accept-upstream to take Sysop'"'"'s)\n' "$kp"
+      fi
+    done
+    say ""
+    say "  managed_paths does not list these, so no update changes them, and a skill that runs one"
+    say "  runs yours. /review-close names a kept script (not a hook) at each close."
   fi
 
   # Phase 24b stale --accept-upstream surfacing. Each ACCEPT_UPSTREAM entry
@@ -2279,7 +2607,15 @@ report_post_overwrite_deltas() {
   if (( ${#_stale[@]} > 0 )); then
     hdr "stale --accept-upstream entries (Phase 24b)"
     for _ap_key in "${_stale[@]}"; do
-      note "accept-upstream: $_ap_key not in preserved set; ignored"
+      local _ku _kept_hit=0
+      for _ku in ${KEPT_UNSHIPPED[@]+"${KEPT_UNSHIPPED[@]}"}; do
+        [[ "$(_ns_old_to_new "$_ku")" == "$(_ns_old_to_new "${_ap_key#./}")" ]] && { _kept_hit=1; break; }
+      done
+      if (( _kept_hit )); then
+        note "accept-upstream: $_ap_key is not in this update, so there is no copy to take; it stays as yours (git rm it to remove it)"
+      else
+        note "accept-upstream: $_ap_key not in preserved set; ignored"
+      fi
     done
   fi
 
@@ -4628,6 +4964,10 @@ LOOP_ALLOW = {
     # Phase 386: Step 5f of both loop review skills runs this script, which was a heredoc over
     # the ~10,000-character limit `dontAsk` denies (`Q-665`). It ships in both modes.
     "Bash(python3 sysop/scripts/round_receipt.py:*)",
+    # Phase 526 (`Q-804`): both review skills run `git_check.py nothing-staged "tasks/index.yml"`
+    # before each of their commits, which are plain `git commit`s in the shared checkout. Loop
+    # mode has no claims, but a full install's skills are the same text.
+    "Bash(python3 sysop/scripts/git_check.py:*)",
     "Bash(python3 -c:*)",
     "Bash(python3 -:*)",
     # The give-back skills' auth gate. `gh` is NOT in Claude Code's built-in
@@ -4844,7 +5184,7 @@ install_permissions() {
     # would violate the dry-run contract, and the copy note would render the
     # raw /tmp path).
     if [[ "$DRY_RUN" -eq 1 ]]; then
-      note "would write $(rel "$dst") (loop allow-subset: 33 rules, no hooks)"
+      note "would write $(rel "$dst") (loop allow-subset: 34 rules, no hooks)"
       record_managed_path "$dst"
       record "permissions: would write $(rel "$dst") (loop allow-subset)"
       return 0
@@ -6388,8 +6728,9 @@ _ns_precompute_and_derive() {
   # it the dry-run probe's entries survive and the REAL pipeline appends a second
   # copy, so the whole summary block prints twice (adversarial review Finding).
   local -a _saved_plan=("${PLAN_SUMMARY[@]}")
-  DRY_RUN=1; DIVERGENCE_SHADOW=""; MANAGED_PATHS=(); KNOWN_DIRS=()
+  DRY_RUN=1; DIVERGENCE_SHADOW=""; MANAGED_PATHS=(); KNOWN_DIRS=(); NS_PROBE=1
   run_install_pipeline >/dev/null 2>&1 || true
+  NS_PROBE=0
   local -a _new=("${MANAGED_PATHS[@]}")
   # Restore everything the probe touched.
   DRY_RUN="$_saved_dry"; DIVERGENCE_SHADOW="$_saved_shadow"
@@ -6457,6 +6798,32 @@ _ns_remap_diverged_paths() {
     IFS=$'\t' read -r mp added removed <<< "${DIVERGED_PATHS[$i]}"
     DIVERGED_PATHS[$i]="$(_ns_old_to_new "$mp")"$'\t'"$added"$'\t'"$removed"
   done
+}
+
+# --accept-upstream never takes a hook template. An edited hook is the consumer's own: a
+# populated hook descends from core/companion/git-hooks/examples/, and the skeleton this
+# flag would copy over it holds none of its checks. Stops the run before any write.
+refuse_accept_upstream_hooks() {
+  (( ${#ACCEPT_UPSTREAM[@]} == 0 )) && return 0
+  local k nk
+  local -a hits=()
+  for k in "${!ACCEPT_UPSTREAM[@]}"; do
+    nk="${k#./}"
+    [[ "$MIGRATION_MODE" -eq 1 ]] && nk="$(_ns_old_to_new "$nk")"
+    [[ "$nk" == sysop/scripts/hooks/* ]] && hits+=("$k")
+  done
+  (( ${#hits[@]} == 0 )) && return 0
+  for k in "${hits[@]}"; do
+    err "--accept-upstream does not take a hook template: $k"
+  done
+  err "  An edited hook is your own: a populated hook descends from Sysop's"
+  err "  core/companion/git-hooks/examples/, and the skeleton this would copy over it holds"
+  err "  none of your checks. Take upstream's changes by hand: run --update without this"
+  err "  path. It keeps your hook and, in the update that brings a change to Sysop's hooks,"
+  err "  prints the git-hooks/ diff to merge into it; to read it again later, run"
+  err "    git -C ${SYSOP_SRC_CLONE:-$REPO_ROOT} diff <an earlier sysop_commit> -- core/companion/git-hooks"
+  err "  Nothing was changed."
+  exit 2
 }
 
 # Finding 2: normalize --accept-upstream keys from the OLD (flat scripts/) spelling
@@ -6861,7 +7228,7 @@ _ns_migration_report() {
     say ""
     say "  ⚠ Each preserved script still carries the OLD self-location idiom at its new"
     say "    path (shell \${REPO_ROOT}/scripts or Python parent.parent). Reconcile those"
-    say "    against upstream (--accept-upstream <path>) or hand-patch the anchor."
+    say "    against upstream (--accept-upstream <path>; a hook by hand) or hand-patch the anchor."
   fi
 
   _ns_scan_stale_refs
@@ -7404,6 +7771,9 @@ main() {
     while IFS= read -r line; do
       [[ -n "$line" ]] && old_managed+=("$line")
     done < <(lock_field managed_paths)
+    for line in ${old_managed[@]+"${old_managed[@]}"}; do
+      OLD_MANAGED_NEW["$(_ns_old_to_new "$line")"]=1
+    done
     # If --packs not given, take packs from the lock so the re-install matches
     # the consumer's prior pack selection.
     if [[ -z "$PACKS_ARG" ]]; then
@@ -7527,6 +7897,10 @@ main() {
     fi
   fi
 
+  # Needs MIGRATION_MODE (an old flat scripts/hooks/ key names a hook only in a migration)
+  # and runs before the first write: the namespace move, the snapshot and the copy follow.
+  refuse_accept_upstream_hooks
+
   # Phase 133: detect the runtime-dir consolidation. Fires on --update AND on
   # a plain re-install over an existing install (lock present — the T7 guard
   # deliberately lets that path through, and it installs post-133 writers, so
@@ -7642,6 +8016,8 @@ main() {
       note "anchoring the snapshot to ${_committed_anchor:0:12} — the last committed state."
       note "the snapshot therefore holds a MIX: already-overwritten files with the older lock."
     fi
+    # A kept hook is read from the same last committed state (`_hooks_dir_state`).
+    HOOKS_BASE="$snapshot_anchor"
     if (( ${#snap_candidates[@]} > 0 )); then
       snapshot_hash="$(snapshot_managed_paths "$snapshot_anchor" "$superseded" "${snap_candidates[@]}")"
     fi
@@ -7670,6 +8046,7 @@ main() {
   # would-be preservation decisions before commitment.
   DIVERGED_PATHS=()
   OLD_COMMIT="$old_commit"   # exposed to copy_file's preservation warn line
+  [[ "$UPDATE_MODE" -eq 1 ]] && load_kept_base_prev
   if [[ "$UPDATE_MODE" -eq 1 ]] && [[ "$FORCE" -eq 0 ]]; then
     hdr "pre-overwrite divergence check"
     DIVERGENCE_SHADOW="$(mktemp -d)"
@@ -7685,6 +8062,13 @@ main() {
         divergence_packs_csv="$divergence_packs_csv,$p"
       fi
     done
+    # The old lock's packs too: the old install had them, so a script of a pack this update
+    # drops has its old copy here, and the sweep can tell an edited one from an untouched one.
+    while IFS= read -r p; do
+      [[ -n "$p" ]] || continue
+      [[ ",$divergence_packs_csv," == *",$p,"* ]] && continue
+      divergence_packs_csv="${divergence_packs_csv:+$divergence_packs_csv,}$p"
+    done < <(lock_field packs)
     if reconstruct_old_install "$old_commit" "$DIVERGENCE_SHADOW" "$divergence_packs_csv"; then
       # Phase 128 (adversarial review Finding 3): in migration mode the lock's
       # managed_paths may be NEW-spelled (adopt-bridge) while the consumer's HEAD
@@ -7756,12 +8140,15 @@ main() {
       # compute per-file ancestors for the in-scope preservation set AND the
       # working tree carries dirty managed paths (snapshot_hash set). Phase 8's
       # "warn and proceed" was the failure mode that motivated ISSUE-0024/0025 —
-      # silent loss of customizations the consumer thought were safe. The escape
-      # hatches are explicit: --force, per-file --accept-upstream, or fetching
-      # the missing commit (by SHA) and retrying.
+      # silent loss of customizations the consumer thought were safe. The snapshot
+      # above has already committed the dirty paths (outside --dry-run), so this stop
+      # holds for one run: a re-run finds a clean tree and takes the fallback above,
+      # and the edits stay in the snapshot commit. Option 3 says so. The other hatches:
+      # --force, or fetching the missing commit (by SHA) and retrying.
+      # --accept-upstream changes nothing here, so it is not offered.
       err "Phase 24b requires a recoverable ancestor for sysop/scripts/* and sysop/scripts/hooks/* preservation."
       err "  reconstruct_old_install failed — see note: line above for the specific cause,"
-      err "  and there are dirty managed paths in the working tree to preserve."
+      err "  and there were uncommitted edits to managed paths to preserve."
       err ""
       err "  Options:"
       err "    1. git -C ${SYSOP_SRC_CLONE:-$REPO_ROOT} fetch origin $old_commit && bash sysop/scripts/sysop-update.sh"
@@ -7770,8 +8157,16 @@ main() {
       err "        the host still serves the orphaned object. If it can't be fetched, use 2 or 3.)"
       err "    2. bash sysop/scripts/sysop-update.sh --force"
       err "       (skip preservation; overwrite all managed paths)"
-      err "    3. bash sysop/scripts/sysop-update.sh --accept-upstream <relpath> [--accept-upstream ...]"
-      err "       (acceptance-list per script; non-listed in-scope paths will still abort)"
+      if [[ "$snapshot_hash" == DRY-RUN-SNAPSHOT-HASH ]]; then
+        err "    3. commit your edits to the managed paths, then bash sysop/scripts/sysop-update.sh"
+        err "       (with nothing uncommitted the update proceeds and overwrites in-scope files;"
+        err "        your edits stay in git history)"
+      else
+        err "    3. bash sysop/scripts/sysop-update.sh again: this run committed your edits as the"
+        err "       pre-update snapshot ${snapshot_hash:0:12}, so the tree is now clean and a re-run"
+        err "       proceeds and overwrites in-scope files; restore your edits from that commit"
+      fi
+      err "    (--accept-upstream changes nothing at this check.)"
       err ""
       err "  See WORKFLOW.md § 8.2c for the full preservation contract."
       exit 1
@@ -7930,14 +8325,25 @@ main() {
           else
             note "⚠ keep: $ondisk (no longer Sysop's link — yours to remove)"
           fi
+        elif ! { [[ "$DOWNGRADE" -eq 1 ]] && _loop_excludes "$(basename "$norm")" "$LOOP_EXCLUDE_SCRIPTS"; } \
+             && _dropped_copy_is_edited "$ondisk" "$norm"; then
+          # An edited copy this update does not install stays as the consumer's, out of
+          # the lock. A full → loop downgrade removes a lifecycle script with the rest (its
+          # note says an edited one goes too); any other script is kept as on any update.
+          KEPT_UNSHIPPED+=("$ondisk")
         else
           to_remove+=("$ondisk")
         fi
       fi
     done
     NS_SWEPT_COUNT=${#to_remove[@]}
-    if (( ${#to_remove[@]} > 0 )); then
+    if (( ${#to_remove[@]} + ${#KEPT_UNSHIPPED[@]} > 0 )); then
       hdr "obsolete files"
+      for d in ${KEPT_UNSHIPPED[@]+"${KEPT_UNSHIPPED[@]}"}; do
+        note "⚠ keep: $d (consumer-modified since ${OLD_COMMIT:0:12}, and this update does not install it, so it is yours and no longer managed; git rm it if you do not want it)"
+      done
+    fi
+    if (( ${#to_remove[@]} > 0 )); then
       if [[ "$DOWNGRADE" -eq 1 ]]; then
         note "full → loop: these are the lifecycle paths. One you edited goes too; the"
         note "  committed copy stays in git history (git show HEAD:./<path>)."

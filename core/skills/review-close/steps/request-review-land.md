@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" request-review-land 556c2d4b04a914bb "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" request-review-land eb84e22f5b45b4b6 "<skill directory>"
 ```
 
 It prints `LOADED: request-review-land`. **Exit 2**: stop and show its stderr.
@@ -128,7 +128,7 @@ No human is present. Never use `AskUserQuestion` and never relay a `!` command: 
 1. **Check, and turn on auto-merge**, after bringing in the default branch's tip:
 
    ```bash
-   git fetch origin "<default branch>"
+   git fetch origin "refs/heads/<default branch>"
    python3 sysop/scripts/close_run.py land-check "<run-id>" "<default branch>" --unattended "<name>"
    ```
 

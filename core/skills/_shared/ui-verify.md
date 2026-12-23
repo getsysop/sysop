@@ -20,12 +20,12 @@ bash sysop/scripts/default_branch.sh
 
 Then run:
 ```bash
-git diff --name-only "$(git merge-base <default branch> HEAD)" -- frontend/
+git diff --name-only "$(git merge-base refs/heads/<default branch> HEAD)" -- frontend/
 ```
 
 This covers both committed and uncommitted changes relative to the point this
 branch was cut. **Diff against the merge-base, not the branch tip**
-(internal tracker #241): a bare `git diff --name-only <default branch>` compares that
+(internal tracker #241): a plain `git diff --name-only refs/heads/<default branch>` compares that
 branch's *tip* to the
 working tree, so frontend files it gained after this branch was cut are reported as this
 branch's changes and drive a browser verification of work it never did. Three

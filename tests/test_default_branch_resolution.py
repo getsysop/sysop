@@ -727,7 +727,7 @@ class TestBatchWorkOnMaster:
         base = _git(repo, "merge-base", "review/batch-1", "master").stdout.strip()
         assert base == _git(repo, "rev-parse", "master").stdout.strip()
         lock = (repo / "sysop/runtime/locks/BATCH-1.lock").read_text()
-        assert "git diff --name-only master...HEAD" in lock, lock
+        assert "git diff --name-only refs/heads/master...HEAD" in lock, lock
 
     def test_release_on_a_master_repo_reverts(self, tmp_path):
         repo = _repo(tmp_path / "repo", "master")

@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _install_commit import commit_all  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_SH = REPO_ROOT / "install.sh"
@@ -99,8 +100,8 @@ def _install_ok(target, *extra, **kw):
 
 
 def _commit_all(target, msg="install"):
-    _git(target, "add", "-A")
-    _git(target, "commit", "-qm", msg, check=False)
+    """Commit what the install wrote, or nothing when nothing is staged (`tests/_install_commit.py`)."""
+    commit_all(target, msg)
 
 
 def _lock(target):

@@ -162,7 +162,7 @@ def _prepare_validator_repo(repo: Path) -> None:
 def _run_fragment(repo: Path) -> subprocess.CompletedProcess:
     driver = repo / "driver.sh"
     driver.write_text(
-        "STAGED=$(git diff --cached --name-only --diff-filter=ACM)\n"
+        "STAGED=$(git diff --cached --name-only --diff-filter=ACMR)\n"
         'block() { echo "BLOCKED: $1"; }\n'
         f"source '{HOOKS / 'examples' / 'pre-commit-tasks-validate.example'}'\n",
         encoding="utf-8",
@@ -185,6 +185,14 @@ def test_tasks_validate_rejects_the_staged_breakage_the_worktree_hides(repo):
         "the staged breakage passed because the validator read the (fixed) working "
         f"tree — the exact false green Q-020 filed:\n{r.stdout}\n{r.stderr}"
     )
+    assert "Validating git's staged tasks/ tree" in r.stdout, (
+        f"a --quiet failure lost the header that says whose paths the findings name:\n{r.stdout}"
+    )
+    head = next(l for l in r.stdout.splitlines() if l.startswith("Validating git's staged"))
+    export = head.split("exported to ", 1)[1].strip()
+    assert f"] {export}/index.yml:" in r.stdout, (
+        f"the header names a different path from the findings (macOS /var vs /private/var):\n{r.stdout}"
+    )
 
 
 def test_tasks_validate_passes_a_clean_stage_under_a_broken_worktree(repo):
@@ -197,6 +205,9 @@ def test_tasks_validate_passes_a_clean_stage_under_a_broken_worktree(repo):
     r = _run_fragment(repo)
     assert "BLOCKED:" not in r.stdout, (
         f"false block on a clean staged tree:\n{r.stdout}\n{r.stderr}"
+    )
+    assert r.stdout == "", (
+        f"a passing --quiet --staged run printed output on every tasks/ commit:\n{r.stdout}"
     )
 
 
@@ -229,7 +240,8 @@ def test_tasks_validate_export_carries_the_real_lock_state(repo):
     back BESIDE a /tmp export (its docstring names the tmpdir caller as the fallback
     case), so before the fix a staged in_progress task — the workflow's NORMAL state,
     e.g. the claim status-flip commit — read lock-missing and blocked every commit.
-    The fragment now copies the main root's locks into the export."""
+    The fragment's `--staged` run links the main root's locks beside the export (it
+    copied them until Phase 527)."""
     _prepare_validator_repo(repo)
     idx = repo / "tasks" / "index.yml"
     idx.write_text(_VALID_INDEX.replace("status: open", "status: in_progress"), encoding="utf-8")
@@ -309,7 +321,8 @@ def test_skeleton_template_hits_lines_grep_the_index():  # HK-2
 
 
 def test_tasks_validate_exports_the_whole_staged_tree_not_the_delta(repo):  # HK-3
-    """`git ls-files -- tasks/` exports the full staged tasks/ tree. The round swapped
+    """`--staged` exports the full staged tasks/ tree (the fragment's own
+    `git ls-files -- tasks/` did until Phase 527). The round swapped
     it for the staged DELTA (`git diff --cached --name-only`) and the all-fresh fixture
     could not tell: validation needs files the current commit does not touch. Here a
     body file is committed history, and only index.yml is in the delta — a delta
@@ -371,3 +384,176 @@ def test_model_pins_example_keeps_its_staged_export():  # HK-4
             f"pre-commit-model-pins.example lost {why} — the working-tree read is "
             f"back (round HK-4): missing {needle!r}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Q-805 — the fragment runs `validate_tasks.py --staged`, one export rule shared
+# ---------------------------------------------------------------------------
+
+
+def test_tasks_validate_follows_a_symlinked_index(repo):
+    """`Q-805`: the fragment exported the staged `tasks/` tree alone, so a symlinked
+    `tasks/index.yml` (a layout `claim_task.sh` supports) exported as a link that dangled,
+    and every tasks/ commit in such a repo was blocked. `--staged` exports the link's
+    staged in-repo target beside it."""
+    _prepare_validator_repo(repo)
+    (repo / "data").mkdir()
+    (repo / "data" / "index.yml").write_text(_VALID_INDEX, encoding="utf-8")
+    os.symlink("../data/index.yml", repo / "tasks" / "index.yml")
+    _git(repo, "add", "tasks/", "data/")
+
+    r = _run_fragment(repo)
+    assert "BLOCKED:" not in r.stdout, (
+        f"a symlinked index's valid staged target was blocked (Q-805):\n{r.stdout}\n{r.stderr}"
+    )
+
+
+def test_tasks_validate_still_blocks_a_symlinked_index_with_a_broken_target(repo):
+    """The control: following the link must validate the target's STAGED blob, so a
+    broken target staged under a fixed disk copy still blocks."""
+    _prepare_validator_repo(repo)
+    (repo / "data").mkdir()
+    target = repo / "data" / "index.yml"
+    target.write_text(_BROKEN_INDEX, encoding="utf-8")
+    os.symlink("../data/index.yml", repo / "tasks" / "index.yml")
+    _git(repo, "add", "tasks/", "data/")
+    target.write_text(_VALID_INDEX, encoding="utf-8")  # fixed on disk, NOT re-staged
+
+    r = _run_fragment(repo)
+    assert "BLOCKED:" in r.stdout, (
+        f"a symlinked index's broken staged target passed:\n{r.stdout}\n{r.stderr}"
+    )
+
+
+def _install_real_hook(repo: Path) -> None:
+    """Arm the fragment as the repo's real pre-commit hook, so git itself runs it with
+    the environment it gives a hook (a `git commit -a` or `git commit <path>` points
+    GIT_INDEX_FILE at a temporary index)."""
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text(
+        "#!/usr/bin/env bash\n"
+        "STAGED=$(git diff --cached --name-only --diff-filter=ACMR)\n"
+        "RC=0\n"
+        'block() { echo "BLOCKED: $1"; RC=1; }\n'
+        f"source '{HOOKS / 'examples' / 'pre-commit-tasks-validate.example'}'\n"
+        'exit "$RC"\n',
+        encoding="utf-8",
+    )
+    hook.chmod(0o755)
+
+
+@pytest.mark.parametrize("how", [["-a"], ["--", "tasks/index.yml"]])
+def test_tasks_validate_reads_the_index_git_commit_builds(repo, how):
+    """Run by git: `commit -a` and `commit <path>` commit a temporary index, not
+    `.git/index`. A broken index.yml on disk, clean in `.git/index`, is what such a commit
+    carries, so the hook must block it, and must commit a clean one."""
+    _prepare_validator_repo(repo)
+    idx = repo / "tasks" / "index.yml"
+    idx.write_text(_VALID_INDEX, encoding="utf-8")
+    _git(repo, "add", "tasks/")
+    _git(repo, "commit", "-qm", "seed", "--no-verify")
+    _install_real_hook(repo)
+    idx.write_text(_BROKEN_INDEX, encoding="utf-8")
+
+    bad = subprocess.run(["git", "commit", "-qm", "x", *how], cwd=str(repo),
+                         capture_output=True, text=True, env=_clean_env())
+    assert bad.returncode != 0 and "BLOCKED:" in bad.stdout + bad.stderr, (
+        f"git commit {how} carried a broken index past the hook:\n{bad.stdout}\n{bad.stderr}"
+    )
+    idx.write_text(_VALID_INDEX.replace('"A task"', '"A retitled task"'), encoding="utf-8")
+    good = subprocess.run(["git", "commit", "-qm", "x", *how], cwd=str(repo),
+                          capture_output=True, text=True, env=_clean_env())
+    assert good.returncode == 0, (
+        f"git commit {how} of a valid index was blocked:\n{good.stdout}\n{good.stderr}"
+    )
+
+
+def test_tasks_validate_names_a_validator_older_than_staged(repo):
+    """A consumer who copies this fragment before `install.sh --update` has a
+    `validate_tasks.py` with no `--staged`: argparse would exit 2 and the block would
+    blame the staged tree. The fragment names the stale script instead."""
+    _prepare_validator_repo(repo)
+    script = repo / "sysop" / "scripts" / "validate_tasks.py"
+    # Like the real pre-526 script, it says "staged" (its --path help names "the staged
+    # tree") but has no `"--staged"` flag, so a guard matching the bare word is caught.
+    script.write_text(
+        "import sys\n"
+        "HELP = 'Validate a different tree, e.g. a git export of the staged tree.'\n"
+        "print('usage: validate_tasks.py [--quiet] [--path PATH]')\nsys.exit(2)\n",
+        encoding="utf-8",
+    )
+    (repo / "tasks" / "index.yml").write_text(_VALID_INDEX, encoding="utf-8")
+    _git(repo, "add", "tasks/")
+
+    r = _run_fragment(repo)
+    assert "BLOCKED:" in r.stdout and "--staged" in r.stdout and "install.sh --update" in r.stdout, (
+        f"an older validator was not named as the cause:\n{r.stdout}\n{r.stderr}"
+    )
+    assert "rejected the staged tree" not in r.stdout, r.stdout
+
+
+def test_tasks_validate_in_a_linked_worktree_reads_the_main_checkouts_locks(repo):
+    """The locks live under the MAIN checkout (Phase 32) whichever worktree commits. Run
+    from a linked worktree, a staged in_progress task whose lock sits in the main
+    checkout passes, and one with no lock there still blocks."""
+    _prepare_validator_repo(repo)
+    idx = repo / "tasks" / "index.yml"
+    idx.write_text(_VALID_INDEX, encoding="utf-8")
+    _git(repo, "add", "tasks/", "sysop/")
+    _git(repo, "commit", "-qm", "seed")
+    wt = repo.parent / "wt"
+    _git(repo, "worktree", "add", "-q", "-b", "feat/x", str(wt))
+    (wt / "tasks" / "index.yml").write_text(
+        _VALID_INDEX.replace("status: open", "status: in_progress"), encoding="utf-8")
+    _git(wt, "add", "tasks/index.yml")
+
+    r = _run_fragment(wt)
+    assert "BLOCKED:" in r.stdout and "lock" in r.stdout, (
+        f"control: no lock in the main checkout, yet the worktree passed:\n{r.stdout}"
+    )
+    locks = repo / "sysop" / "runtime" / "locks"
+    locks.mkdir(parents=True)
+    (locks / "FEAT-0001.lock").write_text("workspace: x\nbranch: feat/x\n", encoding="utf-8")
+    r = _run_fragment(wt)
+    assert "BLOCKED:" not in r.stdout, (
+        f"the main checkout's lock was not read from a linked worktree:\n{r.stdout}\n{r.stderr}"
+    )
+
+
+def test_an_older_branch_worktree_uses_the_main_checkouts_validator(repo):
+    """Round lens A, MEDIUM 1: the hook is shared through `.git/hooks`, but a linked worktree
+    on a branch cut before the update carries its own older validator. Blocking there with
+    "run install.sh --update" names a fix already made. The main checkout's validator, the
+    one the update installed, runs instead; only when neither has `--staged` does it block."""
+    _prepare_validator_repo(repo)
+    real = (repo / "sysop" / "scripts" / "validate_tasks.py").read_text(encoding="utf-8")
+    old = ("import sys\nHELP = 'Validate a different tree, e.g. a git export of the staged tree.'\n"
+           "print('usage: validate_tasks.py [--quiet] [--path PATH]')\nsys.exit(2)\n")
+    (repo / "sysop" / "scripts" / "validate_tasks.py").write_text(old, encoding="utf-8")
+    (repo / "tasks" / "index.yml").write_text(_VALID_INDEX, encoding="utf-8")
+    _git(repo, "add", "tasks/", "sysop/")
+    _git(repo, "commit", "-qm", "seed")
+    _git(repo, "branch", "feat/old")
+    (repo / "sysop" / "scripts" / "validate_tasks.py").write_text(real, encoding="utf-8")
+    _git(repo, "commit", "-qam", "update")
+    wt = repo.parent / "wt-old"
+    _git(repo, "worktree", "add", "-q", str(wt), "feat/old")
+    idx = wt / "tasks" / "index.yml"
+
+    idx.write_text(_VALID_INDEX.replace('"A task"', '"W task"'), encoding="utf-8")
+    _git(wt, "add", "tasks/")
+    r = _run_fragment(wt)
+    assert "BLOCKED:" not in r.stdout, (
+        f"an older branch's worktree was blocked after the update:\n{r.stdout}\n{r.stderr}"
+    )
+    idx.write_text(_BROKEN_INDEX, encoding="utf-8")
+    _git(wt, "add", "tasks/")
+    r = _run_fragment(wt)
+    assert "BLOCKED:" in r.stdout and "rejected the staged tree" in r.stdout, (
+        f"the main checkout's validator did not check the worktree's staged tree:\n{r.stdout}"
+    )
+    (repo / "sysop" / "scripts" / "validate_tasks.py").write_text(old, encoding="utf-8")
+    r = _run_fragment(wt)
+    assert "predates --staged" in r.stdout, (
+        f"with no --staged validator anywhere the block must name the update:\n{r.stdout}"
+    )

@@ -94,11 +94,10 @@ def _text() -> str:
     return text_of(SKILL)
 
 
-def _flat(text: str) -> str:
-    """Whitespace-collapsed. A pin then survives rewrapping, reflowing and indentation
-    changes — the 15 innocent edits that broke the first version — while any change to the
-    words themselves still fails it."""
-    return re.sub(r"\s+", " ", text)
+# Whitespace-collapsed. A pin then survives rewrapping, reflowing and indentation
+# changes — the 15 innocent edits that broke the first version — while any change to the
+# words themselves still fails it.
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 def _slice(text: str, key: str) -> str:
@@ -306,7 +305,7 @@ PINS: list[tuple[str, str, str]] = [
      "the both-shapes note; a partial revert here restores 'run the reset in both shapes' "
      "unconditionally and no other pin covers it"),
     ("2d",
-     "**(b)** X names an existing test the branch leaves unchanged (`tasks/schema.md` § Test decision: *\"existing or new\"*), and every test file X names is at the branch tip: read each with `git show \"refs/heads/<branch>:<path>\"`, quoted as in step 1, and when X names a specific test/function, find that name in the file you read.",
+     "**(b)** X names an existing test the branch leaves unchanged (`tasks/schema.md` § Test decision: *\"existing or new\"*), and every test file X names is at the branch tip: read each with `git show \"refs/heads/<branch>:<path>\"`, braced and quoted as in step 1, and when X names a specific test/function, find that name in the file you read.",
      "`Q-533` (Phase 491): the schema allows an existing test, and a pure refactor's proof is the "
      "suite it must leave unchanged. Without this leg the arm halted exactly that close."),
     ("2d",

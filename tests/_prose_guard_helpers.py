@@ -139,6 +139,30 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text)
 
 
+# The two whitespace flatteners (`Q-224`, Phase 542). Twenty-six modules each defined one
+# of these as a local `_flat`/`_norm`; each now imports the one it used, under its old
+# name. They are two because they differ at the edges and a site can observe that:
+# `test_adversarial_review_gate.py` compares `_block_canon(_flat(...))` with verbatim string
+# pins (`AUTHOR_PASS_VERBATIM`, `GOVERNOR_VERBATIM`), and swapping its edge-keeping form for the
+# stripping one turned six of its tests red (the section flattened one character
+# short of its pin: the edge space).
+# Both collapse the same characters: `\s` and `str.split()` agree on all 29 code points
+# `str.isspace()` admits. `tests/test_shared_flatteners.py` fails on a new local copy.
+
+
+def flat(text: str) -> str:
+    """Every whitespace run as one space, edges kept: a leading or trailing run becomes
+    one space rather than none. A pin compared on flat text survives rewrapping,
+    reflowing and re-indentation, while any change to its words still fails it."""
+    return re.sub(r"\s+", " ", text)
+
+
+def flat_stripped(text: str) -> str:
+    """`flat(text).strip()`, spelled `" ".join(text.split())`: the same collapse with
+    no space left at either edge."""
+    return " ".join(text.split())
+
+
 # --------------------------------------------------------------------------------------
 # Whitespace-tolerant anchors (Phase 292, `Q-495`).
 #

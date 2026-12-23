@@ -456,10 +456,10 @@ _ALLOWED_GIT_LINES = {
     # Phase 422 (`Q-665`): the branch is named from the close id, the fetch is its own call (an
     # appended `; echo "$?"` is denied under `dontAsk`), and condition 3's `--not` count goes
     # through `git_ro.py` (Claude Code's read-only set refuses `rev-list … --not`).
-    'git checkout -b "merge/review-close-<close-id>" <default branch>',
+    'git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>',
     "git checkout <default branch>",
     'git fetch origin "+refs/heads/<approved branch name>:refs/remotes/origin/<approved branch name>"',
-    "git fetch origin <default branch>",
+    "git fetch origin refs/heads/<default branch>",
     "git merge --no-edit origin/<default branch>",
     'git rev-list --count "refs/heads/<approved branch name>..origin/<approved branch name>"',
     'git rev-list --count "refs/heads/<approved branch name>..origin/<default branch>"',
@@ -521,16 +521,16 @@ def test_the_allowlist_is_not_vacuous() -> None:
 # it cannot see a DELETION (a second copy of the same line elsewhere keeps it satisfied) or
 # a REORDERING. Both are live defects the round demonstrated:
 #
-#   - drop `git fetch origin <default branch>` and the base merge resolves against a stale
-#     remote-tracking ref -- silently, because the other `git fetch origin <default branch>`
+#   - drop `git fetch origin refs/heads/<default branch>` and the base merge resolves against a stale
+#     remote-tracking ref -- silently, because the other `git fetch origin refs/heads/<default branch>`
 #     in the probe block keeps the set happy;
 #   - insert `git checkout <default branch>` before the base merge and the merge lands on
 #     the LOCAL default branch in the shared primary worktree, not on the integration branch.
 #
 # Every line here is allowlisted individually, so only the sequence catches these.
 _INTEGRATION_BLOCK_SEQUENCE = [
-    "git fetch origin <default branch>",
-    'git checkout -b "merge/review-close-<close-id>" <default branch>',
+    "git fetch origin refs/heads/<default branch>",
+    'git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>',
     "git merge --no-edit origin/<default branch>",
 ]
 
@@ -573,7 +573,7 @@ def test_step4pre_does_not_sweep_with_a_cherry_pick() -> None:
 
 def test_step4pre_cuts_the_integration_branch_from_the_local_default() -> None:
     live = _git_lines()
-    assert 'git checkout -b "merge/review-close-<close-id>" <default branch>' in live, (
+    assert 'git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>' in live, (
         "no LIVE line cuts the integration branch from the local default branch"
     )
     assert not any(ln.startswith('git checkout -b "merge/review-close-') and " origin/" in ln

@@ -158,7 +158,7 @@ which (if any) are missing.
           named sysop; any other source or name needs its own Read rule for the plugin's
           directory, or the close runs from a bash install;
         - a launch from a subdirectory: project settings load only at the project root;
-        - a git commit whose message begins with none of "docs: ", "chore: release " and
+        - a git commit whose message begins with neither "docs: " nor
           "plan: record reviewed plan for ";
         - /review-close's 4a-post failure arms: a headless close stops there,
           unless a killed pytest command's split re-run passes;

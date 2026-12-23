@@ -1045,6 +1045,46 @@ class TestAcceptUpstreamOldSpelling:
             _git(REPO_ROOT, "worktree", "remove", "--force", str(wt))
 
 
+class TestAcceptUpstreamOldSpelledHook:
+    """Phase 551: `--accept-upstream` never takes a hook template, and in a migration the
+    old flat spelling names one too. The refusal must come before the namespace move: a
+    refusal after it would leave a half-migrated tree behind an error."""
+
+    def test_old_spelled_hook_key_is_refused_before_the_move(self, tmp_path):
+        commit = _pre_namespace_commit()
+        if not commit:
+            pytest.skip("no pre-namespace install.sh commit in history")
+        wt = tmp_path / "oldwt"
+        rc = _git(REPO_ROOT, "worktree", "add", "-q", "--detach", str(wt), commit)
+        if rc.returncode != 0:
+            pytest.skip("could not materialize pre-namespace worktree")
+        try:
+            consumer = tmp_path / "c"
+            consumer.mkdir()
+            _git(consumer, "init", "-q"); _git(consumer, "config", "user.email", "t@t"); _git(consumer, "config", "user.name", "t")
+            _git(consumer, "commit", "-q", "--allow-empty", "-m", "init")
+            subprocess.run(["bash", str(wt / "install.sh"), str(consumer),
+                            "--packs", "python", "--yes", "--no-arm-hooks"],
+                           capture_output=True, text=True)
+            _git(consumer, "add", "-A"); _git(consumer, "commit", "-q", "-m", "old install")
+            hook = consumer / "scripts" / "hooks" / "pre-commit"
+            assert hook.is_file()
+            with open(hook, "a") as f:
+                f.write("\n# CONSUMER CHECK\n")
+            _git(consumer, "add", "-A"); _git(consumer, "commit", "-q", "-m", "populate hook")
+            head = _git(consumer, "rev-parse", "HEAD").stdout.strip()
+            r = _run_update(consumer, "--accept-upstream", "scripts/hooks/pre-commit")
+            out = r.stdout + r.stderr
+            assert r.returncode == 2, out
+            assert "--accept-upstream does not take a hook template: scripts/hooks/pre-commit" in out, out
+            assert not (consumer / "sysop").exists(), "the refusal came after the namespace move"
+            assert "CONSUMER CHECK" in hook.read_text()
+            assert _git(consumer, "rev-parse", "HEAD").stdout.strip() == head
+            assert _git(consumer, "status", "--porcelain").stdout == "", out
+        finally:
+            _git(REPO_ROOT, "worktree", "remove", "--force", str(wt))
+
+
 class TestDryRunStaleRefFidelity:
     """Batch-2 Finding 3 (MEDIUM — dry-run fidelity). The dry-run stale-ref report ran
     against the UNMOVED tree (the report call precedes the dry-run early-return, while
@@ -1188,3 +1228,53 @@ class TestMigrationNumstatNonMovedPaths:
         # Moved paths stay out of the table (the wall-of-adds noise the
         # Phase-128 suppression existed to prevent).
         assert "sysop/scripts/claim_task.sh" not in delta.split("namespace migration summary")[0], delta
+
+
+class TestUnlistedScriptKept:
+    """`Q-810` (Phase 552): a `sysop/scripts` file the old lock does not list that differs
+    from this update's copy is kept as the consumer's, through the namespace migration too.
+    The dry run reads it at its old spelling, as the real run reads it after the move; and
+    the migration's dry-run probe of the pipeline (`NS_PROBE`) must not use up an
+    `--accept-upstream` entry naming it."""
+
+    NAME = "next_task.py"
+    OWN = "# the consumer's own next_task.py\n"
+
+    def _unlist(self, root, rel):
+        lock = _lock(root)
+        lock["managed_paths"] = [m for m in lock["managed_paths"] if m != rel]
+        (root / ".claude" / "sysop.lock").write_text(json.dumps(lock, indent=2) + "\n")
+
+    def test_the_dry_run_plans_the_keep_the_real_run_makes(self, tmp_path):
+        root, _ = _build_old_consumer(tmp_path / "c")
+        (root / "scripts" / self.NAME).write_text(self.OWN)
+        self._unlist(root, f"scripts/{self.NAME}")
+        _git(root, "add", "-A"); _git(root, "commit", "-q", "-m", "own next_task.py")
+        keep = f"⚠ keep: sysop/scripts/{self.NAME} (your last install did not manage it"
+        dry = _run_update(root, "--dry-run")
+        assert dry.returncode == 0, dry.stdout + dry.stderr
+        assert keep in dry.stdout, dry.stdout
+        real = _run_update(root)
+        assert real.returncode == 0, real.stdout + real.stderr
+        assert keep in real.stdout, real.stdout
+        assert (root / "sysop" / "scripts" / self.NAME).read_text() == self.OWN
+        assert f"sysop/scripts/{self.NAME}" not in _lock(root)["managed_paths"]
+
+    def test_accept_upstream_reaches_an_unlisted_file_on_a_resumed_migration(self, tmp_path):
+        root, _ = _build_old_consumer(tmp_path / "c")
+        (root / "scripts" / self.NAME).write_text(self.OWN)
+        self._unlist(root, f"scripts/{self.NAME}")
+        # The crash: the tree already moved, the lock still old-spelled.
+        (root / "sysop").mkdir(exist_ok=True)
+        _git(root, "mv", "scripts", "sysop/scripts")
+        (root / "sysop" / "docs").mkdir(parents=True, exist_ok=True)
+        for d in ("WORKFLOW.md", "WORKFLOW_GUIDE.md"):
+            _git(root, "mv", d, f"sysop/docs/{d}")
+        _git(root, "add", "-A"); _git(root, "commit", "-q", "-m", "half-migrated (crash)")
+        r = _run_update(root, "--accept-upstream", f"sysop/scripts/{self.NAME}")
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert "MIGRATING to the sysop/ vendor dir" in r.stdout, r.stdout
+        assert (root / "sysop" / "scripts" / self.NAME).read_bytes() == \
+            (SRC_SCRIPTS / self.NAME).read_bytes(), r.stdout
+        assert f"sysop/scripts/{self.NAME}" in _lock(root)["managed_paths"]
+        assert "⚠ keep:" not in r.stdout and "stale --accept-upstream" not in r.stdout, r.stdout

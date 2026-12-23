@@ -77,7 +77,9 @@ if [[ "$TARGET_BRANCH" != "$PROTECTED_BRANCH" ]]; then
 fi
 
 [[ -n "$REPO_ROOT" ]] || REPO_ROOT="$(git rev-parse --show-toplevel)"
-CHANGED=$(git diff --cached --name-only 2>/dev/null || git diff HEAD~1 --name-only 2>/dev/null || echo "")
+# --no-renames: a rename is its old path's deletion plus its new one, so a .py file renamed
+# to another name still counts as a changed Python file.
+CHANGED=$(git diff --cached --name-only --no-renames 2>/dev/null || git diff HEAD~1 --name-only --no-renames 2>/dev/null || echo "")
 if [[ -z "$CHANGED" ]]; then
   exit 0
 fi

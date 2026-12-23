@@ -324,10 +324,14 @@ def test_a_stray_byte_still_holds_and_refuses_only_the_rewrite(tmp_path, capsys)
 def test_clear_selects_by_task_branch_or_file_name(tmp_path, capsys, target):
     doc = _doc(extra='hold: "x"\nheld_since: \'2026-10-01\'\n')
     root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": doc})
-    assert pdh.clear(root, target) == 0
+    assert pdh.clear(root, target) == pdh.ASKED
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == doc
+    capsys.readouterr()
+    assert pdh.clear(root, target, summary=pdh.CURRENT) == 0
     a = (root / "sysop/runtime/pending-docs/a.md").read_text()
     assert a == doc.replace('hold: "x"\n', ""), a
-    assert "next /review-close consolidates" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "next /review-close consolidates" in out and "summary: kept: s" in out, out
     pdh.check(root)
     assert _lines(capsys.readouterr().out, "ROUTE") == ["ROUTE: a.md"]
 
@@ -336,33 +340,43 @@ def test_clear_keeps_the_authors_blank_line(tmp_path, capsys):
     """Lens B, round 1: the blank line after `hold:` was removed with it."""
     doc = _doc(extra='hold: "x"\n\nreview_task_ids: []\n')
     root = _repo(tmp_path, _ix(), {"a.md": doc})
-    assert pdh.clear(root, "T-1") == 0
+    assert pdh.clear(root, "T-1", summary=pdh.CURRENT) == 0
     assert (root / "sysop/runtime/pending-docs/a.md").read_text() == doc.replace('hold: "x"\n', "")
 
 
 def test_clear_dry_run_writes_nothing(tmp_path, capsys):
     root = _repo(tmp_path, _ix(), {"a.md": _doc(extra='hold: "x"\n')})
     before = (root / "sysop/runtime/pending-docs/a.md").read_bytes()
-    assert pdh.clear(root, "T-1", dry_run=True) == 0
+    assert pdh.clear(root, "T-1", dry_run=True) == pdh.ASKED
+    assert pdh.clear(root, "T-1", dry_run=True, summary=pdh.CURRENT) == 0
+    assert pdh.clear(root, "T-1", dry_run=True, summary="new") == 0
     assert (root / "sysop/runtime/pending-docs/a.md").read_bytes() == before
-    assert "DRY RUN" in capsys.readouterr().out
-
-
-def test_clear_leaves_a_user_action_hold_and_says_so(tmp_path, capsys):
-    root = _repo(tmp_path, _ix(("T-1", "true")), {"a.md": _doc(extra='hold: "x"\n')})
-    assert pdh.clear(root, "T-1") == 0
     out = capsys.readouterr().out
-    assert "python3 sysop/scripts/clear_user_action.py T-1" in out
-    assert "next /review-close consolidates" not in out
+    assert "keep its summary. Nothing written" in out and "replace its summary" in out, out
+
+
+def test_clear_asks_after_the_user_action_hold(tmp_path, capsys):
+    """The summary question belongs to the last hold to come off: an answer while the task
+    still has `user_action` set is refused, and the ask names the flag's clear first."""
+    doc = _doc(extra='hold: "x"\n')
+    root = _repo(tmp_path, _ix(("T-1", "true")), {"a.md": doc})
+    assert pdh.clear(root, "T-1") == pdh.ASKED
+    out = capsys.readouterr().out
+    assert "python3 sysop/scripts/clear_user_action.py T-1, then run this again" in out, out
+    for answer in (pdh.CURRENT, "new"):
+        assert pdh.clear(root, "T-1", summary=answer) == pdh.REFUSED
+        err = capsys.readouterr().err
+        assert "T-1 has user_action set; run python3 sysop/scripts/clear_user_action.py T-1 first" in err
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == doc
     pdh.check(root)
     assert _lines(capsys.readouterr().out, "HELD") == [
-        "HELD: a.md — branch feat/a; user_action outstanding: T-1"]
+        "HELD: a.md — branch feat/a; user_action outstanding: T-1; hold: x"]
 
 
 def test_clear_removes_a_block_scalar_hold(tmp_path, capsys):
     doc = _doc(extra="hold: |\n  rollout to staging\n  then prod\nreview_task_ids: []\n")
     root = _repo(tmp_path, _ix(), {"a.md": doc})
-    assert pdh.clear(root, "T-1") == 0
+    assert pdh.clear(root, "T-1", summary=pdh.CURRENT) == 0
     fm = yaml.safe_load((root / "sysop/runtime/pending-docs/a.md").read_text().split("---")[1])
     assert "hold" not in fm and fm["review_task_ids"] == [] and fm["summary"] == "s", fm
 
@@ -384,6 +398,267 @@ def test_clear_with_no_match_exits_2(tmp_path, capsys):
     assert pdh.clear(root, "T-9") == 2
     err = capsys.readouterr().err
     assert "names T-9" in err and "bad.md could not be read" in err
+
+
+# `clear`'s summary question (`Q-674`'s #905 leg, Wade 2026-12-17: "clear asks, then writes").
+# Work done off the branch during a hold (a production write) makes `summary:` false, no
+# commit shows it, and Step 4c copies `summary` into the status file as the doc has it.
+
+def _fm(root: Path, name: str = "a.md") -> dict:
+    return yaml.safe_load((root / "sysop/runtime/pending-docs" / name).read_text().split("---")[1])
+
+
+def test_bare_clear_prints_the_hold_and_summary_and_writes_nothing(tmp_path, capsys):
+    doc = _doc(extra='hold: |\n  prod seed\n  then staging\nheld_since: \'2026-10-01\'\n')
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": doc})
+    assert pdh.clear(root, "T-1") == pdh.ASKED
+    out = capsys.readouterr().out
+    assert out.splitlines()[:4] == ["DOC: a.md", "HOLD: prod seed", "HOLD: then staging",
+                                    "SUMMARY: s"], out
+    assert _lines(out, "ASK") and "Nothing was written" in out, out
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == doc
+
+
+@pytest.mark.parametrize("text", [
+    "Loaded 3,468 series on prod; it's verified both ways",
+    "key: value # not a comment `code` $(not run) and 'quotes'",
+    "- leads with a dash", "[leads with a bracket]", "{brace}", "émigré — 3½ ✓",
+    "'starts and ends quoted'", "trailing colon:", "@at", "%pct", "!bang", "*star", "&amp",
+    "yes", "null", "1.5", "~",
+])
+def test_a_replaced_summary_reads_back_as_given(tmp_path, capsys, text):
+    doc = _doc(extra='hold: "x"\nheld_since: \'2026-10-01\'\n')
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": doc})
+    assert pdh.clear(root, "T-1", summary=text) == 0, capsys.readouterr().err
+    fm = _fm(root)
+    assert fm["summary"] == text and "hold" not in fm, fm
+    assert fm["held_since"] == "2026-10-01" and fm["roadmap_ids"] == ["T-1"], fm
+    assert f"summary: replaced: {text}" in capsys.readouterr().out
+    pdh.check(root)
+    assert _lines(capsys.readouterr().out, "ROUTE") == ["ROUTE: a.md"]
+
+
+def test_the_quote_doubling_leaves_the_stamps_it_already_wrote(tmp_path):
+    """`held_since:` and `branch_tip:` go through the same writer; a value with no `'` is
+    written as it always was."""
+    root = _repo(tmp_path, _ix(), {"a.md": _doc(extra='hold: "x"\n')})
+    root_text = (root / "sysop/runtime/pending-docs/a.md")
+    pdh.check(root, stamp=True, today="2026-10-01")
+    assert root_text.read_text().startswith("---\nheld_since: '2026-10-01'\nbranch:")
+
+
+@pytest.mark.parametrize("text, why", [
+    ("", "no summary text arrived on stdin"),
+    ("a\x07b", "control or unassigned characters (U+0007)"),
+    ("a\uffffb", "control or unassigned characters (U+FFFF)"),
+    ("a\x7fb\x9bc", "control or unassigned characters (U+007F, U+009B)"),
+    ("evil\u202etxt", "(U+202E)"), ("a\u2066b", "(U+2066)"), ("a\ufeffb", "(U+FEFF)"),
+    ("seeded SYSOP_SUMMARY_EOF echo next", "the heredoc did not end where it should"),
+    ("seeded SYSOP_SUMMARY_EOF; echo next", "the heredoc did not end where it should"),
+    ("a\ufffdb", "not valid UTF-8"),
+])
+def test_a_bad_summary_text_is_refused(tmp_path, capsys, text, why):
+    doc = _doc(extra='hold: "x"\n')
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": doc})
+    assert pdh.clear(root, "T-1", summary=text) == pdh.REFUSED
+    assert why in capsys.readouterr().err
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == doc
+
+
+def test_one_text_is_refused_for_several_held_docs(tmp_path, capsys):
+    """`guard` writes `<stem>--<n>.md` beside a held doc, so a task id can name two; one
+    text cannot describe both. `--summary-current` keeps each doc's own."""
+    a, b = _doc(extra='hold: "x"\n'), _doc(extra='hold: "y"\n').replace('"s"', '"t"')
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": a, "a--2.md": b})
+    assert pdh.clear(root, "T-1", summary="new") == pdh.REFUSED
+    assert "names 2 held docs (a--2.md, a.md)" in capsys.readouterr().err
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == a
+    assert pdh.clear(root, "a--2.md", summary="new") == 0
+    assert _fm(root, "a--2.md")["summary"] == "new" and "hold" in _fm(root)
+    capsys.readouterr()
+    assert pdh.clear(root, "T-1", summary=pdh.CURRENT) == 0
+    assert _fm(root)["summary"] == "s" and "hold" not in _fm(root)
+
+
+def test_summary_current_is_refused_for_a_doc_with_no_summary(tmp_path, capsys):
+    doc = _doc(extra='hold: "x"\n').replace('summary: "s"\n', "")
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": doc})
+    assert pdh.clear(root, "T-1", summary=pdh.CURRENT) == pdh.REFUSED
+    assert "has no `summary:`; give one with --summary -" in capsys.readouterr().err
+    assert pdh.clear(root, "T-1", summary="now one") == 0
+    assert _fm(root)["summary"] == "now one"
+
+
+def test_a_doc_without_hold_is_not_asked(tmp_path, capsys):
+    root = _repo(tmp_path, _ix(("T-1", "true")), {"a.md": _doc()})
+    assert pdh.clear(root, "T-1") == 0
+    out = capsys.readouterr().out
+    assert "carries no `hold:` — nothing to clear" in out and "ASK" not in out, out
+
+
+# Phase 546's round, lens A: each refusal or ask the first build got wrong.
+
+def test_an_unreadable_index_asks_nothing_and_takes_no_answer(tmp_path, capsys):
+    """`load_tasks` returns None for an unreadable index; read as `{}` it let an answer
+    through before the `user_action` step it could not see."""
+    doc = _doc(extra='hold: "x"\n')
+    root = _repo(tmp_path, _ix(("T-1", "true")), {"a.md": doc})
+    (root / "tasks/index.yml").write_text("tasks:\n<<<<<<< HEAD\n- id: X\n=======\n")
+    assert pdh.clear(root, "T-1") == pdh.ASKED
+    out = capsys.readouterr().out
+    assert "ASK: not yet. tasks/index.yml cannot be read" in out and "Yes:" not in out, out
+    for answer in (pdh.CURRENT, "new"):
+        assert pdh.clear(root, "T-1", summary=answer) == pdh.REFUSED
+        assert "tasks/index.yml cannot be read" in capsys.readouterr().err
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == doc
+
+
+def test_the_ask_offers_only_answers_that_can_succeed(tmp_path, capsys):
+    root = _repo(tmp_path, _ix(("T-1", "true")), {"a.md": _doc(extra='hold: "x"\n')})
+    assert pdh.clear(root, "T-1") == pdh.ASKED
+    ask = _lines(capsys.readouterr().out, "ASK")
+    assert ask and ask[0].startswith("ASK: not yet.") and "Yes:" not in ask[0], ask
+    two = _repo(tmp_path / "two", _ix(("T-1", "false")),
+                {"a.md": _doc(extra='hold: "x"\n'),
+                 "a--2.md": _doc(extra='hold: "y"\n').replace('summary: "s"\n', "")})
+    assert pdh.clear(two, "T-1") == pdh.ASKED
+    ask = _lines(capsys.readouterr().out, "ASK")[0]
+    assert "Yes:" not in ask and "clear <each doc's file name> --summary -" in ask, ask
+
+
+def test_the_ask_quotes_its_target(tmp_path, capsys):
+    """A branch name may hold `;` or `$(…)`; the printed command must run as one word."""
+    branch = "feat/a;b"
+    root = _repo(tmp_path, _ix(("T-1", "false")),
+                 {"a.md": _doc(branch=branch, extra='hold: "x"\n')})
+    assert pdh.clear(root, branch) == pdh.ASKED
+    ask = _lines(capsys.readouterr().out, "ASK")[0]
+    assert "clear 'feat/a;b' --summary-current" in ask and "clear 'feat/a;b' --summary -" in ask
+
+
+def test_a_doc_only_the_text_answer_can_rewrite_is_asked(tmp_path, capsys):
+    """Dropping `hold:` alone leaves a block-scalar `summary:` last and loses its trailing
+    newline, so the re-parse refuses it; replacing the summary too does not."""
+    doc = '---\nbranch: "feat/a"\nroadmap_ids: [T-1]\nsummary: |\n  one\nhold: h\n---\n# body\n'
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": doc})
+    assert pdh.clear(root, "T-1") == pdh.ASKED
+    ask = _lines(capsys.readouterr().out, "ASK")[0]
+    assert "Yes:" not in ask and "clear T-1 --summary -" in ask, ask  # agy on #1078, P1 (2)
+    assert pdh.clear(root, "T-1", summary=pdh.CURRENT) == pdh.REFUSED
+    assert "answer it with --summary - instead" in capsys.readouterr().err
+    assert pdh.clear(root, "T-1", summary="one, then prod") == 0
+    assert _fm(root)["summary"] == "one, then prod" and "hold" not in _fm(root)
+
+
+def test_an_unrewritable_doc_stops_every_answer_for_the_target(tmp_path, capsys):
+    """Decide every doc before writing any: the first build wrote `a.md` beside a refused
+    `b.md`, and its ask exited 4 over the refusal's 1."""
+    a = _doc(extra='hold: "x"\n')
+    b = _doc(extra='hold: "y"\n').replace("\n", "\r\n", 2)
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": a, "b.md": b})
+    assert pdh.clear(root, "T-1") == 1
+    out, err = capsys.readouterr()
+    assert "REFUSING: b.md" in err and "DOC: a.md" in out, (out, err)
+    ask = _lines(out, "ASK")[0]  # agy on #1078, P1 (1): no answer the refusal below would stop
+    assert ask.startswith("ASK: not yet. b.md cannot be rewritten") and "Yes:" not in ask, ask
+    for answer in (pdh.CURRENT, "new"):
+        assert pdh.clear(root, "T-1", summary=answer) == pdh.REFUSED
+        assert "b.md cannot be rewritten" in capsys.readouterr().err
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == a
+    assert pdh.clear(root, "a.md", summary=pdh.CURRENT) == 0
+
+
+def test_the_exit_codes_are_the_documented_numbers():
+    """The docs say 4 and 5; every other test compares against the symbols."""
+    assert (pdh.ASKED, pdh.REFUSED) == (4, 5)
+
+
+def test_a_per_doc_refusal_writes_no_doc(tmp_path, capsys):
+    a = _doc(extra='hold: "x"\n')
+    b = _doc(extra='hold: "y"\n').replace('summary: "s"\n', 'summary: ""\n')
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": a, "b.md": b})
+    assert pdh.clear(root, "T-1", summary=pdh.CURRENT) == pdh.REFUSED
+    err = capsys.readouterr().err
+    assert "b.md has no `summary:`" in err and "Nothing was written" in err, err
+    assert (root / "sysop/runtime/pending-docs/a.md").read_text() == a
+
+
+def test_the_ask_prints_a_multi_line_summary_whole(tmp_path, capsys):
+    doc = _doc(extra='hold: "x"\n').replace('summary: "s"\n', "summary: |\n  first\n  second\n")
+    root = _repo(tmp_path, _ix(("T-1", "false")), {"a.md": doc})
+    assert pdh.clear(root, "T-1") == pdh.ASKED
+    assert _lines(capsys.readouterr().out, "SUMMARY") == ["SUMMARY: first", "SUMMARY: second"]
+
+
+def test_a_delimiter_mid_text_is_kept_for_the_refusal(monkeypatch):
+    """Only the last line is the delimiter; one mid-text means the heredoc ran on."""
+    import io
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"a\nSYSOP_SUMMARY_EOF\nb\n")))
+    text = pdh.summary_from_stdin()
+    assert text == "a SYSOP_SUMMARY_EOF b" and "heredoc did not end" in pdh._summary_refusal(text)
+
+
+def test_a_blank_line_after_the_delimiter_still_ends_the_text(monkeypatch):
+    import io
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"a\nSYSOP_SUMMARY_EOF\n\n\n")))
+    assert pdh.summary_from_stdin() == "a"
+
+
+def _cli(main: Path, cwd: Path, shell: str, env: dict) -> subprocess.CompletedProcess:
+    return subprocess.run(["/bin/bash", "-c", shell], cwd=cwd, capture_output=True, text=True,
+                          env=env)
+
+
+def test_the_heredoc_answer_runs_from_a_worktree(tmp_path):
+    """The `No:` form the `ASK:` line prints, with the delimiter indented as a list copy
+    leaves it, and text a double-quoted argument would have expanded."""
+    main = _installed(tmp_path)
+    wt = tmp_path / "wt"
+    subprocess.run(["git", "worktree", "add", "-q", "--detach", str(wt)], cwd=main,
+                   check=True, capture_output=True, env=_ENV)
+    env = _env_with_python3(tmp_path)
+    r = _cli(main, wt, "python3 sysop/scripts/pending_doc_hold.py clear T-1", env)
+    assert r.returncode == pdh.ASKED
+    assert "clear T-1 --summary - <<'SYSOP_SUMMARY_EOF'" in r.stdout, r.stdout
+    text = "Seeded prod: `3,468` series, $(none) run; it's verified"
+    shell = ("python3 sysop/scripts/pending_doc_hold.py clear T-1 --summary - "
+             f"<<'SYSOP_SUMMARY_EOF'\n{text}\n   SYSOP_SUMMARY_EOF\n")
+    r = _cli(main, wt, shell, env)
+    assert r.returncode == 0, r.stderr
+    assert _fm(main)["summary"] == text and "hold" not in _fm(main)
+
+
+def test_an_inline_summary_argument_is_refused(tmp_path):
+    main = _installed(tmp_path)
+    r = _cli(main, main, 'python3 sysop/scripts/pending_doc_hold.py clear T-1 --summary "x"',
+             _env_with_python3(tmp_path))
+    assert r.returncode == pdh.REFUSED and "--summary takes `-`" in r.stderr, r.stderr
+    assert "hold" in _fm(main)
+
+
+def test_the_two_answers_exclude_each_other(tmp_path):
+    main = _installed(tmp_path)
+    r = _cli(main, main, "python3 sysop/scripts/pending_doc_hold.py clear T-1 "
+             "--summary-current --summary - </dev/null", _env_with_python3(tmp_path))
+    assert r.returncode == 2 and "not allowed with" in r.stderr, r.stderr
+    assert "hold" in _fm(main)
+
+
+@pytest.mark.parametrize("lines", [
+    ["one line"], ["two", "  lines  "], ["text", "SYSOP_SUMMARY_EOF"],
+    ["text", "    SYSOP_SUMMARY_EOF  "], [], ["  "], ["a\tb", "c\x0bd", "e\u2028f"],
+])
+def test_the_stdin_reader_joins_as_close_runs_reason_reader(monkeypatch, lines):
+    """One rule for prose handed through a quoted heredoc; only the delimiter's name differs.
+    `close_run.py` imports this module, so this one cannot import it back."""
+    import io
+    import close_run
+    raw = "\n".join(lines) + ("\n" if lines else "")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw.encode())))
+    mine = pdh.summary_from_stdin()
+    other = raw.replace("SYSOP_SUMMARY_EOF", "SYSOP_REASON_EOF")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(other.encode())))
+    assert mine == close_run.reason_arg("-")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -546,7 +821,8 @@ def test_step_4c_1c_runs_its_command_as_written(tmp_path):
 @pytest.mark.parametrize("path", [DOCWORK, SCHEMA, CLOSE, WF])
 def test_the_clear_command_runs_as_written_from_a_linked_worktree(tmp_path, path):
     """Every shipped `clear <TASK_ID>` prescription, substituted and run from a worktree:
-    the held docs live in the main checkout, and a human may be standing anywhere."""
+    the held docs live in the main checkout, and a human may be standing anywhere. As
+    written it asks and writes nothing; the answer its `ASK:` line names then clears."""
     text = text_of(path)
     found = re.findall(r"python3 sysop/scripts/pending_doc_hold\.py clear <TASK_ID>", text)
     assert found, f"{path.name} no longer prescribes the clear"
@@ -557,8 +833,15 @@ def test_the_clear_command_runs_as_written_from_a_linked_worktree(tmp_path, path
         wt = tmp_path / str(i) / "wt"
         subprocess.run(["git", "worktree", "add", "-q", "--detach", str(wt)], cwd=main,
                        check=True, capture_output=True, env=_ENV)
+        env = _env_with_python3(tmp_path / str(i))
         r = subprocess.run(["bash", "-c", cmd.replace("<TASK_ID>", "T-1")], cwd=wt,
-                           capture_output=True, text=True, env=_env_with_python3(tmp_path / str(i)))
+                           capture_output=True, text=True, env=env)
+        assert r.returncode == pdh.ASKED, r.stderr
+        assert "hold" in _fm(main)
+        yes = re.search(r"Yes: (python3 \S+ clear T-1 --summary-current)\.", r.stdout)
+        assert yes, r.stdout
+        r = subprocess.run(["bash", "-c", yes.group(1)], cwd=wt, capture_output=True,
+                           text=True, env=env)
         assert r.returncode == 0, r.stderr
         assert "hold" not in yaml.safe_load(
             (main / "sysop/runtime/pending-docs/a.md").read_text().split("---")[1])
@@ -775,18 +1058,18 @@ PINS = {
     "4c 1b runs the hold test": "2eaa42885664950e",
     "4c 1c hold test": "232b4d8530f18baf",
     "4c round-trip ids from ROUTE": "93ba5b8498acf8f3",  # Phase 386: the heredoc it names became a shipped script (`Q-409` P3)
-    "step 8 hold bullet": "4bfc5f1ff0b2551b",
+    "step 8 hold bullet": "929248214ec00e4a",  # Phase 546 (`Q-674` #905): a doc held for both reasons clears the flag first
     "document-work hold": "bdda36dc00e222d3",
-    "schema hold": "41ae29c8f864c59f",
+    "schema hold": "0047fa038969ea38",  # Phase 546 (`Q-674` #905): `clear` asks whether `summary:` still describes the task first
     "document-work guard": "e1cc9954baf52215",
-    "sitrep row 3b": "f6a6999d66fab07b",
+    "sitrep row 3b": "1e4864bf74962f13",
     "step 8 1c row": "da40f7132a37802b",
     "3b collect exit 3": "2cc41efa0dd46903",
-    "permission bullet": "0e0a7c3878c06e07",
+    "permission bullet": "7e27d489d75a4657",  # Phase 538 (`Q-674`): the bullet names the `2a-ignored-refs` arm's `restamp` too. Phase 534 (`Q-333`): the bullet also names the `2b-fix` arm's `restamp`
     "step 8 held rows anomaly": "71dd86cd4e9005ca",
     "step 6 held-doc rule": "32e0f50b65e7fc9e",
     "4a-post third filter": "c5fed5f2e373ffe4",
-    "WORKFLOW 6.6 hold fields": "087dedabf73d7209",  # Phase 469 (`Q-738`): the `<name>--<n>.md` sentence adds that Step 3b reads the two as one set; the hold fields are unchanged.
+    "WORKFLOW 6.6 hold fields": "f1d00db34d702452",  # Phase 546 (`Q-674` #905): `clear` removes `hold:` once the summary is answered. Phase 469 (`Q-738`): the `<name>--<n>.md` sentence adds that Step 3b reads the two as one set; the hold fields are unchanged.
 }
 
 
@@ -863,6 +1146,10 @@ def test_the_collect_refuses_a_doc_that_drops_main_copys_hold(scripts, tmp_path)
     assert r.returncode == 3, (r.returncode, r.stdout)
     assert "main copy carries `hold: verify after deploy`" in r.stdout, r.stdout
     assert (main / "sysop/runtime/pending-docs/feat-x.md").read_text() == held
+    # Phase 546's round (both lenses): the one route it names is carrying the hold, so the
+    # summary `clear` later asks about is the incoming doc's, which is the one that ships.
+    assert "add that `hold:` line to the incoming doc and re-run" in r.stdout, r.stdout
+    assert "--summary-current" not in r.stdout, r.stdout
 
 
 def test_the_collect_takes_a_doc_that_carries_the_hold(scripts, tmp_path):

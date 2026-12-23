@@ -114,8 +114,11 @@ class TestItClears:
         assert log.stdout.strip() == "", "the script committed"
 
     def test_it_hands_back_the_commit(self, repo):
+        """A pathspec commit since Phase 526 (`Q-804`): `git add` then a plain commit would take
+        another writer's edit to the index, or anything else staged, with this one."""
         r = _run(repo, "DATA-0001")
-        assert "git add tasks/index.yml" in r.stdout
+        assert 'git commit -m "chore: DATA-0001 user ops done" -- tasks/index.yml' in r.stdout
+        assert "git add tasks/index.yml" not in r.stdout
 
     def test_it_leaves_no_temp_file_behind(self, repo):
         _run(repo, "DATA-0001")

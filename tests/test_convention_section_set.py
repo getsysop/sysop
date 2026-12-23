@@ -34,6 +34,7 @@ sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(REPO / "tests"))
 import convention_size  # noqa: E402
 from skill_runner_text import text_of  # noqa: E402
+from _copy_end import digest, sections_of  # noqa: E402
 
 
 def run(cwd, *args):
@@ -103,8 +104,11 @@ def test_write_copies_exactly_the_measured_spans_in_file_order(tmp_path):
     r = run(tmp_path, "--write", "sysop/runtime/2b-conventions.md")
     assert r.returncode == 0, r.stderr
     total = int(re.search(r"^\s*(\d+)  TOTAL$", r.stdout, re.M).group(1))
-    body = out.read_text(encoding="utf-8")
-    assert len(body) == total, (len(body), total)
+    copy = out.read_text(encoding="utf-8")
+    # The sections are the `TOTAL`; the copy then ends on a blank line and its short end line,
+    # the line a reviewer's receipt quotes, whose digest covers the copy's name and the sections.
+    body, end = copy[:total], copy[total:]
+    assert end == f"\nEND OF COPY {digest(body, out.name)}\n", end
     assert f"WROTE sysop/runtime/2b-conventions.md ({total} characters)" in r.stdout
     assert "## Commands" not in body and "# Appendix" not in body and "not in any section" not in body
     # Verbatim and in the file's order: the copy is the file with the left-out runs removed.
@@ -207,7 +211,7 @@ def test_an_empty_heading_still_opens_a_kept_section(tmp_path):
     _claude(tmp_path, "## Commands\nmake\n## \n- never Y\n")
     r = run(tmp_path, "--write", "c.md")
     assert "## (a heading with no name)" in r.stdout, r.stdout
-    assert (tmp_path / "c.md").read_text(encoding="utf-8") == "## \n- never Y\n"
+    assert sections_of((tmp_path / "c.md").read_text(encoding="utf-8"), "c.md") == "## \n- never Y\n"
 
 
 def test_a_list_item_over_a_rule_line_is_not_a_heading():
@@ -220,17 +224,41 @@ def test_a_byte_order_mark_does_not_hide_the_first_heading(tmp_path):
     (tmp_path / "CLAUDE.md").write_bytes("﻿## Prevention Conventions\n- never X\n".encode("utf-8"))
     r = run(tmp_path, "--write", "c.md")
     assert re.search(r"^\s*\d+  ## Prevention Conventions$", r.stdout, re.M), r.stdout
-    assert (tmp_path / "c.md").read_bytes() == b"## Prevention Conventions\n- never X\n"
+    raw = (tmp_path / "c.md").read_bytes()
+    assert sections_of(raw.decode("utf-8"), "c.md").encode("utf-8") == b"## Prevention Conventions\n- never X\n"
+    assert not raw.startswith(b"\xef\xbb\xbf")
 
 
 def test_the_copy_is_utf8_verbatim_and_wrote_names_its_real_length(tmp_path):
     """F3: a copy written in another encoding kept its character count, so only the bytes show
-    it, and `WROTE` must report what is on disk, not the measured total."""
+    it, and `WROTE` must report the sections' length as written, which is the `TOTAL`; the end
+    line after them is not counted."""
     body = "## Rules\n- never — § 6.1 “quoted” ✓\n"
     _claude(tmp_path, body)
     r = run(tmp_path, "--write", "c.md")
-    assert (tmp_path / "c.md").read_bytes() == body.encode("utf-8")
+    raw = (tmp_path / "c.md").read_bytes()
+    assert raw.startswith(body.encode("utf-8"))
+    assert sections_of(raw.decode("utf-8"), "c.md") == body
     assert f"WROTE c.md ({len(body)} characters)" in r.stdout
+
+
+def test_a_copy_whose_text_ends_without_a_newline_still_ends_on_a_blank_line(tmp_path):
+    """A `CLAUDE.md` with no final newline: the writer supplies the newline before the blank line
+    and the end line, and the digest covers the text as measured."""
+    text = "## Rules\n- never X"
+    _claude(tmp_path, text)
+    r = run(tmp_path, "--write", "c.md")
+    assert f"WROTE c.md ({len(text)} characters)" in r.stdout, r.stdout
+    assert (tmp_path / "c.md").read_text(encoding="utf-8") == f"{text}\n\nEND OF COPY {digest(text, 'c.md')}\n"
+
+
+def test_an_empty_set_is_written_empty_so_the_receipt_still_stops(tmp_path):
+    """A copy with no section gets no end line: an end line alone would be a copy the receipt
+    accepts, where an empty one stops."""
+    _claude(tmp_path, "# Title\n\nno sections here\n")
+    r = run(tmp_path, "--write", "c.md")
+    assert "WROTE c.md (0 characters)" in r.stdout, r.stdout
+    assert (tmp_path / "c.md").read_bytes() == b""
 
 
 def test_a_name_that_extends_another_is_measured_once(tmp_path):
@@ -239,7 +267,7 @@ def test_a_name_that_extends_another_is_measured_once(tmp_path):
     _claude(tmp_path, text)
     r = run(tmp_path, "--write", "c.md")
     assert r.stdout.splitlines()[-2:] == [f"{len(text):>8}  TOTAL", f"WROTE c.md ({len(text)} characters)"], r.stdout
-    assert (tmp_path / "c.md").read_text(encoding="utf-8") == text
+    assert sections_of((tmp_path / "c.md").read_text(encoding="utf-8"), "c.md") == text
 
 
 def test_gate_verdict_refuses_beside_an_older_convention_size(tmp_path):

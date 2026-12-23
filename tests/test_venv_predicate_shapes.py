@@ -29,8 +29,9 @@ because the result is a behaviour rather than a spelling.
 execute `resolve_yaml_python()` and diff the two. The shipped script's own
 behaviour on these shapes is covered separately and hermetically by
 `tests/test_claim_task_venv_python.py`, which builds yaml-less and absent
-interpreters and runs the real script. Making the two agree *by execution* over
-one shared corpus is the honest next step, and it is filed rather than faked.
+interpreters and runs the real script. Agreement *by execution* over one shared
+corpus was filed as `Q-291` and is built at the bottom of this module (Phase 532):
+`test_the_predicate_agrees_with_the_script_it_mirrors`.
 """
 import os
 import stat
@@ -209,3 +210,114 @@ def test_a_directory_where_python3_should_be_is_not_a_usable_venv(tmp_path):
     """
     (tmp_path / ".venv/bin/python3").mkdir(parents=True)
     assert _usable_venv_dir(tmp_path) is None
+
+
+# ── agreement by execution: the predicate against the script it mirrors (Phase 532) ──
+#
+# `Q-291`. Every shape above pins the predicate against the contract `claim_task.sh`
+# documents; nothing ran the script on the same tree. Here each shape is built once, the
+# real script resolves it, and the predicate is asked about the same tree. The script's
+# answer is observed, not inferred: only a yaml-less `python3` is on PATH, so a venv is
+# the only way to a `claimable` answer, and every capable interpreter is tagged. The LAST
+# tag is the interpreter that ran the entry-state program, which is the venv the script
+# resolved. The first version read the first tag, the first venv probed: the round's lens
+# made the last working candidate win, and the test stayed green.
+#
+# Scope: the script probes the main checkout's root and then the current one; the
+# predicate takes one root. In a plain repository the two roots are the same, which is
+# the case the two `--release` tests the predicate gates run in.
+
+from tests.test_claim_task_venv_python import (  # noqa: E402
+    _path_with,
+    _repo as _claim_repo,
+    _run as _run_claim_task,
+    _tagged_py3,
+    toolbox,  # noqa: F401 — the session fixture, imported so this module can request it
+)
+from tests.test_claim_task_venv_python import _yamlless_py3 as _yamlless_claim_py3  # noqa: E402
+
+
+def _nonexec_py3(bin_dir: Path, tags: Path) -> None:
+    _tagged_py3(bin_dir, tags).chmod(0o644)
+
+
+def _dir_py3(bin_dir: Path, tags: Path) -> None:
+    (bin_dir / "python3").mkdir(parents=True)
+
+
+def _windows(bin_dir: Path, tags: Path) -> None:
+    _tagged_py3(bin_dir.parent / "Scripts", tags)
+
+
+def _symlinked(bin_dir: Path, tags: Path) -> None:
+    """A venv whose `python3` is a link, as `python -m venv` makes it. The target tags the
+    venv's own `bin`, so the observation names the candidate the script probed."""
+    real = bin_dir.parent.parent / "real-interp" / "python3"
+    real.parent.mkdir(parents=True)
+    real.write_text(f'#!/bin/sh\necho "{bin_dir}" >> "{tags}"\nexec "{sys.executable}" "$@"\n')
+    real.chmod(0o755)
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "python3").symlink_to(real)
+
+
+def _yamlless(bin_dir: Path, tags: Path) -> None:
+    _yamlless_claim_py3(bin_dir, tags.parent / f"blocker-{bin_dir.parent.name}")
+
+
+def _capable(bin_dir: Path, tags: Path) -> None:
+    _tagged_py3(bin_dir, tags)
+
+
+def _empty_dir(bin_dir: Path, tags: Path) -> None:
+    bin_dir.parent.mkdir(parents=True)
+
+
+# Each shape: what `.venv` holds, what `venv` holds (None: absent).
+AGREEMENT_SHAPES = {
+    "nothing": (None, None),
+    "empty .venv": (_empty_dir, None),
+    "non-executable .venv": (_nonexec_py3, None),
+    "directory as python3": (_dir_py3, None),
+    "windows layout": (_windows, None),
+    "yaml-less .venv": (_yamlless, None),
+    "working .venv": (_capable, None),
+    "working venv": (None, _capable),
+    "both working": (_capable, _capable),
+    "broken .venv, working venv": (_empty_dir, _capable),
+    "yaml-less .venv, working venv": (_yamlless, _capable),
+    "non-executable .venv, working venv": (_nonexec_py3, _capable),
+    "symlinked .venv interpreter": (_symlinked, None),
+}
+
+
+@pytest.mark.parametrize("shape", list(AGREEMENT_SHAPES))
+def test_the_predicate_agrees_with_the_script_it_mirrors(shape, tmp_path, toolbox):  # noqa: F811
+    repo = _claim_repo(tmp_path / "r")
+    tags = tmp_path / "probed.txt"
+    for name, build in zip((".venv", "venv"), AGREEMENT_SHAPES[shape]):
+        if build is not None:
+            build(repo / name / "bin", tags)
+    sysbin = tmp_path / "sysbin"
+    _yamlless_claim_py3(sysbin, tmp_path / "blocker-sys")
+
+    r = _run_claim_task(repo, "--entry-state", "FEAT-0001",
+                        path=_path_with(toolbox, sysbin))
+    assert r.returncode in (0, 3), (r.returncode, r.stdout, r.stderr)
+    probed = tags.read_text().split() if tags.exists() else []
+    script = Path(probed[-1]) if r.returncode == 0 else None
+    assert (r.returncode == 0) == bool(probed), (
+        f"{shape}: the script answered {r.returncode} but probed {probed}; the observation "
+        "is broken, not the predicate")
+
+    # Non-vacuity: a script and a predicate that both stopped resolving anything would agree
+    # on every shape. A shape holding a working interpreter must resolve one (round 532).
+    holds_working = any(b in (_capable, _symlinked) for b in AGREEMENT_SHAPES[shape])
+    assert (r.returncode == 0) == holds_working, (
+        f"{shape}: claim_task.sh answered {r.returncode}, but this shape "
+        f"{'holds' if holds_working else 'holds no'} working interpreter")
+
+    predicate = _usable_venv_dir(repo)
+    assert (predicate / "bin" if predicate else None) == script, (
+        f"{shape}: claim_task.sh's resolve_yaml_python() resolved {script}, the test-side "
+        f"predicate resolved {predicate}. They decide the same question; one has moved."
+    )

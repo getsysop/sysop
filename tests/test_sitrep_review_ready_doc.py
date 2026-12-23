@@ -129,8 +129,8 @@ def test_a_review_ready_batch_with_a_stale_doc_routes_to_document_work(claimed):
     assert _close_collect_exit(claimed) == 6, "the close no longer refuses this doc"
     got = _survey(claimed["root"])
     rec = got["recommended_next"]
-    assert rec["command"] == (f"/document-work on {BRANCH} (re-stamps the pending-doc's "
-                              "branch_tip), then /review-close (batch 7)"), rec
+    assert rec["command"] == (f"/document-work on {BRANCH} (rewrites the pending-doc's "
+                              "branch_tip and summary), then /review-close (batch 7)"), rec
     assert "Review Ready" in rec["reason"] and "stale" in rec["reason"], rec
     assert any("1 commit(s) landed on " + BRANCH in d for d in rec["detail_lines"]), rec
     assert got["review_ready_stale"] == [7], got["review_ready_stale"]
@@ -308,7 +308,7 @@ def test_the_text_report_prints_the_stale_batch_s_next_line(claimed):
     _write_doc(claimed["ws"], claimed["doc_tip"])
     head = _text(claimed["root"]).split("RECOMMENDED NEXT")[0]
     assert ("  Batch 7      pending doc stale\n               ↳ next: /document-work on "
-            f"{BRANCH} (re-stamps the pending-doc's branch_tip), then /review-close "
+            f"{BRANCH} (rewrites the pending-doc's branch_tip and summary), then /review-close "
             "(batch 7)") in head, head
 
 

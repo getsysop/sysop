@@ -59,8 +59,7 @@ def _between(text: str, start: str, end: str, what: str) -> str:
     return text[a.start():b.start()]
 
 
-def _flat(span: str) -> str:
-    return re.sub(r"\s+", " ", span)
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 def _live(span: str) -> str:
@@ -198,8 +197,10 @@ def scope_problems(text: str) -> list[str]:
     raw = _between(fix, "**Fix it here**", "**File a task**", "the fix-here bullet")
     conds = _between(raw, "**Fix it here**", "Read the code before", "the fix-here conditions")
     subs = re.findall(r"(?m)^ {5}[-*+] ", conds)
-    if len(subs) != 4:
-        p.append(f"the fix-here bullet carries {len(subs)} conditions, not four")
+    # Five since Phase 526: Wade's answer of 2026-12-09 (`Q-804` (c), "No, file it instead")
+    # added that a fix never edits `tasks/index.yml`.
+    if len(subs) != 5:
+        p.append(f"the fix-here bullet carries {len(subs)} conditions, not five")
     bullet = _live(raw)
     for need, why in (
         ("only when all", "the conditions are no longer conjunctive"),
@@ -209,6 +210,8 @@ def scope_problems(text: str) -> list[str]:
          "a behaviour fix's new test is outside the diff and so blocks every behaviour fix"),
         ("it is not a migration, a production write, or auth or payment logic;",
          "the never-list clause is gone or no longer excludes all three"),
+        ("it does not edit `tasks/index.yml`: a note that needs an index change is filed;",
+         "a fix may edit the task index again, and item 3 stages a claim's flip with it"),
         ("no file it edits matches a glob in `.claude/security_map.md` or "
          "`.claude/security_map.project.md`;",
          "the security-map exclusion is gone or lost one of its two maps"),
@@ -254,6 +257,9 @@ def commit_problems(text: str) -> list[str]:
         p.append("the fix commit's message no longer starts `docs:`, the only seeded commit rule")
     if commit and not lines[commit[0]].startswith(RULE_A):
         p.append("the fix commit no longer opens with Rule A's check, chained with `&&`")
+    if commit and ' && python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git add -- ' \
+            not in lines[commit[0]]:
+        p.append("the fix commit no longer stops on another writer's staged `tasks/index.yml`")
     if commit and _commit_part(lines[commit[0]]).count(" -m ") != 1:
         p.append("the fix commit carries a message body: note text in a shell string runs its backticks")
     if len(rev) != 1 or not commit or rev[0] < commit[0]:
@@ -361,17 +367,18 @@ def filing_problems(text: str) -> list[str]:
     live = _live(item6)
     if "6. **File the notes routed to a task at the start of Step 4d, in one further commit.**" not in live:
         p.append("filing no longer waits for Step 4d, after Step 4c's status flip")
-    lines = _lines(_fence_with(item6, "git commit", "the filing commit"))
-    v = [i for i, ln in enumerate(lines) if "validate_tasks.py" in ln]
-    c = [i for i, ln in enumerate(lines) if "git commit" in ln]
-    if not v or not c or v[0] > c[0]:
-        p.append("the validator no longer runs before the filing commit")
-    if c and not lines[c[0]].startswith(RULE_A):
-        p.append("the filing commit no longer opens with Rule A's check, chained with `&&`")
-    if c and not _commit_part(lines[c[0]]).startswith('git commit -m "docs:'):
-        p.append("the filing commit's message no longer starts `docs:`, the only seeded commit rule")
-    if not states(live, "Never commit on a red validator: fix the data and re-run."):
-        p.append("a red validator no longer stops the filing commit")
+    # Phase 525 (`Q-804`): the filing commits through `close_index.py --file`, which builds it
+    # from HEAD's index plus the filed ids and validates that tree; `/add-task` Step 5.3, the
+    # validator on the working tree, fails on another writer's flip and is not run.
+    lines = _lines(_fence_with(item6, "python3 sysop/scripts/", "the filing commit"))
+    if lines != ['python3 sysop/scripts/close_index.py --merge-target "<merge target>" --file notes '
+                 '"<filed id>" --with "<other file>"']:
+        p.append("the filing no longer commits through `close_index.py --file notes` on the merge target")
+    if "Follow `/add-task` Steps 2, 3, 5.1 and 5.2:" not in live:
+        p.append("the filing runs `/add-task`'s working-tree validator, which fails on another writer's flip")
+    if not states(live, "Any other non-zero exit committed nothing: show its stderr, fix what it "
+                        "names in what you filed, never another writer's entry, and re-run it."):
+        p.append("a refused filing no longer stops, or now points the runner at another writer's entry")
     if "(`[]` for a review-batch branch or the unpushed-main group)" not in live:
         p.append("filed notes no longer say what `surfaced_by:` is for a target with no claimed task")
     lead4d = _live(_between(text, "### 4d. Land on `main`", "#### `direct` policy", "Step 4d's lead"))
@@ -471,7 +478,7 @@ CONTROLS = [
     ("scope", "no file it edits matches a glob", "a file it edits matches a glob"),
     ("scope", "     - a fix that changes behaviour adds the test that pins it, in the same commit.\n",
      "     - a fix that changes behaviour adds the test that pins it, in the same commit.\n     - or the session judges it safe.\n"),
-    ("scope", "only when all four hold:", "when any of these hold:"),
+    ("scope", "**Fix it here** only when all five hold:", "**Fix it here** when any of these hold:"),
     ("scope", "is in this close's merged diff", "is in the repository"),
     ("scope", " — apart from the test that pins a behaviour fix:", ":"),
     ("scope", "it came from the security twin, ", ""),
@@ -488,10 +495,12 @@ CONTROLS = [
                        "   git rev-parse HEAD\n   ```",
                        "   ```")),
     ("commit", _scoped("3. **Make", RECHECK,
-                       "   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && git add -- <each file the fixes edited> && git commit -m \"docs: review-close fix at close — <N> note(s)\"\n   git rev-parse HEAD\n",
-                       "   git rev-parse HEAD\n   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && git add -- <each file the fixes edited> && git commit -m \"docs: review-close fix at close — <N> note(s)\"\n")),
-    ("commit", _scoped("3. **Make", RECHECK, "   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && git add -- <each file the fixes edited>",
-                       "   git add -- <each file the fixes edited>")),
+                       "   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && python3 sysop/scripts/git_check.py nothing-staged \"tasks/index.yml\" && git add -- <each file the fixes edited> && git commit -m \"docs: review-close fix at close — <N> note(s)\"\n   git rev-parse HEAD\n",
+                       "   git rev-parse HEAD\n   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && python3 sysop/scripts/git_check.py nothing-staged \"tasks/index.yml\" && git add -- <each file the fixes edited> && git commit -m \"docs: review-close fix at close — <N> note(s)\"\n")),
+    ("commit", _scoped("3. **Make", RECHECK, "   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && python3 sysop/scripts/git_check.py nothing-staged",
+                       "   python3 sysop/scripts/git_check.py nothing-staged")),
+    # Phase 525 (`Q-804`): a claim's flip left staged by a failed commit stops the fix commit.
+    ("commit", _scoped("3. **Make", RECHECK, ' && python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git add', " && git add")),
     ("commit", 'fix at close — <N> note(s)"\n', 'fix at close — <N> note(s)" -m "<the notes>"\n', "3. **Make"),
     # Phase 421 (`Q-665`): the placement is Step 2b's `review_pins.py add`, and Step 2b's
     # `review_pins.py clean` is what sweeps it.
@@ -526,16 +535,16 @@ CONTROLS = [
     ("post", "Green now means the fix was the failure", "Green now means nothing"),
     ("post", "restore it with `git cherry-pick <fix-sha>`, take its notes back from item 6,", "leave it dropped,"),
     ("filing", "at the start of Step 4d, in one further commit.**", "now, in one further commit.**"),
-    ("filing", _scoped("6. **File the notes", "7. **Record for Step 8**", "   python3 sysop/scripts/validate_tasks.py\n", "")),
-    ("filing", 'git commit -m "docs: review-close file close notes', 'git commit -m "review-close: file close notes'),
-    ("filing", "Never commit on a red validator: fix the data and re-run.", "A red validator is advisory."),
+    ("filing", '--file notes "<filed id>"', '--file smoke "<filed id>"'),
+    ("filing", 'close_index.py --merge-target "<merge target>" --file notes', 'close_index.py --file notes'),
+    ("filing", "Follow `/add-task` Steps 2, 3, 5.1 and 5.2:", "Follow `/add-task` Steps 2, 3 and 5.1–5.3:"),
+    ("filing", "never another writer's entry, and re-run it.", "and re-run it."),
+    ("filing", "Any other non-zero exit committed nothing: show its stderr,", "Any other non-zero exit: show its stderr,"),
     ("filing", "(`[]` for a review-batch branch or the unpushed-main group)", "(`[]` for a review-batch branch)"),
     ("filing", "**First, file the notes `4a-fix` routed to a task**", "**Where useful, file the notes `4a-fix` routed to a task**"),
     ("filing", _scoped("6. **File the notes", "7. **Record for Step 8**",
-                       "   python3 sysop/scripts/validate_tasks.py\n   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && git add -- tasks/index.yml <each other file those steps wrote> && git commit -m \"docs: review-close file close notes — <N> task(s)\"\n",
-                       "   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && git add -- tasks/index.yml <each other file those steps wrote> && git commit -m \"docs: review-close file close notes — <N> task(s)\"\n   python3 sysop/scripts/validate_tasks.py\n")),
-    ("filing", _scoped("6. **File the notes", "7. **Record for Step 8**",
-                       "   python3 sysop/scripts/git_check.py head-is \"<merge target>\" && git add -- tasks/index.yml", "   git add -- tasks/index.yml")),
+                       '   python3 sysop/scripts/close_index.py --merge-target "<merge target>" --file notes "<filed id>" --with "<other file>"\n',
+                       '   python3 sysop/scripts/git_check.py head-is "<merge target>" && git add -- tasks/index.yml <each other file those steps wrote> && git commit -m "docs: review-close file close notes — <N> task(s)"\n')),
     ("report", "Close notes:   <N collected", "Notes seen:    <N collected"),
     ("report", "re-check <APPROVED | BLOCKED — dropped | VOID — dropped | not run: nothing fixed>", "re-check <APPROVED>"),
     ("report", "Close notes:   <N collected", "<!-- Close notes: --> <N collected"),
@@ -588,7 +597,7 @@ LEGAL = [
     (r'(?m)^(\s*python3 sysop/scripts/review_pins\.py add )"<fix-sha>"$', r"\1'<fix-sha>'"),
     (r'(?m)^(\s*python3 sysop/scripts/review_pins\.py add )"<fix-sha>"$', r"\1<fix-sha>"),
     (r"(?m)^(\s*git rebase --onto )<fix-sha>~1 <fix-sha>$", r'\1"<fix-sha>~1" "<fix-sha>"'),
-    (r"only when all (?:four|of these) hold:", "only when all of these hold:"),
+    (r"(?<=Fix it here\*\* )only when all (?:five|of these) hold:", "only when all of these hold:"),
     (r"(?m)^( {5})[-*+] (it is not a migration)", r"\1* \2"),
     (r"(?m)^(   )[-*+] (\*\*Fix it here\*\*)", r"\1* \2"),
     (r"(?m)^(\s*git rev-parse HEAD)$(?=\n\s*```\n\n\s*Write the printed SHA)", r"\1  # the fix SHA"),

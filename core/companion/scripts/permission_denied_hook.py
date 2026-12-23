@@ -42,12 +42,19 @@ PROTECTED_BRANCHES = ("main", "master")
 VENV_PREFIX = "PATH=.venv/bin:$PATH "
 
 
+def _git_env() -> dict[str, str]:
+    """`os.environ` without git's discovery variables: an inherited `GIT_DIR` outranks
+    `git -C`, and the advice would name another repository's branch or venv."""
+    return {k: v for k, v in os.environ.items()
+            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
+
+
 def _main_repo_root(cwd: str) -> str:
     """Resolve the main repo root (handles worktrees via git-common-dir)."""
     try:
         cp = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--git-common-dir"],
-            capture_output=True, text=True, timeout=5, check=False,
+            capture_output=True, text=True, timeout=5, check=False, env=_git_env(),
         )
     except (subprocess.SubprocessError, OSError):
         return cwd
@@ -69,10 +76,12 @@ def _has_venv(cwd: str) -> bool:
 
 
 def _current_branch(cwd: str) -> str:
+    # `branch --show-current`: `rev-parse --abbrev-ref HEAD` prints `heads/main` when a
+    # tag shares the name, which no protected name matches (`Q-703`). Detached is "".
     try:
         cp = subprocess.run(
-            ["git", "-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True, text=True, timeout=5, check=False,
+            ["git", "-C", cwd, "branch", "--show-current"],
+            capture_output=True, text=True, timeout=5, check=False, env=_git_env(),
         )
     # A branch named in bytes that are not UTF-8 is never a protected branch, so
     # "" (no match) is the true answer, not a traceback out of the hook (`Q-612`).
@@ -108,11 +117,14 @@ def _strip_cd_prefix(command: str) -> str:
 
 
 def _match_protected_push(stripped: str, cwd: str) -> str | None:
-    m = re.match(r'^git\s+push\s+(?:-u\s+)?origin\s+(main|master)\b(.*)$', stripped)
+    # The branch by name, by full name, or as a `<src>:` destination (Rule B pushes
+    # `"<SHA>:refs/heads/<default branch>"`); the refspec is echoed as it was denied.
+    m = re.match(r'''^git\s+push\s+(?:-u\s+)?origin\s+(["']?)((?:[^\s:"']+:)?(?:refs/heads/)?(?:main|master))\1(?=\s|$)(.*)$''',
+                 stripped)
     if not m:
         return None
-    branch = m.group(1)
-    tail = m.group(2).strip()
+    branch = m.group(2)
+    tail = m.group(3).strip()
     suffix = f" {tail}" if tail else ""
     venv_hint = ""
     if _has_venv(cwd):

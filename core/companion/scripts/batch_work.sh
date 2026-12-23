@@ -42,30 +42,52 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
 # ── Helper: resolve the primary checkout ──────────────────────
 # Locks always live under the MAIN repo (Phase 32), so every worktree and every
 # cwd sees one lock state. `git rev-parse --git-common-dir` returns the `.git`
-# DIRECTORY — the repo root is its dirname — and from a main checkout it
-# answers with the relative `.git`, which has to be absolutised first. Query and
-# `cd` share the ambient cwd, so a relative answer resolves against the same
-# directory it was measured from.
+# DIRECTORY — the repo root is its dirname.
 #
-# Kept inline rather than sourced from a shared helper. The same resolution is
-# duplicated on purpose in claim_task.sh, next_task.py, validate_tasks.py and
-# scope_overlap.py, each carrying a comment naming the others: these files are
-# delivered independently, and a claim that fails because a sourced helper was
-# missing from a partial install is worse than the duplication.
+# An ABSOLUTE answer (a linked worktree, or a git dir outside the checkout) is
+# already physical, as git prints it. A RELATIVE answer (`.git`, `../.git`) is
+# resolved with `cd` + LOGICAL `pwd`, as it always was, and then printed in
+# `--show-toplevel`'s spelling when that names the same directory (`-ef`):
+# symlinks resolved and the on-disk case, the spelling git prints (and the
+# Python resolvers, when their root comes from the working directory). The
+# logical `pwd` alone printed the caller's spelling (a symlinked parent, a
+# miscased path, whose case bash's builtin `pwd -P` keeps); both spellings name
+# one directory, so only the printed paths differed. Not `pwd -P`, nor
+# `--path-format=absolute`: where `.git` is itself a symlink, both follow it out
+# of the checkout, and this root also locates the main-checkout guards here and
+# the task index in claim_task.sh, which then fail. That layout's lock
+# directory still differs from a linked worktree's and from the Python
+# resolvers' (which `.resolve()` the link), as before. Where
+# `core.worktree` or `GIT_WORK_TREE` puts the work tree elsewhere, `-ef` fails
+# and the root stays the logical one, as before.
+#
+# The same resolution is copied, not shared, in close_batch.sh
+# (`resolve_main_root`) and claim_task.sh (`resolve_primary_root`); the shell
+# copies live in each script, not in `_git_lib.sh`. Find every copy, shell and
+# Python, with `grep -rn -e '--git-common-dir' sysop/scripts/`.
 resolve_main_root() {
-  local common_dir
+  local common_dir root top
   common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || return 1
   [[ -n "$common_dir" ]] || return 1
   if [[ "$common_dir" = /* ]]; then
     dirname "$common_dir"
-  else
+    return 0
+  fi
   # `CDPATH= cd`, not bare `cd`: git answers with the RELATIVE `.git` from a
   # primary checkout, and `cd .git` consults `CDPATH` because the operand starts
   # with neither `/`, `./` nor `../`. An exported `CDPATH` therefore resolved this
   # to a decoy elsewhere AND made `cd` echo the directory it reached, doubling the
   # value. Found by execution in Phase 264's round, in the guard path that made
   # this helper newly load-bearing.
-    dirname "$(CDPATH= cd "$common_dir" && pwd)"
+  root="$(dirname "$(CDPATH= cd "$common_dir" && pwd)")"
+  # Plain `pwd`, not `pwd -P`: where `.git` is itself a symlink, `pwd -P` follows
+  # it out of the checkout. Then git's spelling of the same directory, when it
+  # has one: `-ef`, because with `core.worktree` or `GIT_WORK_TREE` set the work
+  # tree is another directory, and the root here stays where it always was.
+  if top="$(git rev-parse --show-toplevel 2>/dev/null)" && [[ -n "$top" && "$top" -ef "$root" ]]; then
+    printf '%s\n' "$top"
+  else
+    printf '%s\n' "$root"
   fi
 }
 
@@ -106,8 +128,8 @@ resolve_main_root() {
 # documents as the main worktree; a first entry marked `bare` means there is no
 # main working tree, so the caller's own is the best answer available.
 #
-# `resolve_main_root` is left exactly as it is: it resolves the LOCK directory,
-# and that path is duplicated verbatim in claim_task.sh, close_batch.sh,
+# `resolve_main_root` is not narrowed this way: it resolves the LOCK directory,
+# and that path is resolved the same way in claim_task.sh, close_batch.sh,
 # next_task.py, validate_tasks.py, scope_overlap.py and (Phase 368)
 # archive_review_tasks.py. Changing it here alone
 # would put two scripts' locks in different places in precisely the layouts where
@@ -157,6 +179,13 @@ _SYSOP_GIT_LIB="$(dirname "${BASH_SOURCE[0]}")/_git_lib.sh"
 { [[ -f "$_SYSOP_GIT_LIB" && -r "$_SYSOP_GIT_LIB" ]] && source "$_SYSOP_GIT_LIB"; } || {
   echo "❌ _git_lib.sh is missing or unreadable beside batch_work.sh — it ships with every install." >&2
   echo "   Restore the scripts directory: bash sysop/scripts/sysop-update.sh (with --yes in a non-interactive shell)" >&2
+  exit 1
+}
+# A preserved older `_git_lib.sh` (`--update` keeps a consumer-modified one) can lack a
+# helper this script calls after it has started writing; refuse before anything is written.
+declare -F _tracker_lock_restore_traps >/dev/null || {
+  echo "❌ _git_lib.sh beside batch_work.sh is older than batch_work.sh: it has no _tracker_lock_restore_traps." >&2
+  echo "   Update the two together: bash sysop/scripts/sysop-update.sh (with --yes in a non-interactive shell)" >&2
   exit 1
 }
 DEFAULT_BRANCH="$(resolve_default_branch "$MAIN_ROOT" 2>/dev/null)" || DEFAULT_BRANCH=""
@@ -245,7 +274,7 @@ refuse_on_structural_fence() {
 # template nests `### Batch <N>` under `## Round N` and states no numbering
 # scope. (An earlier version of this comment added "and no shipped skill derives
 # the next number from existing headers". That is FALSE and was corrected in
-# Phase 211: `codebase-review/SKILL.md:171` and `security-audit/SKILL.md:188` —
+# Phase 211: `codebase-review/SKILL.md:172` and `security-audit/SKILL.md:189` —
 # the only two writers of batch headers in the tree — both say `next_batch_number`
 # = highest Batch N + 1, i.e. a file-global rule. It does not rescue the
 # whole-file refusal, because nothing ENFORCES that rule and a per-round tracker
@@ -515,9 +544,15 @@ write_batch_lock() {
   fi
 
   lock_file="${locks_dir}/BATCH-${batch_num}.lock"
-  if [[ -f "$lock_file" ]]; then
+  if [[ -f "$lock_file" && -s "$lock_file" ]]; then
     echo "ℹ️  Batch lock already present (left as-is): ${lock_file}"
     return 0
+  fi
+  # An EMPTY lock is never a claim: an older version of this function left one
+  # when a signal landed mid-write (`Q-802`). It is replaced by the rename below,
+  # not adopted.
+  if [[ -f "$lock_file" ]]; then
+    echo "ℹ️  Replacing an empty batch lock (an earlier write was interrupted): ${lock_file}"
   fi
 
   # Checked, not left to errexit: a Pending claim calls this inside the critical
@@ -551,23 +586,46 @@ write_batch_lock() {
   # the lock invalid YAML, and scope_overlap.py parses locks as YAML — a
   # malformed lock would silently drop the batch out of the in-flight set,
   # which is the defect this whole change exists to fix.
-  if ! cat > "$lock_file" <<EOF
-task_id: BATCH-${batch_num}
-status: in_progress
-agent: batch_work.sh
-branch: ${branch}
-mode: worktree
-workspace: ${workspace}
-started: ${timestamp}
-expires: ${expires}
-files_impacted:
-  - (update manually or via git diff --name-only ${DEFAULT_BRANCH}...HEAD)
-# plan_summary and notes are free text: quote a value that contains ": " (plan_summary: "a: b"), or every YAML reader of this lock (/sitrep, the collision checks) sees it as unreadable.
-plan_summary: (update with a one-line description of the work)
-notes:
-EOF
-  then
-    rm -f "$lock_file" 2>/dev/null || true
+  #
+  # Written whole to a temporary file in the locks directory, then renamed into place,
+  # so the lock path holds either nothing or the complete lock (`Q-802`). A
+  # redirect straight onto the lock created it empty before its first byte, so a
+  # signal in between left an empty lock that every reader parsed as a lock with
+  # no fields. No signal handling here, on purpose: ignoring HUP and putting it
+  # back after the tracker mutex has armed its EXIT trap restores the kernel
+  # default, and a SIGHUP then skips that trap and strands the mutex (see
+  # `_tracker_lock_restore_traps`). A signal now leaves at most the temporary
+  # file, whose leading dot and `.tmp` ending keep it out of every lock reader's
+  # `*.lock` pattern. `printf`, not a heredoc: bash 3.2 writes a heredoc to a temp
+  # file of its own. `set -C` refuses a regular file (or a link to one) already at
+  # the temporary path, and the check before the `mv` refuses what it writes
+  # through: a link to a device or another non-regular file.
+  local lock_body tmp_file
+  lock_body=$(printf '%s\n' \
+    "task_id: BATCH-${batch_num}" \
+    "status: in_progress" \
+    "agent: batch_work.sh" \
+    "branch: ${branch}" \
+    "mode: worktree" \
+    "workspace: ${workspace}" \
+    "started: ${timestamp}" \
+    "expires: ${expires}" \
+    "files_impacted:" \
+    "  - (update manually or via git diff --name-only refs/heads/${DEFAULT_BRANCH}...HEAD)" \
+    '# plan_summary and notes are free text: quote a value that contains ": " (plan_summary: "a: b"), or every YAML reader of this lock (/sitrep, the collision checks) sees it as unreadable.' \
+    "plan_summary: (update with a one-line description of the work)" \
+    "notes:")
+  tmp_file="${locks_dir}/.BATCH-${batch_num}.lock.$$.tmp"
+  rm -f "$tmp_file" 2>/dev/null || true
+  if ! ( set -C; printf '%s\n' "$lock_body" > "$tmp_file" ) >/dev/null; then
+    rm -f "$tmp_file" 2>/dev/null || true
+    echo "❌ Could not write ${lock_file} — batch lock not written." >&2
+    return 1
+  fi
+  # A directory at the lock path would take the file inside it at exit 0.
+  if [[ ! -f "$tmp_file" || -L "$tmp_file" || -d "$lock_file" ]] \
+     || ! mv -f "$tmp_file" "$lock_file"; then
+    rm -f "$tmp_file" 2>/dev/null || true
     echo "❌ Could not write ${lock_file} — batch lock not written." >&2
     return 1
   fi
@@ -934,13 +992,21 @@ claim_batch() {
   # that leaked the mutex and wedged every later claim, while `close_batch.sh`
   # survived the same signal because it has a real EXIT trap. EXIT covers HUP,
   # TERM and INT together, so it is strictly more than the pair it replaces.
+  # The two dispositions armed here are saved first and put back after, each by
+  # `eval` when it had one, not disarmed with `trap - INT TERM`: on bash 5.x that
+  # makes a SIGINT IGNORED AT ENTRY live (a claim a script started with `&`), so the
+  # rest of the script died on the next SIGINT. The arm itself is refused for such a
+  # signal, so it stays ignored inside. HUP is not armed here, so it is not touched.
+  local saved_int="" saved_term=""
+  saved_int="$(trap -p INT)"; saved_term="$(trap -p TERM)"
   trap 'tracker_lock_release' EXIT
   trap 'tracker_lock_release; exit 130' INT TERM
   # `|| rc=$?` also suppresses errexit for the whole body — which is what the
   # call site's own `|| exit 1` already did before this wrapper existed, so the
   # body's error handling is unchanged rather than newly relaxed.
   _claim_batch_locked "$@" || rc=$?
-  trap - INT TERM
+  if [ -n "$saved_int" ]; then eval "$saved_int"; else trap - INT; fi
+  if [ -n "$saved_term" ]; then eval "$saved_term"; else trap - TERM; fi
   # The EXIT trap is deliberately NOT disarmed. `tracker_lock_release` is
   # idempotent — it returns immediately once `TRACKER_LOCK_FILE` is empty — so
   # leaving it armed costs a no-op at script exit and buys coverage of every path
@@ -1120,8 +1186,11 @@ _claim_batch_locked() {
     echo "   freshness check is unavailable."
   else
     echo "📥 Pulling latest ${DEFAULT_BRANCH}..."
-    git -C "$MAIN_ROOT" pull --ff-only origin "$DEFAULT_BRANCH" 2>/dev/null || {
-      echo "❌ git pull --ff-only origin ${DEFAULT_BRANCH} failed in ${MAIN_ROOT}." >&2
+    # The remote's branch, by full name: a bare `main` fetches origin's TAG `main`
+    # when it has one, and the pull then fast-forwards onto the tag's commit or
+    # reads "Already up to date" over a stale branch, at exit 0 either way (`Q-703`).
+    git -C "$MAIN_ROOT" pull --ff-only origin "refs/heads/${DEFAULT_BRANCH}" 2>/dev/null || {
+      echo "❌ git pull --ff-only origin refs/heads/${DEFAULT_BRANCH} failed in ${MAIN_ROOT}." >&2
       echo "   Refusing the claim — nothing was written: no branch, no worktree, no lock." >&2
       echo "   'origin' is configured, so this is one of three things, and claiming is" >&2
       echo "   unsafe under all of them:" >&2
@@ -1131,7 +1200,7 @@ _claim_batch_locked() {
       echo "     · ${DEFAULT_BRANCH} has diverged from origin/${DEFAULT_BRANCH} — reconcile" >&2
       echo "       first, or the flip commits onto a base the batch was never" >&2
       echo "       reviewed against." >&2
-      echo "   Diagnose with: git -C $(printf '%q' "$MAIN_ROOT") pull --ff-only origin ${DEFAULT_BRANCH}" >&2
+      echo "   Diagnose with: git -C $(printf '%q' "$MAIN_ROOT") pull --ff-only origin refs/heads/${DEFAULT_BRANCH}" >&2
       return 1
     }
   fi
@@ -1522,7 +1591,8 @@ if [[ "${1:-}" == "--release" ]]; then
   fi
   # `-ef` (same device+inode), NOT a string compare: `pwd -P` resolves symlinks
   # but not CASE, and `REPO_ROOT` carries the on-disk spelling while
-  # `REL_MAIN_ROOT` carries the spelling the caller entered. On a
+  # `REL_MAIN_ROOT` carried the spelling the caller entered (on-disk now, from
+  # `--show-toplevel`; a linked worktree's answer is the path git recorded). On a
   # case-insensitive filesystem the two reach the same directory and compare
   # unequal, which refused a legitimate release FROM the main checkout.
   REL_MAIN_REAL="$(cd "$REL_MAIN_ROOT" && pwd -P 2>/dev/null)" || REL_MAIN_REAL="$REL_MAIN_ROOT"

@@ -368,6 +368,31 @@ def test_staleness_flags_changed_file_in_real_repo(tmp_path):
     assert by_file["app/safe.py"] == "current"
 
 
+def test_staleness_flags_a_file_moved_since_the_scan(tmp_path):
+    """Paired, a move listed only the new path, so a finding on the old path read `current`
+    while pointing at a file that no longer exists (`Q-789`'s class, found by its round)."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (["init", "-q"], ["config", "user.email", "t@t"], ["config", "user.name", "t"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True)
+    (repo / "app").mkdir()
+    (repo / "app" / "db.py").write_text("v1\n")
+    (repo / "app" / "safe.py").write_text("safe\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "seed"], check=True)
+    commit = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run(["git", "-C", str(repo), "mv", "app/db.py", "lib_db.py"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "move"], check=True)
+    stamp = _full_stamp(repo, revision={"versioned": True, "commit": commit, "dirty": False})
+    _write_report(repo, "20260724-000023",
+                  [_finding(file="app/db.py"), _finding(id="F2", file="app/safe.py")], stamp)
+    r = ing.ingest(repo, scope=None, include_ingested=True)
+    by_file = {f["file"]: f["stale"] for f in r["findings"]}
+    assert by_file["app/db.py"] == "stale"
+    assert by_file["app/safe.py"] == "current"
+
+
 # --------------------------------------------------------------------------- #
 # Fold-once marker (R1-M3, R2-M5)
 # --------------------------------------------------------------------------- #

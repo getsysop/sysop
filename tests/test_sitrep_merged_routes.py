@@ -230,7 +230,8 @@ def test_a_kept_branch_outranks_the_queue_and_in_progress_work(tmp_path):
                         commits_ahead=1)
     s = ss.Survey(timestamp=datetime(2026, 11, 9, tzinfo=timezone.utc), main_root=tmp_path,
                   head_short="a", tasks=[task], review_batches=[pending],
-                  discrepancies=[kept], stale_days=7, open_roadmap_ids=["FEAT-2"])
+                  discrepancies=[kept], stale_days=7, open_roadmap_ids=["FEAT-2"],
+                  frontier=ss.Frontier(has_focus=True, focus=1, ready=["FEAT-2"]))
     rec = ss._recommended_next(s)
     assert rec.command == "/review-close" and "kept a branch" in rec.reason, rec
     s.discrepancies = []

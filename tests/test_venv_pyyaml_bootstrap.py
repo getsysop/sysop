@@ -206,6 +206,7 @@ def consumer(tmp_path):
     (root / "sysop" / "scripts").mkdir(parents=True)
     # check_skill_models.py imports the last three.
     for name in [*FATAL, SOFT, "_log.py", "_model_roles.py", "_doc_drift.py", "_ignored_link.py",
+                 "reverted_heads.py",  # Phase 537: sitrep_survey.py imports it
                  "migrate_skill_model.py",
                  "_skill_walk.py"]:
         (root / "sysop" / "scripts" / name).write_bytes((SCRIPTS / name).read_bytes())

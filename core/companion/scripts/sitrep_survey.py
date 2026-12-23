@@ -151,6 +151,7 @@ except ImportError:
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _doc_drift  # noqa: E402
 import _ignored_link  # noqa: E402  Step 1a's tooling-link rule, shared (`Q-775`)
+import reverted_heads  # noqa: E402  `/review-close` Step 1-pre's recorded-head check
 
 
 # ── Constants ────────────────────────────────────────────────────
@@ -529,7 +530,9 @@ def _finalize_worktree(d: dict[str, str], main_root: Path) -> Worktree:
 # ── tasks/index.yml reading ──────────────────────────────────────
 
 
-def _read_index(main_root: Path, unreadable: list | None = None) -> dict[str, dict[str, Any]]:
+def _read_index(main_root: Path, unreadable: list | None = None,
+                phases: list | None = None) -> dict[str, dict[str, Any]]:
+    """`tasks/index.yml`'s tasks by id. `phases`, when given, receives its phase mappings."""
     p = main_root / "tasks" / "index.yml"
     if not p.is_file():
         return {}
@@ -549,6 +552,8 @@ def _read_index(main_root: Path, unreadable: list | None = None) -> dict[str, di
                           "the survey read the task index as EMPTY, so every "
                           "task state in this report is unreliable", unreadable)
         return {}
+    if phases is not None and isinstance(data.get("phases"), list):
+        phases.extend(p for p in data["phases"] if isinstance(p, dict))
     out: dict[str, dict[str, Any]] = {}
     for t in tasks or []:
         if isinstance(t, dict) and t.get("id"):
@@ -1092,6 +1097,24 @@ def _containing_heads(branch: str, main_root: Path) -> list[str]:
     return sorted(refs, key=lambda r: (len(r), r))
 
 
+MERGE_RECORDS = "refs/sysop/merged-by-close/"
+
+
+def _merge_record(main_root: Path, branch: str) -> bool:
+    """Whether a close's merge record lands `branch` (`Q-648`), as `feature_branch.py landed`
+    reads it: `/review-close` Step 4a wrote `refs/sysop/merged-by-close/<branch>` at the tip it
+    merged into the default branch, and Step 6 deletes it. One equal to the local tip, inside
+    the local default branch, is a close that merged the branch and stopped before Step 6."""
+    default = resolve_default_branch(main_root)
+    if not branch or not default or branch == default:
+        return False
+    tip = _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"],
+               cwd=str(main_root))
+    return bool(tip) and _git(
+        ["rev-parse", "--verify", "--quiet", f"{MERGE_RECORDS}{branch}^{{commit}}"],
+        cwd=str(main_root)) == tip and _is_ancestor(tip, f"refs/heads/{default}", main_root)
+
+
 def _landed_by(branch: str, main_root: Path) -> str:
     """The number of a recorded PR whose head contains `branch`'s tip, or "".
 
@@ -1132,6 +1155,37 @@ def _held_doc_names(main_root: Path, branch: str) -> list[str]:
     return [name for name, _ in _held_docs(main_root, branch)]
 
 
+def _claim_docs(main_root: Path, branch: str, lock: "Lock | None",
+                worktree: "Worktree | None") -> list[str]:
+    """The pending docs naming `branch`: the held ones in the main checkout, then each one
+    still in the branch's workspace (its linked worktree, its lock's `workspace:`), which no
+    close has collected. A PR merged outside a close leaves its doc there (`Q-727`).
+    `/review-close` Step 2a step 0b (`feature_branch.py landed`) reads the same places for its PR
+    arm, and `_landed_claim` is this function's one reader."""
+    names = _held_doc_names(main_root, branch)
+    spaces: list[Path] = []
+    if worktree is not None and not worktree.is_main:
+        spaces.append(worktree.path)
+    if lock is not None and lock.workspace:
+        ws = Path(lock.workspace)
+        spaces.append(ws if ws.is_absolute() else main_root / ws)
+    seen: list[Path] = []
+    for ws in spaces:
+        try:
+            if (not ws.is_dir() or _same_dir(ws, main_root)
+                    or any(_same_dir(ws, other) for other in seen)):
+                continue
+        except (OSError, ValueError):
+            continue
+        seen.append(ws)
+        # Only from a workspace on the branch, as step 0b reads it: a detached or mid-rebase
+        # one may hold work the branch does not.
+        if _git(["branch", "--show-current"], cwd=str(ws), hermetic=True) != branch:
+            continue
+        names += [f"{name} in workspace {ws}" for name in _held_doc_names(ws, branch)]
+    return names
+
+
 def _hold_clear_step(target: str) -> str:
     """The step a `hold:` asks of a human, for any `pending_doc_hold.py clear` TARGET
     (a task id, a branch or a doc name)."""
@@ -1154,10 +1208,12 @@ def _landed_claim(main_root: Path, branch: str, lock: "Lock | None",
 
     Three conditions, each closing a population containment alone admits:
 
-    1. **A held doc names the branch** in the main checkout's pending-docs. That
-       is the only reason a close leaves a merged branch alive (Step 6's HARD
-       RULE), and it excludes an unstarted claim, whatever its workspace mode,
-       and every branch no claim produced.
+    1. **A pending doc names the branch** in the main checkout's pending-docs, where
+       a close held it (Step 6's HARD RULE keeps a merged branch alive for it), or in
+       the branch's workspace, where `/document-work` wrote it and no close has collected
+       it, as when the PR merged outside a close (`_claim_docs`, `Q-727`). It excludes
+       an unstarted claim, whatever its workspace mode (`/document-work` writes no doc
+       for a branch with no commit of its own), and every branch no claim produced.
     2. **A recorded head contains the branch's tip.**
     3. **No live tip has moved past that head.** A `--clone` claim's work lives
        in its own clone and may be pushed to `origin/<branch>` while the
@@ -1166,7 +1222,7 @@ def _landed_claim(main_root: Path, branch: str, lock: "Lock | None",
        workspace on the branch is live work (`_live_work_past`, shared with
        `_merged_into_default`, the `direct` twin).
     """
-    if not branch or not _held_doc_names(main_root, branch):
+    if not branch or not _claim_docs(main_root, branch, lock, worktree):
         return ""
     heads = _containing_heads(branch, main_root)
     if not heads:
@@ -1190,9 +1246,12 @@ def _merged_into_default(main_root: Path, branch: str, lock: "Lock | None",
 
     Its conditions are `_landed_claim`'s, with ancestry in place of the recorded head:
 
-    1. **A pending doc names the branch.** Ancestry alone admits every branch no claim
-       produced. A doc does not exclude a claim with 0 commits whose `/document-work` wrote it into
-       the main checkout's pending-docs: that reads merged here and is reviewed by the close, whose
+    1. **A pending doc names the branch**, in the main checkout, **or a close's merge record
+       does** (`_merge_record`), whose close may have routed the doc already. Ancestry alone
+       admits every branch no claim produced. A doc still in the branch's workspace does not count here, as
+       step 0b's `in <ref>` arm, which needs a held doc's `held_since:`, does not take one. A doc does not exclude a claim with 0 commits whose `/document-work` wrote it into
+       the main checkout's pending-docs: that reads merged here and is rejected by the close (no
+       commits past its base), whose
        step 0b also asks for the `held_since:` stamp (Phase 360).
     2. **The local branch's tip is an ancestor of the local default branch or of its
        remote-tracking ref** (`_default_branch_refs`): a close whose push has not happened yet
@@ -1204,7 +1263,7 @@ def _merged_into_default(main_root: Path, branch: str, lock: "Lock | None",
 
     Returns the first containing ref in `_default_branch_refs` order — the local branch first.
     """
-    if not branch or not _held_doc_names(main_root, branch):
+    if not branch or not (_held_doc_names(main_root, branch) or _merge_record(main_root, branch)):
         return ""
     if branch == resolve_default_branch(main_root):
         return ""
@@ -1212,12 +1271,48 @@ def _merged_into_default(main_root: Path, branch: str, lock: "Lock | None",
                cwd=str(main_root))
     if not tip:
         return ""
-    bases = [ref for ref in _default_branch_refs(main_root) if _is_ancestor(tip, ref, main_root)]
+    bases = [(short, full) for short, full in _default_branch_ref_names(main_root)
+             if _is_ancestor(tip, full, main_root)]
     if not bases:
         return ""
-    if _live_work_past(main_root, branch, lock, worktree, dirty, bases):
+    if _live_work_past(main_root, branch, lock, worktree, dirty, [full for _, full in bases]):
         return ""
-    return bases[0]
+    return bases[0][0]
+
+
+def _unrecorded_squash(main_root: Path, branch: str, lock: "Lock | None",
+                       worktree: "Worktree | None", dirty: bool) -> tuple[str, str, str, str] | None:
+    """Where the local default branch took this claim's files, as (commit, PR or "", default
+    branch, `reverted_heads.kept_since`'s "kept" or "changed"), for a branch a close merged that no recorded head contains and the default branch
+    does not (`Q-727`); else None. `feature_branch.py landed`'s `UNRECORDED SQUASH:` arm, read the
+    same way: a held doc stamped `held_since:` names the branch, the local default branch's
+    first-parent line holds the tip's version of every file the branch changed outside
+    `tasks/` and `sysop/` (`reverted_heads.took_files`), the default branch has not lost part of
+    the change since (`kept_since`), no recorded head of that PR exists to have refused it, and
+    no live work is past the tip. A
+    squash from before PR heads were recorded leaves exactly this; recording that PR's head
+    turns it into `_landed_claim`'s case."""
+    if not branch or not any(fm.get("held_since") for _, fm in _held_docs(main_root, branch)):
+        return None
+    default = resolve_default_branch(main_root)
+    if not default or branch == default:
+        return None
+    tip = _git(["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"],
+               cwd=str(main_root))
+    if (not tip or _containing_heads(branch, main_root)
+            or _is_ancestor(tip, f"refs/heads/{default}", main_root)):
+        return None
+    try:
+        took = reverted_heads.took_files(str(main_root), tip, f"refs/heads/{default}")
+        kept = took and reverted_heads.kept_since(str(main_root), tip, f"refs/heads/{default}")
+    except reverted_heads.GitFailed:
+        return None
+    if (not took or kept == "lost"
+            or (took[1] and _git(["rev-parse", "--verify", "--quiet",
+                                  f"refs/sysop/merged-pr-heads/{took[1]}"], cwd=str(main_root)))
+            or _live_work_past(main_root, branch, lock, worktree, dirty, [tip])):
+        return None
+    return took[0], took[1], default, kept
 
 
 def _live_work_past(main_root: Path, branch: str, lock: "Lock | None",
@@ -1409,7 +1504,7 @@ def _default_branch_ladder(main_root: Path, refused: list[str] | None = None) ->
         return _emit(have[0])
     if not have and not _git(["rev-parse", "--verify", "--quiet", "HEAD"],
                              cwd=str(main_root)):
-        unborn = _git(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd=str(main_root))
+        unborn = _git(["branch", "--show-current"], cwd=str(main_root))  # never `heads/<n>`
         if unborn:
             return _emit(unborn)
     return ""
@@ -1417,16 +1512,24 @@ def _default_branch_ladder(main_root: Path, refused: list[str] | None = None) ->
 
 def _default_branch_refs(main_root: Path) -> list[str]:
     """Every ref that IS the default branch here: the local branch and its
-    remote-tracking ref, whichever exist. `[]` when no default branch resolves.
-    `_commits_ahead_of_main` excludes commits reachable from any of them."""
+    remote-tracking ref, whichever exist, as full names. `[]` when no default
+    branch resolves. `_commits_ahead_of_main` excludes commits reachable from any
+    of them."""
+    return [full for _, full in _default_branch_ref_names(main_root)]
+
+
+def _default_branch_ref_names(main_root: Path) -> list[tuple[str, str]]:
+    """`(display, full)` for each of `_default_branch_refs`: `main` with
+    `refs/heads/main`, `origin/main` with `refs/remotes/origin/main`. Git reads the
+    full name, because a bare `main` resolves a same-named tag first (`Q-703`); a
+    report prints the short one."""
     name = resolve_default_branch(main_root)
     if not name:
         return []
     remote = _default_remote(main_root) or "origin"
-    return [
-        ref for ref in (name, f"{remote}/{name}")
-        if _git(["rev-parse", "--verify", "--quiet", ref], cwd=str(main_root))
-    ]
+    pairs = ((name, f"refs/heads/{name}"), (f"{remote}/{name}", f"refs/remotes/{remote}/{name}"))
+    return [(short, full) for short, full in pairs
+            if _git(["rev-parse", "--verify", "--quiet", full], cwd=str(main_root))]
 
 
 def _default_remote(main_root: Path) -> str:
@@ -1757,7 +1860,7 @@ def _measured_drift(doc: Path, branch: str, main_root: Path | None, lock: Lock |
         own = ([worktree.path] if worktree is not None and not worktree.is_main else []) + (
             [Path(lock.workspace)] if lock is not None and lock.workspace else [])
         in_main = any(p.is_dir() and _same_dir(p, main_root) for p in own) or _git(
-            ["symbolic-ref", "--short", "-q", "HEAD"], cwd=str(main_root), hermetic=True
+            ["branch", "--show-current"], cwd=str(main_root), hermetic=True
         ).strip() == branch
         if not any(p.is_dir() and not _same_dir(p, main_root) for p in own) and in_main:
             notes.append("pending-doc staleness not measured: the doc is in the main checkout "
@@ -2183,6 +2286,7 @@ def _classify_task(
     merged_ref: str = "",
     awaiting_land: str = "",
     land_parked: str = "",
+    unrecorded: tuple[str, str, str, str] | None = None,
 ) -> TaskState:
     state = "unknown"
     marker = ""
@@ -2247,11 +2351,20 @@ def _classify_task(
     # removing the lock of a task waiting on its human step. `landed_pr` comes
     # from `_landed_claim`, which requires a held doc and no live tip past the head;
     # `merged_ref` from `_merged_into_default`, its `direct` twin (`Q-643`).
-    if (landed_pr or merged_ref) and branch:
+    if (landed_pr or merged_ref or unrecorded) and branch:
         state = _MERGED_STATE
         held = bool((index_entry or {}).get("user_action"))
         holds = _doc_holds(main_root, branch) if main_root is not None else []
         steps = []
+        if unrecorded and unrecorded[3] == "kept":
+            # `Q-727`: the close's step 0b asks, or skips the branch, until the head is recorded.
+            # A "changed" lead goes to the close, which shows the diff since before asking.
+            sha, pr, default, _ = unrecorded
+            steps.append(
+                f'record PR #{pr}\'s head: git fetch origin '
+                f'"refs/pull/{pr}/head:refs/sysop/merged-pr-heads/{pr}"' if pr else
+                f"find the PR that squashed {sha[:12]} and record its head: git fetch origin "
+                '"refs/pull/<PR>/head:refs/sysop/merged-pr-heads/<PR>"')
         if held:
             steps.append(
                 f"do {task_id}'s outstanding user step (its body's `## User ops`), "
@@ -2264,15 +2377,30 @@ def _classify_task(
         if landed_pr:
             notes = [
                 f"branch {branch} is contained in recorded PR #{landed_pr}'s head — "
-                "a previous close squash-merged it; a close consolidates its "
-                "pending-doc and flips the task to done"
+                + ("a previous close squash-merged it" if held_doc else
+                   "its PR merged outside a close, so its doc is still in its workspace")
+                + "; a close consolidates its pending-doc and flips the task to done"
+            ]
+        elif unrecorded:
+            sha, pr, default, kept = unrecorded
+            notes = [
+                f"no recorded PR head contains branch {branch} and {default} does not, but "
+                f"{default} took its files in {sha[:12]}" + (f" (PR #{pr})" if pr else "") +
+                " after a close held its doc, as a squash from before PR heads were recorded "
+                "leaves it" + (f"; {default} has changed those files since, so the close shows "
+                               "what it changed before asking whether to record the head"
+                               if kept == "changed" else "") +
+                ". Until that head is recorded, the close asks before reviewing the "
+                "branch again, or skips it unattended (UNRECORDED SQUASH:)"
             ]
         else:
             # Ancestry cannot tell a branch a close merged from one that never moved past
             # its cut point, so the note states the fact and not a history.
             notes = [
-                f"branch {branch} is an ancestor of {merged_ref} and a held pending-doc "
-                "names it — a close consolidates the doc and flips the task to done"
+                f"branch {branch} is an ancestor of {merged_ref} and "
+                + ("a held pending-doc names it" if held_doc else
+                   "a close's merge record names its tip")
+                + " — a close consolidates the doc and flips the task to done"
             ]
             if main_root is not None and "/" not in merged_ref:
                 remote_ref = f"{_default_remote(main_root) or 'origin'}/{merged_ref}"
@@ -2285,7 +2413,7 @@ def _classify_task(
         for reason in holds:
             notes.append(f"its pending doc carries `hold: {reason}`, so the close holds "
                          "the doc until that is cleared")
-        if pending_doc is None:
+        if pending_doc is None and (held_doc or not landed_pr):
             notes.append(
                 "no pending-doc found for the branch — the close has nothing to "
                 "consolidate for it; look in sysop/runtime/pending-docs/"
@@ -2479,7 +2607,7 @@ def _classify_task(
     elif task_id and task_id in doc_work_ids:
         # Doc-Work trailer and a pending-doc. A doc that predates commits on
         # the branch is refused by /review-close Step 3b as stale (exit 6), and
-        # /document-work re-stamps its `branch_tip:`. Staleness unknown keeps the
+        # /document-work rewrites it, `branch_tip:` and `summary:`. Staleness unknown keeps the
         # close routing, as the close itself does.
         drift = _measured_drift(pending_doc, branch, main_root, lock, worktree, notes)
         if drift.commits:
@@ -2808,12 +2936,28 @@ def _find_discrepancies(
         ["branch", "--list", "--format=%(refname:lstrip=2)"], cwd=str(main_root)
     ).splitlines()
     prefixes = _index_prefixes(index)
+    # One read for every record, so the loop asks `_merge_record` only of a recorded branch.
+    recorded = {r[len(MERGE_RECORDS):] for r in _git(
+        ["for-each-ref", "--format=%(refname)", MERGE_RECORDS], cwd=str(main_root)).splitlines()}
     for b in all_branches:
-        if not _is_task_shaped_branch(b, prefixes):
-            continue
         if b in wt_branches:
             continue
         if any(l.branch == b for l in locks):
+            continue
+        if (b in recorded and b not in live_batch_by_branch and not _held_docs(main_root, b)
+                and _merge_record(main_root, b)):
+            # A close merged it and stopped before Step 6, after Step 4c routed its doc
+            # (`Q-648`): the next close lands it by the record and deletes it. Read before the
+            # task-shape and index checks below, which skip a task branch whose task Step 4c
+            # marked done, and a hand-cut branch, both of which a close can merge.
+            out.append(Discrepancy(
+                kind="branch kept for a pending doc",
+                detail=(f"branch {b} has no lock, no worktree and no pending doc, but a "
+                        "close's merge record names its tip — that close merged it and "
+                        "stopped before Step 6: the next close lands it and deletes it"),
+                suggestion=f"{caveat}/review-close"))
+            continue
+        if not _is_task_shaped_branch(b, prefixes):
             continue
         derived = _derive_task_id_from_branch(b, index)
         if derived and derived in index:
@@ -2842,8 +2986,11 @@ def _find_discrepancies(
             holds = _doc_holds(main_root, b)
             detail = (f"branch {b} has no lock, no worktree, no index entry, but pending "
                       f"doc(s) {', '.join(n for n, _ in kept_for)} in sysop/runtime/"
-                      "pending-docs/ name it — Step 6 keeps it while the doc waits, and the "
-                      "close that consolidates the doc removes it: do not delete it")
+                      "pending-docs/ name it — Step 6 keeps it while the doc waits: do not delete it "
+                      + ("yet. A close's merge record names its tip, so the next close lands it "
+                         "and deletes it" if _merge_record(main_root, b) else
+                         "yet. A close that rejects it (no commits past its base) keeps it after "
+                         "routing the doc: then delete it with `git branch -d`"))
             if holds:
                 detail += "; held by `hold: " + "`, `hold: ".join(holds) + "`"
             route = "/review-close"
@@ -3411,10 +3558,12 @@ def _classify_review_batches(
             notes.extend(stall_notes)
         elif merged_ref:
             # The task path's `merged, close pending` (`_merged_into_default`, which needs a
-            # pending doc in the main checkout naming the branch, so a never-started claim
-            # is not caught). A `direct` close that stopped after Step 4a and before Step
-            # 4b's close_batch.sh leaves this; a re-run close reviews an empty diff, so the
-            # route closes the batch by hand first. After the stall arms: a park wins.
+            # pending doc in the main checkout naming the branch, or a close's merge record,
+            # so a never-started claim is not caught). A `direct` close that stopped after Step
+            # 4a and before Step 4b's close_batch.sh leaves this. With its merge record the
+            # re-run close lands it and closes the batch; without one (older scripts) it rejects
+            # it (no commits past its base), so the route closes the batch by hand first. After
+            # the stall arms: a park wins.
             state = _MERGED_STATE
             next_action = _merged_batch_action(main_root, branch, b["number"], merged_ref)
             notes.extend(_merged_batch_notes(main_root, branch, merged_ref))
@@ -3499,6 +3648,10 @@ def _merged_batch_action(main_root: Path, branch: str, number: int, merged_ref: 
     it first, fast-forward only: when the local branch has commits of its own the merge
     refuses, and how to reconcile them is the person's call, not a merge commit this
     survey writes for them."""
+    # Not `/review-close` alone when a merge record names the branch (`Q-648`): `landed` also
+    # asks origin over `ls-remote`, which this survey does not, and a close that rejects the
+    # branch closes no batch, so that route could loop. With a record the close's Step 4b
+    # then reads the batch `already-merged`.
     if "/" in merged_ref:
         on = resolve_default_branch(main_root)
         close = (f"git merge --ff-only {shlex.quote(merged_ref)} (from the main checkout, "
@@ -3513,11 +3666,16 @@ def _merged_batch_action(main_root: Path, branch: str, number: int, merged_ref: 
 
 
 def _merged_batch_notes(main_root: Path, branch: str, merged_ref: str) -> list[str]:
-    notes = [f"branch {branch} is an ancestor of {merged_ref} and pending doc(s) "
-             f"{', '.join(_held_doc_names(main_root, branch))} in the main checkout name it, "
-             "but close_batch.sh has not marked the batch Merged — a close that merged it "
-             "and stopped before Step 4b leaves this, and a re-run close reviews an empty "
-             "diff for it"]
+    docs = _held_doc_names(main_root, branch)
+    named = (f"pending doc(s) {', '.join(docs)} in the main checkout name it" if docs
+             else "a close's merge record names its tip")
+    notes = [f"branch {branch} is an ancestor of {merged_ref} and {named}, but close_batch.sh "
+             "has not marked the batch Merged — a close that merged it and stopped before "
+             "Step 4b leaves this, and "
+             + ("the next close lands it by that close's merge record, unless origin's "
+                "copy of the branch has moved past it"
+                if _merge_record(main_root, branch) else
+                "a re-run close rejects it (no commits past its base) and closes no batch")]
     if "/" in merged_ref:
         notes.append(f"its tip is on {merged_ref} but not on the local default branch, which "
                      f"close_batch.sh checks — so the route merges {merged_ref} first")
@@ -3530,8 +3688,8 @@ def _merged_batch_notes(main_root: Path, branch: str, merged_ref: str) -> list[s
 def _stale_batch_action(branch: str, number: int) -> str:
     """Row `4g`'s command: the `pending doc stale` batch state's, and the `Review Ready`
     header arm's for a stale doc."""
-    return (f"/document-work on {branch} (re-stamps the pending-doc's "
-            f"branch_tip), then /review-close (batch {number})")
+    return (f"/document-work on {branch} (rewrites the pending-doc's "
+            f"branch_tip and summary), then /review-close (batch {number})")
 
 
 def _stale_batch_note(branch: str, drift: DocDrift) -> str:
@@ -3587,6 +3745,70 @@ def _review_ready_docs(batches: list[dict[str, Any]], locks: list[Lock],
 
 
 @dataclass
+class Frontier:
+    """The open tasks, split by `/auto-build` Step 1's `ready()` over an unnamed run.
+
+    `ready` holds the tasks it would batch from. `human` holds those only their
+    `user_action` flag keeps out, so clearing it makes them ready; a task that is also on
+    hold, locked, blocked or in another phase is not one of them. `waits` counts the rest
+    by the first thing that keeps each out."""
+    has_focus: bool = False
+    focus: Any = None  # the current-focus phase's `number`
+    ready: list[str] = field(default_factory=list)
+    human: list[str] = field(default_factory=list)
+    waits: dict[str, int] = field(default_factory=dict)
+
+
+def _frontier(index: dict[str, dict[str, Any]], phases: list[dict[str, Any]],
+              locked: set[str]) -> Frontier:
+    """`/auto-build` Step 1's filter, mirrored rather than imported (it is a heredoc in the
+    skill); `tests/test_sitrep_frontier.py` runs that heredoc over the same indexes and
+    compares. `locked` is lock-file stems, which is what the heredoc reads."""
+    active = next((p for p in phases if p.get("current_focus")), None)
+    if active is None:  # the heredoc stops here too: nothing is batchable
+        return Frontier()
+    out = Frontier(has_focus=True, focus=active.get("number"))
+
+    def met(deps: Any) -> bool:
+        try:
+            return all(index.get(d, {}).get("status") == "done" for d in deps or [])
+        except TypeError:  # not a list, or an unhashable entry: it names no done task
+            return False
+
+    in_focus = [t for t in index.values()
+                if t.get("status") == "open" and t.get("phase") == out.focus]
+    unlocks: dict[Any, int] = {}
+    for t in in_focus:
+        deps = t.get("depends_on")
+        for d in deps if isinstance(deps, list) else []:
+            if isinstance(d, str):
+                unlocks[d] = unlocks.get(d, 0) + 1
+
+    def order(tid: str) -> tuple[int, int, str]:
+        effort = str(index[tid].get("effort"))
+        return (-unlocks.get(tid, 0), {"Low": 0, "Medium": 1, "High": 2}.get(effort, 9), str(tid))
+
+    for tid, t in index.items():
+        if t.get("status") != "open":
+            continue
+        why = ("in another phase" if t.get("phase") != out.focus
+               else "on hold" if t.get("on_hold_until")
+               else "locked" if tid in locked
+               else "blocked by a dependency" if not met(t.get("depends_on"))
+               # clear_user_action.py clears only a boolean true, so 7c cannot name this one
+               else "with a `user_action` that is not a boolean"
+               if t.get("user_action") and t.get("user_action") is not True
+               else "")
+        if why:
+            out.waits[why] = out.waits.get(why, 0) + 1
+        else:
+            (out.human if t.get("user_action") else out.ready).append(tid)
+    out.ready.sort(key=order)
+    out.human.sort(key=order)
+    return out
+
+
+@dataclass
 class Survey:
     timestamp: datetime
     main_root: Path
@@ -3595,7 +3817,7 @@ class Survey:
     review_batches: list[ReviewBatchState]
     discrepancies: list[Discrepancy]
     stale_days: int
-    open_roadmap_ids: list[str]  # task IDs with status: open in tasks/index.yml (claimable)
+    open_roadmap_ids: list[str]  # task IDs with status: open in tasks/index.yml, ready or not
     # `Review Ready` batches, as (number, title). Kept OUTSIDE review_batches on
     # purpose: that list (and the --json payload built from it) filters to
     # Pending/In Progress, and /roadmap documents that filter as a premise. The
@@ -3616,6 +3838,9 @@ class Survey:
     # /next-task and the cascade read Pending batches only, so this is the one
     # place such a task is named before an archive run moves it.
     failed_in_merged_batches: list[tuple[int, str]] = field(default_factory=list)
+    # The open tasks split by what `/auto-build` would do with them (`_frontier`).
+    # Defaulted so existing fixture constructors stay valid; run_survey populates it.
+    frontier: Frontier = field(default_factory=Frontier)
 
 
 def run_survey(stale_days: int = DEFAULT_STALE_DAYS) -> Survey:
@@ -3632,7 +3857,8 @@ def run_survey(stale_days: int = DEFAULT_STALE_DAYS) -> Survey:
     unreadable: list = []
     locks = _read_locks(main_root, unreadable)
     worktrees = _read_worktrees(main_root)
-    index = _read_index(main_root, unreadable)
+    phases: list[dict[str, Any]] = []
+    index = _read_index(main_root, unreadable, phases)
     review_batches_raw = _read_review_batches(main_root, unreadable)
 
     phase40_cutoff = datetime.fromisoformat(
@@ -3691,6 +3917,8 @@ def run_survey(stale_days: int = DEFAULT_STALE_DAYS) -> Survey:
             else False
         )
         landed_pr = _landed_claim(main_root, branch, lock, worktree, dirty)
+        merged_ref = "" if landed_pr else _merged_into_default(
+            main_root, branch, lock, worktree, dirty)
         classified.append(
             _classify_task(
                 task_id=task_id,
@@ -3709,7 +3937,8 @@ def run_survey(stale_days: int = DEFAULT_STALE_DAYS) -> Survey:
                 main_root=main_root,
                 landed_pr=landed_pr,
                 held_doc=bool(branch and _held_doc_names(main_root, branch)),
-                merged_ref="" if landed_pr else _merged_into_default(
+                merged_ref=merged_ref,
+                unrecorded=None if landed_pr or merged_ref else _unrecorded_squash(
                     main_root, branch, lock, worktree, dirty),
             )
         )
@@ -3747,6 +3976,8 @@ def run_survey(stale_days: int = DEFAULT_STALE_DAYS) -> Survey:
                         **{n: d.merged_action for n, d in ready_docs.items()
                            if d.merged_action}},
     )
+    if default_branch:
+        discrepancies.extend(_reverted_head_lines(main_root, default_branch))
     if not default_branch and refused_default:
         # `Q-383`: a name exists but is refused. The generic line below would be
         # false here ("no remote HEAD … identifies"), and its remedy does not fix
@@ -3821,6 +4052,7 @@ def run_survey(stale_days: int = DEFAULT_STALE_DAYS) -> Survey:
         discrepancies=discrepancies,
         stale_days=stale_days,
         open_roadmap_ids=open_roadmap_ids,
+        frontier=_frontier(index, phases, {lk.path.stem for lk in locks}),
         unreadable_inputs=list(unreadable),
         failed_in_merged_batches=[
             (b["number"], task)
@@ -3831,6 +4063,50 @@ def run_survey(stale_days: int = DEFAULT_STALE_DAYS) -> Survey:
 
 
 # ── Rendering ────────────────────────────────────────────────────
+
+
+def _reverted_head_lines(main_root: Path, default: str) -> list[Discrepancy]:
+    """A recorded PR head a local branch shares commits with, whose squash is undone
+    on the default branch (it still reads as landed), or which the check cannot judge.
+    `/review-close` Step 1-pre runs the same check, fetching first, and stops on a reverted
+    head; the survey never fetches, so each line names the commit it read."""
+    try:
+        res = reverted_heads.check(str(main_root), default)
+    except reverted_heads.GitFailed as exc:
+        return [Discrepancy(
+            kind="recorded PR heads unchecked",
+            detail=f"the check of the recorded PR heads failed: {exc}",
+            suggestion="run python3 sysop/scripts/reverted_heads.py "
+                       f"{shlex.quote(default)} to see the error")]
+    read = f"{res['target']} at {res['sha'][:12]}, committed {res['committed']}"
+    if res["local"] and res["local"]["judged"]:
+        lo = res["local"]
+        read += f"; {lo['ref']} at {lo['sha'][:12]}, {lo['ahead']} commit(s) past it"
+    out: list[Discrepancy] = []
+    for h in res["heads"]:
+        held = ", ".join(h["branches"])
+        ref = reverted_heads._sh(h["ref"])  # one shell word, as the script prints it
+        paths = ", ".join(p.replace("\n", "\\n").replace("\t", "\\t") for p in h["paths"])
+        if h["verdict"] == "reverted":
+            out.append(Discrepancy(
+                kind="recorded PR head reverted",
+                detail=(f"PR #{h['pr']}'s change to {paths} is undone on "
+                        f"{' and '.join(h['where'])} ({read}), but its recorded head still "
+                        f"reads as landed for {held}; "
+                        "/review-close stops on it"),
+                suggestion=((f"fetch {res['target']} first and re-run: a copy fetched before the "
+                             "PR merged reads it as undone. Then, " if res["stale"]
+                             and res["target"] in h["where"] else "")
+                            + f"if the squash was reverted: git update-ref -d {ref} "
+                            "(the branch's commits are then reviewed and replayed in full)")))
+        elif h["verdict"] == "blind":
+            out.append(Discrepancy(
+                kind="recorded PR head unchecked",
+                detail=(f"PR #{h['pr']}: {h['reason']}, so whether its squash is still in "
+                        f"effect on {read} cannot be checked; {held} reads its commits as "
+                        "landed"),
+                suggestion=f"if its squash was reverted: git update-ref -d {ref}"))
+    return out
 
 
 def render_text(s: Survey) -> str:
@@ -3955,7 +4231,9 @@ def render_text(s: Survey) -> str:
             lines.append(f"  {i}. {item}")
     else:
         lines.append("SUGGESTED ORDER")
-        lines.append("  (no active Sysop work; pick up a new task with /next-task)")
+        # /next-task reads the same frontier, so with nothing ready it has nothing to give.
+        lines.append("  (no active Sysop work; pick up a new task with /next-task)"
+                     if s.frontier.ready else "  (no active Sysop work)")
 
     return "\n".join(lines) + "\n"
 
@@ -3977,10 +4255,15 @@ def _task_detail(ts: TaskState) -> str:
     return ", ".join(bits)
 
 
-# /auto-build caps a batch at N=4 tasks (WORKFLOW.md § 2.4b). A roadmap deeper
+# /auto-build caps a batch at N=4 tasks (WORKFLOW.md § 2.4b). A frontier deeper
 # than one batch is where a strategy view (/roadmap) beats jumping straight to
 # batch execution; at or below one batch, /auto-build grabs it in a single go.
 _AUTO_BUILD_MAX_BATCH = 4
+
+
+def _id_sample(ids: list[str]) -> str:
+    more = f", +{len(ids) - 3} more" if len(ids) > 3 else ""
+    return ", ".join(str(i) for i in ids[:3]) + more
 
 
 def _recommended_next(s: Survey) -> Recommendation | None:
@@ -3994,7 +4277,8 @@ def _recommended_next(s: Survey) -> Recommendation | None:
     continue in-progress (task, then batch) →
     parked with work in progress → parked → awaiting approval (task, then the
     three batch twins) → claimed, no branch (task, batch) → empty batch →
-    resume planning → stale → /roadmap (deep queue) or /auto-build (shallow) → idle.
+    resume planning → stale → /roadmap (deep frontier) or /auto-build (shallow) or, with
+    nothing ready, the human step to clear or /roadmap → idle.
 
     **Every state either classifier emits has an arm here AND in
     `_suggested_order`** — `tests/test_sitrep_park_wip.py` derives the state
@@ -4097,7 +4381,7 @@ def _recommended_next(s: Survey) -> Recommendation | None:
         num, _title = s.review_ready_batches[0]
         doc = s.review_ready_docs.get(num)
         if doc is not None and doc.merged_action:
-            # Same rank, row 3c's command: a re-run close would review an empty diff.
+            # Same rank, row 3c's command: a re-run close would reject the branch, closing no batch.
             return Recommendation(
                 command=doc.merged_action,
                 reason=(f"Batch {num} header reads `Review Ready`, but its branch was merged "
@@ -4154,7 +4438,7 @@ def _recommended_next(s: Survey) -> Recommendation | None:
         return Recommendation(
             command=t.next_action,
             reason=(
-                f"{t.task_id}'s branch was merged by a previous close; "
+                f"{t.task_id}'s branch was merged and its close is pending; "
                 f"the task is not done until a close consolidates its doc{more}"
             ),
             detail_lines=list(t.notes),
@@ -4179,8 +4463,10 @@ def _recommended_next(s: Survey) -> Recommendation | None:
         more = f" ({len(kept) - 1} more)" if len(kept) > 1 else ""
         return Recommendation(
             command=d.suggestion,
-            reason=f"a close kept a branch for its pending doc, which no close has "
-                   f"consolidated yet{more}",
+            reason=(f"a close merged a branch and stopped before Step 6; the next close "
+                    f"lands it by its merge record{more}" if "merge record" in d.detail else
+                    f"a close kept a branch for its pending doc, which no close has "
+                    f"consolidated yet{more}"),
             detail_lines=[d.detail],
         )
 
@@ -4298,8 +4584,8 @@ def _recommended_next(s: Survey) -> Recommendation | None:
             command=f"/document-work {t.task_id}",
             reason=(
                 f"{t.task_id}'s pending-doc predates commits on its branch — "
-                f"/review-close refuses a stale doc; /document-work re-stamps "
-                f"its branch_tip"
+                f"/review-close refuses a stale doc; /document-work rewrites "
+                f"its branch_tip and summary"
             ),
             detail_lines=list(t.notes),
         )
@@ -4530,38 +4816,66 @@ def _recommended_next(s: Survey) -> Recommendation | None:
             detail_lines=list(t.notes),
         )
 
-    # P7: no active work — the roadmap has claimable tasks.
-    # A deep queue (more than one /auto-build batch's worth) routes to /roadmap
-    # first, so the human sees the work grouped by kind + a proposed order of
-    # attack before batch-executing; a shallow queue that fits in a single batch
-    # routes straight to /auto-build. See SKILL.md § Recommendation routing rules.
+    # P7: no active work, open roadmap tasks. Routed on the tasks `/auto-build` could batch
+    # (`_frontier`), not on every open one: a deep frontier goes to /roadmap first, so the
+    # human sees an order of attack before batch-executing, and one that fits a single batch
+    # goes straight to /auto-build. With nothing ready /auto-build would stop with "No
+    # claimable tasks", so the route is what unblocks the frontier. See SKILL.md
+    # § Recommendation routing rules.
     if s.open_roadmap_ids:
-        n = len(s.open_roadmap_ids)
-        sample = s.open_roadmap_ids[:3]
-        sample_str = ", ".join(sample)
-        if n > 3:
-            sample_str += f", +{n - 3} more"
+        f = s.frontier
+        phase = f"the current-focus phase ({f.focus})"
+        n = len(f.ready)
+        waits = ", ".join(f"{count} {why}" for why, count in f.waits.items())
+        others = [f"open tasks not ready: {waits}"] if waits else []
         if n > _AUTO_BUILD_MAX_BATCH:
-            # 7a: deep queue — strategize before batching. /roadmap is read-only
+            # 7a: deep frontier — strategize before batching. /roadmap is read-only
             # (no fan-out), so no /clear nudge.
             return Recommendation(
                 command="/roadmap",
                 reason=(
-                    f"{n} open roadmap task(s) in tasks/index.yml — more than one "
+                    f"{n} tasks are ready in {phase} — more than one "
                     f"/auto-build batch (max {_AUTO_BUILD_MAX_BATCH}); /roadmap groups them "
                     f"by kind and proposes an order of attack before you /auto-build the frontier"
                 ),
-                detail_lines=[f"open: {sample_str}"],
+                detail_lines=[f"ready: {_id_sample(f.ready)}"],
             )
-        # 7b: shallow queue — one /auto-build batch covers it.
+        if n:
+            # 7b: shallow frontier — one /auto-build batch covers it.
+            return Recommendation(
+                command="/auto-build",
+                reason=(
+                    f"{n} task(s) ready in {phase}; /auto-build picks "
+                    f"a batch under the K=12 weight ceiling and orchestrates plan + execute"
+                ),
+                detail_lines=[f"ready: {_id_sample(f.ready)}"],
+                clear_nudge=True,
+            )
+        if f.human:
+            # 7c: only a person's step stands between a task and the frontier.
+            tid = f.human[0]
+            return Recommendation(
+                command=(f"do {tid}'s human step, then "
+                         f"python3 sysop/scripts/clear_user_action.py {tid}"),
+                reason=(
+                    f"nothing is ready for /auto-build in {phase}, and {tid} waits only on "
+                    f"its `user_action` step (see `## User ops` in its body, if it has one); "
+                    f"clearing the flag once the step is done makes it ready"
+                ),
+                detail_lines=[f"waiting on a human step: {_id_sample(f.human)}"] + others,
+            )
+        # 7d: nothing ready, and no single step makes it so.
         return Recommendation(
-            command="/auto-build",
+            command="/roadmap",
             reason=(
-                f"{n} open roadmap task(s) in tasks/index.yml; /auto-build picks "
-                f"a batch under the K=12 weight ceiling and orchestrates plan + execute"
+                f"nothing is ready for /auto-build in {phase}; /roadmap shows what each "
+                f"open task waits on and what is ready in other phases"
+                if f.has_focus else
+                "no phase in tasks/index.yml has `current_focus: true`, and /auto-build "
+                "stops without one; /roadmap shows the open work, so you can pick the phase "
+                "to set it on"
             ),
-            detail_lines=[f"open: {sample_str}"],
-            clear_nudge=True,
+            detail_lines=others or [f"open: {_id_sample(s.open_roadmap_ids)}"],
         )
 
     # P8: truly idle
@@ -4621,7 +4935,7 @@ def _suggested_order(s: Survey) -> list[str]:
     # the close tiers, matching `_recommended_next`'s P3b.
     for ts in s.tasks:
         if ts.state == _MERGED_STATE:
-            out.append(f"{ts.task_id}: merged by a previous close — {ts.next_action}")
+            out.append(f"{ts.task_id}: merged, close pending — {ts.next_action}")
     for rb in s.review_batches:
         if rb.state == _MERGED_STATE:
             out.append(f"Batch {rb.batch_number}: merged by a previous close — "

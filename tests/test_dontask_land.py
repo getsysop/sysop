@@ -74,9 +74,8 @@ def test_the_step_file_does_not_promise_a_reader_line_per_read():
     assert "(none on `ALREADY MERGED`)" in sect
 
 
-def _flat(text: str) -> str:
-    """One space for each whitespace run, so a re-wrap is not a change (lens B's X13)."""
-    return re.sub(r"\s+", " ", text)
+# One space for each whitespace run, so a re-wrap is not a change (lens B's X13).
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 def test_step_6_lists_the_pending_docs_with_a_runnable_find():

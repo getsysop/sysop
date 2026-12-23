@@ -327,7 +327,9 @@ def test_step_4a_item_1_prints_no_recorded_head_for_it(direct_closed):
     w = direct_closed
     _stamp(w, "B1")
     script = _from_tree(_fence_with(_close(), 'python3 sysop/scripts/pr_head_check.py "<branch>"'))
-    out = sh(w, script.replace('"<branch>"', '"B1"').replace('"<merge target>"', '"main"'))
+    base = git(w, "merge-base", "refs/heads/B1", "refs/heads/main").stdout.strip()
+    out = sh(w, script.replace('"<branch>"', '"B1"').replace('"<merge target>"', '"main"')
+                      .replace('"<default branch>"', '"main"').replace('"<base>"', f'"{base}"'))
     assert out.returncode == 0 and out.stdout.strip() == "RECORDED HEAD: none", out
 
 
@@ -483,10 +485,10 @@ PINS = {
     "step 6 reuse held exception": "2775331348ed9f81",  # Phase 488 (`Q-750`): "both of the above" became "items 1 and 2", since item 0 now sits above them; Phase 422 (`Q-665`): the remote check is the delete itself; `git ls-remote` is denied under dontAsk
     "step 6 direct landed included": "d5b064330debb2a0",
     "step 8 branches": "e035237e081dc163",
-    "2a direct arm prose": "d812fd744bca0064",
+    "2a direct arm prose": "2ac2c67c4d179c3e",  # Phase 541 rounds (Q-727): the UNRECORDED SQUASH: arm, rewritten; on a changed-since line it runs feature_branch.py since first
     "4d command 5 comment": "b515e737d1704198",
     "4d denied escape": "c242ff64b3d4e9a3",  # Phase 393's round: "the `direct`-policy push above" names its step file, `steps/4d-direct.md`
-    "4d-1 report carries after merge": "0ec0db4ef9d85397",  # Phase 416's round (lens A): the report carries the close id, and Step 8's `check` waits for the recovery
+    "4d-1 report carries after merge": "dd52d0e94d672b7b",  # Phase 523 (`Q-703`): its default-branch operands read `refs/heads/<default branch>`; nothing else moved. Phase 416's round (lens A): the report carries the close id, and Step 8's `check` waits for the recovery
     "WORKFLOW step 8 delete-branch": "75431f128e51c545",
 }
 

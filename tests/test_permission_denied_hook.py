@@ -24,6 +24,8 @@ import json
 import subprocess
 from unittest import mock
 
+import pytest
+
 import permission_denied_hook as pdh
 
 
@@ -85,6 +87,25 @@ def test_match_protected_push_accepts_dash_u_flag(tmp_path):
 
 def test_match_protected_push_returns_none_for_feature_branch(tmp_path):
     assert pdh._match_protected_push("git push origin feat/0001", str(tmp_path)) is None
+
+
+@pytest.mark.parametrize("cmd,echo", [
+    ("git push origin refs/heads/main", "! git push origin refs/heads/main"),
+    ('git push origin "abc123:refs/heads/main"', "! git push origin abc123:refs/heads/main"),
+    ("git push origin abc123:main --force-with-lease", "! git push origin abc123:main --force-with-lease"),
+    ("git push origin 'refs/heads/master'", "! git push origin refs/heads/master"),
+])
+def test_match_protected_push_reads_a_qualified_or_sha_refspec(tmp_path, cmd, echo):
+    """Phase 523's round (`Q-703`): the skills push `refs/heads/<default branch>` and Rule B
+    pushes `"<SHA>:refs/heads/<default branch>"`; the escape echoes the refspec as denied."""
+    ctx = pdh._match_protected_push(cmd, str(tmp_path))
+    assert ctx is not None and echo in ctx
+
+
+@pytest.mark.parametrize("cmd", ["git push origin main-next", "git push origin refs/heads/mainline",
+                                 "git push origin abc:feat/main"])
+def test_match_protected_push_does_not_read_a_longer_name_as_main(tmp_path, cmd):
+    assert pdh._match_protected_push(cmd, str(tmp_path)) is None
 
 
 def test_match_protected_push_returns_none_for_non_push(tmp_path):
@@ -263,3 +284,22 @@ def test_main_strips_cd_prefix_before_matching(monkeypatch, tmp_path):
     assert rc == 0
     payload = json.loads(output)
     assert "! git push origin main" in payload["hookSpecificOutput"]["additionalContext"]
+
+
+# === an inherited GIT_DIR ==================================================
+
+
+def test_an_inherited_git_dir_does_not_move_the_advice(monkeypatch, tmp_path):
+    """Real git: `git -C` loses to `GIT_DIR`, so the branch and the venv came from there."""
+    for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(var, raising=False)   # the fixture's own git, run from a git hook
+    for name, branch in (("mine", "feat/x"), ("other", "main")):
+        (tmp_path / name).mkdir()
+        subprocess.run(["git", "init", "-q", "-b", branch], cwd=tmp_path / name, check=True)
+    (tmp_path / "other" / ".venv").mkdir()
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "other" / ".git"))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(tmp_path / "other" / ".git"))
+    mine = str(tmp_path / "mine")
+    assert pdh._current_branch(mine) == "feat/x"
+    assert pdh._main_repo_root(mine) == str((tmp_path / "mine").resolve())
+    assert not pdh._has_venv(mine)

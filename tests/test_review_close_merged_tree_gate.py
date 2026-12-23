@@ -61,7 +61,7 @@ GUIDE = REPO_ROOT / "core" / "companion" / "docs" / "WORKFLOW_GUIDE.md"
 # hidden after a continuation, and the range hoisted into a variable.
 SCOPE_CMD = (
     'git rev-parse --verify origin/<default branch> >/dev/null 2>&1 '
-    '&& git diff --name-only origin/<default branch>...HEAD '
+    '&& git diff --name-only --no-renames origin/<default branch>...HEAD '
     '|| echo "NO_ORIGIN_MAIN"'
 )
 
@@ -77,12 +77,12 @@ CLOSE_BATCH = "bash sysop/scripts/close_batch.sh"
 # checks compare against, so it is not a substring of the file).
 RAW_SCOPE_STEP3 = (
     "git rev-parse --verify origin/<default branch> >/dev/null 2>&1 \\\n"
-    "  && git diff --name-only origin/<default branch>...HEAD \\\n"
+    "  && git diff --name-only --no-renames origin/<default branch>...HEAD \\\n"
     '  || echo "NO_ORIGIN_MAIN"'
 )
 RAW_SCOPE_POST = (
     "   git rev-parse --verify origin/<default branch> >/dev/null 2>&1 \\\n"
-    "     && git diff --name-only origin/<default branch>...HEAD \\\n"
+    "     && git diff --name-only --no-renames origin/<default branch>...HEAD \\\n"
     '     || echo "NO_ORIGIN_MAIN"'
 )
 
@@ -119,10 +119,9 @@ def _text() -> str:
     return text_of(SKILL)
 
 
-def _flat(text: str) -> str:
-    """Whitespace-collapsed, so a pin survives rewrapping and reflowing while any change to
-    the words themselves still fails it."""
-    return re.sub(r"\s+", " ", text)
+# Whitespace-collapsed, so a pin survives rewrapping and reflowing while any change to
+# the words themselves still fails it.
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 def _slice(text: str, key: str) -> str:
@@ -1221,7 +1220,7 @@ MUTATIONS: list[tuple[str, Callable[[str], str]]] = [
 NON_MUTATIONS: list[tuple[str, Callable[[str], str]]] = [
     ("N1 join the scope command onto one line (equivalent)", _sub(
         RAW_SCOPE_POST,
-        '   git rev-parse --verify origin/<default branch> >/dev/null 2>&1 && git diff --name-only origin/<default branch>...HEAD || echo "NO_ORIGIN_MAIN"', after=POST_HEADING)),
+        '   git rev-parse --verify origin/<default branch> >/dev/null 2>&1 && git diff --name-only --no-renames origin/<default branch>...HEAD || echo "NO_ORIGIN_MAIN"', after=POST_HEADING)),
     ("N2 space the redirection (equivalent)", _sub(
         RAW_SCOPE_POST, RAW_SCOPE_POST.replace(">/dev/null", "> /dev/null"),
         after=POST_HEADING)),

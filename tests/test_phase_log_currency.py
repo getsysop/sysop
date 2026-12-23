@@ -33,14 +33,18 @@ phase's own). An older row carrying one is drift.
 **(b) The next-session prompt.** ``tools/NEXT_SESSION_PROMPT.md`` is single-use — the phase
 that consumes it rewrites it in the same commit. Nothing enforced that, and the failure mode
 is a fresh session acting on a superseded brief. The declared phase must be the highest phase
-in the table + 1.
+in the table + 1. Since Phase 532 (`Q-175`, `Q-266` (c)) the body must agree with the title:
+the first `##` heading that names a phase (`## What Phase N did`, `## What Phases A–B did`)
+must name the declared phase − 1 as its highest, so a title bumped over a copied body is red.
+A title and heading bumped together still pass; whether the prose is current is a reading.
 
 Note this makes the prompt a test-read documentation file — the fifth, and relevant to any
 future attempt to put a ``paths-ignore`` filter on the required check.
 
-All three files are maintainer-side and excluded from the public mirror, so every test here
-skips — explicitly, stating the reason — when one is absent (the Phase 160 lesson: a
-sterilized-tree FileNotFoundError reads as a defect and goes red on the public CI).
+Every file this module reads is maintainer-side and excluded from the public mirror, so every
+test here skips — explicitly, stating the reason — on the mirror (the Phase 160 lesson: a
+sterilized-tree FileNotFoundError reads as a defect and goes red on the public CI). The mirror
+is the tree where all of them are absent; in the source repo a missing one fails (`_read`).
 """
 
 import pathlib
@@ -79,8 +83,28 @@ PROMPT_PHASE_RE = re.compile(r"^#\s+Next-session prompt\s+—\s+Phase (\d+),")
 PROMPT_UNNUMBERED_RE = re.compile(r"^#\s+Next-session prompt\s+—.*\(not a numbered phase\)")
 
 
+def _mirror_excluded_reads() -> tuple[Path, ...]:
+    """Every maintainer-side file this module reads. The mirror strips all of them."""
+    return (CLAUDE_MD, ARCHIVE, PROMPT, CHECKLIST, PHASE_LOG)
+
+
 def _read(path: Path, why: str) -> str:
+    """Read a maintainer-side file, skipping only on the public mirror.
+
+    The mirror strips every file in `_mirror_excluded_reads`, so it is the tree where
+    **all** of them are absent. Before Phase 532 (`Q-266` (b)) any missing file skipped,
+    so deleting the brief in the source repo was a green state, beside the two the file's
+    own header names. One sentinel would move the hole, not close it: keyed on
+    `PHASE_LOG.md` alone, deleting `PHASE_LOG.md` would skip the whole module.
+    """
     if not path.is_file():
+        present = [p.name for p in _mirror_excluded_reads() if p.is_file()]
+        if present:
+            pytest.fail(
+                f"{path.relative_to(REPO_ROOT)} is missing, but {', '.join(present)} "
+                "is present, so this tree is read as the source repo, not the public mirror. "
+                f"{why} cannot be skipped here: restore the file"
+            )
         pytest.skip(
             f"{path.name} is maintainer-side and excluded from the public mirror; "
             f"{why} only applies in the source repo"
@@ -315,6 +339,157 @@ def test_the_next_session_prompt_briefs_the_next_phase():
         "same commit, so a stale copy means a fresh session is about to act on a superseded "
         "brief."
     )
+
+
+# A level-2 heading, bare or inside the brief's `> ` blockquote.
+BRIEF_HEADING_RE = re.compile(r"^(?:>[ \t]*)?##[ \t]+(.*)$", re.M)  # never across a line
+# `Phase 531`, `Phases 514–516`, `Phases 506 to 510`, `Phases 512 and 513`, `Phase 296.1`,
+# and (round 532) `Phases 530, 531, and 532`, `Phases 514 through 516`, `514—516`.
+BRIEF_HEADING_PHASES_RE = re.compile(
+    r"\bPhases?\s+(\d+(?:\.\d+)?"
+    r"(?:\s*(?:,\s*and\b|–|—|-|\bto\b|\bthrough\b|\band\b|,|\+)\s*\d+(?:\.\d+)?)*)")
+
+
+def brief_body_phase(prompt: str) -> "tuple[int, str] | None":
+    """(highest phase major, heading) of the brief's first `## What …` heading naming a phase.
+
+    Only a heading that opens with `What ` counts (Wade's menu answer: anchor on `What Phase`).
+    The first version took any heading naming a phase, and the round found it failing a
+    correct brief: Phase 350's opened with `## Phase 350 is already chosen …` above its
+    `## What Phase 349 did`.
+
+    Replayed over the 400 committed briefs at the round: every brief from Phase 304's on
+    carries a `What` heading, and four disagree with their title. Three are the defect this
+    guard exists for, a title bumped over a copied body (Phases 316, 317 and 318 all report
+    `What Phase 314 did`). The fourth is Phase 442's: a parallel session left Phase 438's
+    brief standing under a note, and would now have to add its own `What Phase 441 did`.
+    Older briefs, in shapes since retired (`## Where Phase N left things`, `## Method — what
+    Phase N paid for`), return None.
+    """
+    for h in BRIEF_HEADING_RE.finditer(prompt):
+        if not h.group(1).startswith("What "):
+            continue
+        m = BRIEF_HEADING_PHASES_RE.search(h.group(1))
+        if m:
+            nums = re.findall(r"\d+(?:\.\d+)?", m.group(1))
+            return max(int(n.split(".")[0]) for n in nums), h.group(0).strip()
+    return None
+
+
+def brief_body_problem(prompt: str) -> "str | None":
+    """Why the brief's body does not report the phase before the one its title briefs, or None.
+
+    A function, not inline in the test, so synthetic briefs drive both arms: the round's
+    lens loosened `==` to `<=` and dropped the no-heading assert, and the live brief, which
+    agrees, kept the module green under both.
+    """
+    line1 = prompt.split("\n", 1)[0]
+    m = PROMPT_PHASE_RE.match(line1)          # phase form first — see the sibling guard
+    if not m and PROMPT_UNNUMBERED_RE.match(line1):
+        return None  # a non-phase session reports no phase
+    if not m:
+        return ("line 1 does not declare its phase; "
+                "test_the_next_session_prompt_briefs_the_next_phase owns that message")
+    declared = int(m.group(1))
+    found = brief_body_phase(prompt)
+    if not found:
+        return (f"tools/NEXT_SESSION_PROMPT.md briefs Phase {declared}, but no `## What …` "
+                f"heading in its body names a phase. Open the body with `## What Phase "
+                f"{declared - 1} did`, so a title bumped over a copied body cannot pass.")
+    reported, heading = found
+    if reported != declared - 1:
+        return (f"tools/NEXT_SESSION_PROMPT.md's title briefs Phase {declared}, but its first "
+                f"`## What …` heading, {heading!r}, reports Phase {reported}. A title bumped "
+                f"over a copied body; the body should report Phase {declared - 1}.")
+    return None
+
+
+def test_the_brief_body_reports_the_phase_before_the_one_it_briefs():
+    """`Q-175` and `Q-266` (c): line 1 alone was the guard, so a bumped title over a copied
+    body was green. The body's report of the last phase must name the phase before the one
+    the title declares."""
+    problem = brief_body_problem(_prompt())
+    assert problem is None, problem
+
+
+@pytest.mark.parametrize("brief, bad", [
+    ("# Next-session prompt — Phase 534, x\n\n> ## What Phase 533 did\n", False),
+    ("# Next-session prompt — Phase 534, x\n\n> ## What Phase 532 did\n", True),
+    ("# Next-session prompt — Phase 534, x\n\n> ## What Phase 534 did\n", True),
+    ("# Next-session prompt — Phase 534, x\n\n> ## Next, in order\n", True),
+    ("# Next-session prompt — a docs pass (not a numbered phase)\n\n> ## Next\n", False),
+], ids=["reports-previous", "stale-body", "reports-itself", "no-report", "unnumbered"])
+def test_the_brief_body_check_refuses_a_stale_body(brief, bad):
+    assert (brief_body_problem(brief) is not None) == bad
+
+
+@pytest.mark.parametrize("heading, expected", [
+    ("> ## What Phase 531 did", 531),
+    ("## What Phases 514–516 did", 516),
+    ("> ## What Phases 506 to 510 did", 510),
+    ("> ## What Phases 512 and 513 did", 513),
+    ("> ## What happened since Phase 513", 513),
+    ("## What Phase 296.1 did", 296),
+    ("> ## What Phases 530, 531, and 532 did", 532),
+    ("> ## What Phases 514 through 516 did", 516),
+    ("> ## What Phases 514—516 did", 516),
+    ("> ## What Phases 530 + 531 did", 531),
+])
+def test_the_brief_heading_reader_reads_every_shape_in_use(heading, expected):
+    text = f"# Next-session prompt — Phase {expected + 1}, x\n\n> intro\n>\n{heading}\n\n> ## Next\n"
+    assert brief_body_phase(text) == (expected, heading)
+
+
+def test_the_brief_heading_reader_takes_the_first_phase_heading():
+    """Older briefs carried the last two phases' reports; the newest comes first."""
+    text = "> ## Next, in order\n>\n> ## What Phase 500 did\n>\n> ## What Phase 499 did\n"
+    assert brief_body_phase(text) == (500, "> ## What Phase 500 did")
+    assert brief_body_phase("> ## Next, in order\n> - Phase 12 is a bullet\n") is None
+
+
+def test_the_brief_heading_reader_reads_only_what_headings():
+    """Round 532: Phase 350's brief named the phase it briefed in an earlier heading. Read as
+    the report, a correct brief failed."""
+    text = ("> ## Phase 350 is already chosen: the inbound triage\n>\n"
+            "> ## What Phase 349 did\n")
+    assert brief_body_phase(text) == (349, "> ## What Phase 349 did")
+    assert brief_body_phase("> ## Where Phase 286 left things\n") is None
+    assert brief_body_phase("> ### What Phase 12 did\n") is None
+
+
+_MAINTAINER_FILES = ("CLAUDE_MD", "ARCHIVE", "PROMPT", "CHECKLIST", "PHASE_LOG")
+
+
+@pytest.mark.parametrize("present", _MAINTAINER_FILES)
+def test_a_missing_maintainer_file_fails_in_the_source_repo(present, tmp_path, monkeypatch):
+    """`Q-266` (b): deleting the brief was a green skip. With any other maintainer file
+    present the tree is the source repo, so a missing one fails. Each of the five is the lone
+    present file once: planting only `CLAUDE.md` let the round's lens drop any of the other
+    four from the sentinel set, or shrink it to `CLAUDE.md` alone, and stay green."""
+    import tests.test_phase_log_currency as mod
+    for name in _MAINTAINER_FILES:
+        monkeypatch.setattr(mod, name, tmp_path / f"{name}.md")
+    getattr(mod, present).write_text("x")
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    missing = getattr(mod, "PROMPT" if present != "PROMPT" else "CLAUDE_MD")
+    # Not `pytest.raises(pytest.fail.Exception)`: a skip raised inside it propagates as a
+    # skip, so the very regression this test exists for read as green (Phase 532's battery).
+    try:
+        mod._read(missing, "this guard")
+    except pytest.fail.Exception as e:
+        assert "source repo" in str(e)
+    except pytest.skip.Exception:
+        pytest.fail(f"a missing {missing.name} beside a present {present} skipped; it must fail")
+    else:
+        pytest.fail("a missing file was read")
+
+
+def test_a_tree_with_no_maintainer_file_is_the_mirror_and_skips(tmp_path, monkeypatch):
+    import tests.test_phase_log_currency as mod
+    for name in _MAINTAINER_FILES:
+        monkeypatch.setattr(mod, name, tmp_path / f"{name}.md")
+    with pytest.raises(pytest.skip.Exception, match="excluded from the public mirror"):
+        mod._prompt()
 
 
 # Commit cells legitimately cite OTHER repositories: row 4 records `BeanRider `0caa843``,

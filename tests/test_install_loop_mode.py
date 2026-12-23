@@ -36,6 +36,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from _install_commit import commit_all  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_SH = REPO_ROOT / "install.sh"
@@ -79,6 +80,8 @@ LOOP_SCRIPTS = {
     "_tracker_lock.py",
     # Phase 466 (`Q-350`): the skills walk the three model-role scripts import.
     "_skill_walk.py",
+    # Phase 526 (`Q-804`): both loop review skills check the index before each commit.
+    "git_check.py",
 }
 EXCLUDED_SCRIPTS = {
     "_lifecycle_common.py", "agy_hooks.py", "agy_lifecycle.py", "codex_lifecycle.py",
@@ -89,13 +92,17 @@ EXCLUDED_SCRIPTS = {
     # Phase 387: review-close's remaining always-run heredocs (2a, 2b, 2e, 3b, 3c, 4a, 4c).
     "feature_branch.py", "convention_size.py", "convention_map.py", "claim_artifacts.py", "workspace_locate.py",
     "smoke_record.py", "pr_head_check.py", "close_check.py",
+    # Phase 536 (`Q-640`): Step 4a's published arm flattens its `-s ours` merge.
+    "published_merge.py",
+    # Phase 537 (`Q-641`): Step 1-pre's recorded-head check, which sitrep_survey.py imports.
+    "reverted_heads.py",
     # Phase 394 (`Q-667`): Step 2b's verdict reuse. Phase 395 (`Q-666`): its security copy.
     "gate_verdict.py", "security_map_filter.py",
     # Phase 388 (`Q-409` P2): the arm receipt behind review-close's step files.
     "close_arms.py",
-    # Phase 421 (`Q-665`, `Q-710`): Rule A's check (main-push-guard.md, which loop mode
-    # does not install), and review-close's read-only git, Step 2b pins and Step 1 reads.
-    "git_check.py", "git_ro.py", "review_pins.py", "close_state.py",
+    # Phase 421 (`Q-665`, `Q-710`): review-close's read-only git, Step 2b pins and Step 1
+    # reads. (git_check.py, listed here until Phase 526, ships in loop mode now: `Q-804`.)
+    "git_ro.py", "review_pins.py", "close_state.py",
     # Phase 425 (`Q-629`): Step 4a's shared-append resolver, a `tasks/index.yml` writer.
     "resolve_append_conflict.py",
     # Phase 446 (`Q-547`): the closed-task check that pr_head_check.py and git_check.py import.
@@ -129,7 +136,7 @@ EXCLUDED_SCRIPTS = {
     "pr_dependabot.py", "scope_overlap.py", "sitrep_survey.py",
     "validate_tasks.py",
 }
-LOOP_ALLOW_COUNT = 33  # Phase 386: + round_receipt.py; Phase 420: + three Edit rules
+LOOP_ALLOW_COUNT = 34  # Phase 386: + round_receipt.py; Phase 420: + three Edit rules; Phase 526: + git_check.py
 # The exact loop-mode allow-list (LOOP_ONLY_SPEC § "Leg 1 findings"). Asserting
 # the *set*, not just the count, is what stops a wrong-but-same-size permission set
 # (e.g. a dropped `gh release create` swapped in for a loop rule) shipping green.
@@ -171,6 +178,8 @@ EXPECTED_LOOP_ALLOW = {
     "Bash(.venv/bin/python3 sysop/scripts/security_partition.py:*)",
     # Phase 386: Step 5f's receipt writer, a heredoc until then.
     "Bash(python3 sysop/scripts/round_receipt.py:*)",
+    # Phase 526 (`Q-804`): the review skills' check before each commit; loop mode ships the script.
+    "Bash(python3 sysop/scripts/git_check.py:*)",
     # Q-663 (Phase 377): /report-issues ships in loop mode; under `dontAsk` its staged body
     # and its friction-log record are denied without these.
     "Edit(/sysop/SYSOP_ISSUES.md)",
@@ -237,8 +246,8 @@ def _run(target, *extra, expect_rc=0):
 
 
 def _commit_all(root, msg="apply"):
-    _git(root, "add", "-A")
-    _git(root, "commit", "-qm", msg)
+    """Commit what the install wrote, or nothing when nothing is staged (`tests/_install_commit.py`)."""
+    commit_all(root, msg)
 
 
 def _install_sh_list(varname):

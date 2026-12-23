@@ -441,7 +441,7 @@ def test_a_case_folded_ignored_name_survives(repo):
 
 @needs_interpreter
 @pytest.mark.parametrize("trigger,resume", [
-    ("diff --cached --quiet", True),
+    ("cat-file --filters", True),
     ("commit -q -m claim: mark", False),
 ])
 def test_a_concurrent_checkout_does_not_steer_the_fast_forward(repo, tmp_path, trigger, resume):
@@ -504,27 +504,14 @@ def test_a_tip_that_stops_holding_the_claim_fails(repo, tmp_path):
     "which holds the claim" over a worktree reading `open`. Phase 392 made that a `⚠️`
     over exit 0, under a footer saying the claim is committed on the default branch;
     Phase 400's round found the footer false, so it is an exit 1."""
-    import os
     ws = _lock(repo)
     pre = _head(repo)
-    real = shutil.which("git")
-    shim = tmp_path / "shim"
-    shim.mkdir()
-    once = shim / "once"
-    # Fired after the commit's own ref check (`Q-404`; `claim_held_at`'s read is its
-    # only `cat-file --filters`): a rewind AT the commit is
-    # now the commit's failure, tested below; this one comes after it has passed.
-    (shim / "git").write_text(
-        "#!/bin/bash\n"
-        f'"{real}" "$@"; rc=$?\n'
-        f'case " $* " in *"cat-file --filters"*) if [[ ! -e "{once}" ]]; then : > "{once}"; '
-        f'"{real}" -C "{repo}" update-ref refs/heads/main {pre}; fi ;; esac\n'
-        "exit $rc\n")
-    (shim / "git").chmod(0o755)
-    env = dict(os.environ, PATH=f"{shim}:{os.environ['PATH']}")
-    r = subprocess.run(["bash", "sysop/scripts/claim_task.sh", "--commit-claim", TID],
-                       cwd=str(repo), capture_output=True, text=True, env=env)
-    assert once.exists(), "the shim never fired, so this test exercised nothing"
+    # Fired after the commit's own ref check (`Q-404`): `index_status_at`'s read of the new
+    # tip is the second `cat-file --filters`, after the one that reads HEAD's index for the
+    # commit (Phase 526). A rewind AT the commit is the commit's failure, tested below;
+    # this one comes after it has passed.
+    r = _shimmed_commit_claim(repo, tmp_path, "cat-file --filters",
+                              f"update-ref refs/heads/main {pre}", nth=2)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "✅ Committed the claim" in r.stdout
     assert "✅ " + str(ws) not in r.stdout and "Fast-forwarded" not in r.stdout
@@ -536,19 +523,21 @@ def test_a_tip_that_stops_holding_the_claim_fails(repo, tmp_path):
 # ── `Q-404`: the commit's own success line ───────────────────────────────────
 
 
-def _shimmed_commit_claim(repo, tmp_path, trigger, action):
+def _shimmed_commit_claim(repo, tmp_path, trigger, action, nth=1):
     """Run `--commit-claim` with a `git` shim that runs `action` (git arguments, against
-    the primary checkout) once, right after the first git command whose arguments
-    contain `trigger`."""
+    the primary checkout) once, right after the `nth` git command whose arguments
+    contain `trigger`. Both Rule A reads are `branch --show-current` (Phase 520), so the
+    re-check at the commit is the second."""
     import os
     real = shutil.which("git")
     shim = tmp_path / "shim"
     shim.mkdir()
-    once = shim / "once"
+    once, seen = shim / "once", shim / "seen"
     (shim / "git").write_text(
         "#!/bin/bash\n"
         f'"{real}" "$@"; rc=$?\n'
-        f'case " $* " in *"{trigger}"*) if [[ ! -e "{once}" ]]; then : > "{once}"; '
+        f'case " $* " in *"{trigger}"*) echo >> "{seen}"; '
+        f'if [[ ! -e "{once}" && $(wc -l < "{seen}") -eq {nth} ]]; then : > "{once}"; '
         f'"{real}" -C "{repo}" {action}; fi ;; esac\n'
         "exit $rc\n")
     (shim / "git").chmod(0o755)
@@ -571,15 +560,15 @@ def test_a_checkout_before_the_commit_commits_nothing(repo, tmp_path):
     _lock(repo)
     _git(repo, "branch", "other")
     pre = _head(repo)
-    r = _shimmed_commit_claim(repo, tmp_path, "diff --cached --quiet", "checkout -q other")
+    # `read-tree` builds the commit's index, just before Rule A's re-check (Phase 526).
+    r = _shimmed_commit_claim(repo, tmp_path, "read-tree", "checkout -q other")
     assert r.returncode == 1, r.stdout + r.stderr
     assert "Committed the claim" not in r.stdout
     assert "moved to 'other' before the claim commit" in r.stderr
-    assert "carries this claim's flip, staged" in r.stderr
-    # The recovery round 1 found missing, pinned so it cannot quietly go again.
-    assert "git diff --cached -- tasks/index.yml" in r.stderr
-    assert "git restore --staged --worktree -- tasks/index.yml" in r.stderr
-    assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == "tasks/index.yml"
+    # `Q-804`: the commit is built in a temporary index, so a refusal leaves nothing of
+    # this claim staged for the next `git commit` on that branch to take.
+    assert "Nothing was committed or staged by this run" in r.stderr
+    assert _git(repo, "diff", "--cached", "--name-only").stdout.strip() == ""
     assert _git(repo, "rev-parse", "refs/heads/other").stdout.strip() == pre
     assert _git(repo, "rev-parse", "refs/heads/main").stdout.strip() == pre
 
@@ -591,8 +580,8 @@ def test_a_commit_that_lands_on_another_branch_fails_loudly(repo, tmp_path):
     _lock(repo)
     _git(repo, "branch", "other")
     pre = _head(repo)
-    r = _shimmed_commit_claim(repo, tmp_path, "symbolic-ref -q --short HEAD",
-                              "checkout -q other")
+    r = _shimmed_commit_claim(repo, tmp_path, "branch --show-current",
+                              "checkout -q other", nth=2)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "Committed the claim" not in r.stdout
     assert "main does not hold the claim for TECH-0001: it did not move" in r.stderr
@@ -640,7 +629,7 @@ def test_a_tip_that_does_not_hold_the_claim_fails_the_commit(repo, tmp_path, sha
     """The default branch moved, but to a commit whose index does not read the task
     `in_progress`: still `open`, the task absent or `done`, or an index that does not
     parse.
-    Each is `claim_held_at`'s non-zero arm, and each must fail the commit."""
+    Each is `index_status_at`'s non-zero arm, and each must fail the commit."""
     _lock(repo)
     pre = _head(repo)
     text = _FOREIGN_INDEX[shape] or (repo / "tasks" / "index.yml").read_text()
@@ -659,7 +648,7 @@ def test_a_rewind_before_a_skip_arm_fails_too(repo, tmp_path):
     skip arms, so a rewind there exited 0 under "No lock". It now runs before every arm."""
     pre = _head(repo)
     r = _shimmed_commit_claim(repo, tmp_path, "cat-file --filters",
-                              f"update-ref refs/heads/main {pre}")
+                              f"update-ref refs/heads/main {pre}", nth=2)
     assert r.returncode == 1, r.stdout + r.stderr
     assert "✅ Committed the claim" in r.stdout
     assert "No lock for" not in r.stdout
@@ -672,16 +661,17 @@ def test_a_forced_checkout_before_the_commit_says_nothing_is_staged(repo, tmp_pa
     was still staged on the other branch. It now reads the index before saying so."""
     _lock(repo)
     _git(repo, "branch", "other")
-    r = _shimmed_commit_claim(repo, tmp_path, "diff --cached --quiet", "checkout -q -f other")
+    r = _shimmed_commit_claim(repo, tmp_path, "read-tree", "checkout -q -f other")
     assert r.returncode == 1, r.stdout + r.stderr
-    assert "nothing of this claim is staged there" in r.stderr
-    assert "carries this claim's flip" not in r.stderr
+    assert "Nothing was committed or staged by this run" in r.stderr
+    # A forced checkout discards the flip on disk, so the refusal must not say it is there.
+    assert "is on disk" not in r.stderr
     assert _git(repo, "diff", "--cached", "--name-only").stdout == ""
 
 
 @needs_interpreter
 def test_a_filtered_index_is_read_as_the_checkout_reads_it(tmp_path):
-    """Round 2, lens C: `claim_held_at` read the commit with `git show`, which prints the
+    """Round 2, lens C: `index_status_at` (then `claim_held_at`) read the commit with `git show`, which prints the
     stored blob. Under a clean/smudge filter on the index (rot13 here; git-crypt in the
     field) a committed claim failed the ref check, and every re-run failed again."""
     repo = _build(tmp_path)
@@ -709,7 +699,7 @@ def test_a_resume_onto_a_branch_carrying_the_flip_fails(repo, tmp_path):
     flipped = (repo / "tasks" / "index.yml").read_text().replace(
         "status: open", "status: in_progress", 1)
     _commit_on(repo, tmp_path, "stray", flipped, f"claim: mark {TID} as in-progress")
-    r = _shimmed_commit_claim(repo, tmp_path, "rev-parse --abbrev-ref HEAD",
+    r = _shimmed_commit_claim(repo, tmp_path, "branch --show-current",
                               "checkout -q stray")
     assert r.returncode == 1, r.stdout + r.stderr
     assert "nothing to commit (resume path)" in r.stdout

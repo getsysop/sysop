@@ -50,9 +50,8 @@ def _read(p: Path) -> str:
     return p.read_text(encoding="utf-8")
 
 
-def _norm(text: str) -> str:
-    """Whitespace-normalised, so a reflow is not a failure but a reword is."""
-    return " ".join(text.split())
+# Whitespace-normalised, so a reflow is not a failure but a reword is.
+from _prose_guard_helpers import flat_stripped as _norm  # noqa: E402
 
 
 # --------------------------------------------------------------------------------------
@@ -385,7 +384,7 @@ def test_review_close_step4a_merge_operands_are_literals():
     # arms of both commands have to stay literal — a `$` in either is the phantom-variable
     # class this module exists for, and the published arm added two new operand sites.
     for operand in (
-        '`git checkout <branch> && git rebase "<merge target>"`',           # local-only rebase
+        '`git checkout <branch> && git rebase "refs/heads/<merge target>"`',  # local-only rebase
         '`git checkout "<merge target>" && git merge --ff-only refs/heads/<branch>`',  # local-only ff
         # The published arm never rebases (the temp-ref variant was withdrawn by the
         # round: it left the branch's commits off the merge target, so Step 4c read a

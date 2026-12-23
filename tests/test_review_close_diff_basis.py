@@ -87,8 +87,8 @@ ALLOWED_TWO_DOT: dict[str, set[str]] = {
     #     could be rewritten to recommend two dots while every other guard stayed green,
     #     and 2b/2d both defer to it ("three dots, per Step 2a's note").
     "core/skills/review-close/SKILL.md": {
-        "It prints `--- Step 1c: archive-rotation pre-check`, one `checked: <branch>` line per local branch but `<default branch>` and the review sub-agents' `worktree-agent-*` checkouts (Step 2b), and three `WARN:` lines for each branch cut before `review_tasks_archive.md` changed on `<default branch>`. The archive is `review_tasks_archive.md` anywhere in the tree; if `<project>/CLAUDE.md` § Key Files names another path, check `git diff --name-only <merge-base>..<default branch> -- <that path>` for each branch yourself. **Exit 2: stop and show its output.**",
-        '> **Every `git diff` of a branch in Step 2 — 2a, 2b and 2d — starts at its `<base>` (internal tracker #241).** `git diff <default branch>..refs/heads/<branch>` compares the two *tips*, so everything `main` gained after the branch was cut renders as though the branch **deleted** it. That is not a rare condition: `/review-close` manufactures it, because Step 1b commits `review_tasks.md` to `main` before any branch is inspected. `git diff <base> refs/heads/<branch>` diffs against the merge-base and shows exactly what the branch contributed. Not `<default branch>...refs/heads/<branch>`: a local `<default branch>` behind `origin` makes that merge-base older, and upstream work reads as the branch\'s own. A false BLOCK costs a human round-trip; a **false APPROVE** — real hunks buried under phantom deletions — is the worse direction and gets likelier the staler the branch is. **`git log <base>..refs/heads/<branch>` keeps two dots**: for `log`, two-dot already means "commits on the branch since it left `main`," which is what step 1 wants. The rule is per-command, not a blanket search-and-replace. Where step 1 did not run for a branch this session (a landed branch, or a resume\'s `RERUN 2b` or `RERUN 3`), run its `base` command before the branch\'s first diff.',
+        "It prints `--- Step 1c: archive-rotation pre-check`, one `checked: <branch>` line per local branch but `<default branch>` and the review sub-agents' `worktree-agent-*` checkouts (Step 2b), and three `WARN:` lines for each branch cut before `review_tasks_archive.md` changed on `<default branch>`. The archive is `review_tasks_archive.md` anywhere in the tree; if `<project>/CLAUDE.md` § Key Files names another path, check `git diff --name-only <merge-base>..refs/heads/<default branch> -- <that path>` for each branch yourself. **Exit 2: stop and show its output.**",
+        '> **Every `git diff` of a branch in Step 2 — 2a, 2b and 2d — starts at its `<base>` (internal tracker #241).** `git diff refs/heads/<default branch>..refs/heads/<branch>` compares the two *tips*, so everything `main` gained after the branch was cut renders as though the branch **deleted** it. That is not a rare condition: `/review-close` manufactures it, because Step 1b commits `review_tasks.md` to `main` before any branch is inspected. `git diff <base> refs/heads/<branch>` diffs from the base and shows exactly what the branch contributes. Not `refs/heads/<default branch>...refs/heads/<branch>`: a local `<default branch>` behind `origin` makes that merge-base older, and upstream work reads as the branch\'s own. A false BLOCK costs a human round-trip; a **false APPROVE** — real hunks buried under phantom deletions — is the worse direction and gets likelier the staler the branch is. **`git log <base>..refs/heads/<branch>` keeps two dots**: for `log`, two-dot already means "commits on the branch since it left `main`," which is what step 1 wants. The rule is per-command, not a blanket search-and-replace. Where step 1 did not run for a branch this session (a landed branch, or a resume\'s `RERUN 2b` or `RERUN 3`), run its `base` command before the branch\'s first diff, for those diffs only: Step 4a item 1 still takes a resume\'s `BASE:`.',
     },
     "core/companion/docs/WORKFLOW.md": set(),
     "docs/install-and-update.md": set(),
@@ -302,7 +302,7 @@ def test_two_dot_scan_catches_a_range_split_across_a_line_continuation():
         "1. `git log <default branch>..<branch> --oneline` — what commits are on it",
         'ahead=$(git log --oneline "<default branch>..$branch" 2>/dev/null | wc -l | tr -d \' \')',
         "`git rev-list --count origin/<default branch>..main`",
-        'git diff --name-only "$(git merge-base <default branch> HEAD)" -- frontend/',
+        'git diff --name-only "$(git merge-base refs/heads/<default branch> HEAD)" -- frontend/',
     ],
 )
 def test_two_dot_scan_does_not_fire_on_correct_forms(correct):
@@ -350,12 +350,16 @@ def test_the_rationale_note_still_recommends_three_dots():
     note = rc[rc.index("> **Every `git diff` of a branch in Step 2") :]
     note = note[: note.index("\n\n")]
     assert "compares the two *tips*" in note
-    assert "diffs against the merge-base and shows exactly what the branch contributed" in note
-    assert "Not `<default branch>...refs/heads/<branch>`" in note, "Q-734's basis must stay refused"
+    # Phase 539: the base can be past the merge-base (a usable recorded PR head), so "from the base".
+    assert "diffs from the base and shows exactly what the branch contributes" in note
+    assert "Not `refs/heads/<default branch>...refs/heads/<branch>`" in note, "Q-734's basis must stay refused"
     assert ("Where step 1 did not run for a branch this session (a landed branch, or a resume's "
             "`RERUN 2b` or `RERUN 3`), run its `base` command before the branch's first diff") in note, (
         "a landed branch and a resume's re-runs reach a `<base>` site without step 1: the note must "
         "say to compute it, for all three (the round's lens B, F3)")
+    assert "for those diffs only: Step 4a item 1 still takes a resume's `BASE:`." in note, (
+        "a base computed again for a resume's re-run 2b or 3 must not reach Step 4a's guard "
+        "(Phase 539's round 3, F1)")
     assert "keeps two dots" in note, "the per-command carve-out for `git log` must survive"
     assert not re.search(r"prefer\s+`git diff main\.\.<", note), "note inverted"
 
@@ -822,7 +826,7 @@ def test_workflow_guide_by_hand_variant_says_why_three_dots():
         for ln in (DOCS_DIR / "WORKFLOW_GUIDE.md").read_text().splitlines()
         if ln.startswith("1. Review each feature branch:")
     )
-    assert '`git diff "$(git merge-base refs/heads/<branch> main origin/main)" refs/heads/<branch>`' in line
+    assert '`git diff "$(git merge-base refs/heads/<branch> refs/heads/main origin/main)" refs/heads/<branch>`' in line
     assert "compares the tips" in line and "local `main` behind `origin`" in line
 
 
@@ -831,15 +835,16 @@ def test_ui_verify_diffs_against_the_merge_base():
     which the scan cannot see by construction. Three dots is the wrong fix here: it would
     drop the uncommitted changes the step exists to catch."""
     text = (SKILLS_DIR / "_shared" / "ui-verify.md").read_text()
-    assert 'git diff --name-only "$(git merge-base <default branch> HEAD)" -- frontend/' in text
+    assert 'git diff --name-only "$(git merge-base refs/heads/<default branch> HEAD)" -- frontend/' in text
     assert "git diff --name-only main -- frontend/" not in text
 
 
 @pytest.mark.parametrize("script,base", [
-    ("claim_task.sh", "main"),
+    ("claim_task.sh", "refs/heads/<default branch>"),
     # Phase 252 (`Q-365`): batch_work.sh resolves the default branch, so its
     # seed hint names `${DEFAULT_BRANCH}` rather than a literal `main`.
-    ("batch_work.sh", "${DEFAULT_BRANCH}"),
+    # Phase 523 (`Q-703`): both qualified, and claim_task.sh no longer names a literal `main`.
+    ("batch_work.sh", "refs/heads/${DEFAULT_BRANCH}"),
 ])
 def test_task_body_seed_hints_are_merge_base_relative(script, base):
     text = (REPO_ROOT / "core" / "companion" / "scripts" / script).read_text()

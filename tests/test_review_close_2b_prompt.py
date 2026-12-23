@@ -22,11 +22,10 @@ def _body() -> str:
     return text_of(SKILL)
 
 
-def _flat(text: str) -> str:
-    """Whitespace-flattened, so a wrapped sentence is still findable. A line-oriented
-    search cannot see a claim that wrapped, which is how a shipped falsehood survived
-    three correction passes in Phase 217."""
-    return re.sub(r"\s+", " ", text)
+# Whitespace-flattened, so a wrapped sentence is still findable. A line-oriented
+# search cannot see a claim that wrapped, which is how a shipped falsehood survived
+# three correction passes in Phase 217.
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 # ── Q-268: the skew warning covers live state, not only git state ──

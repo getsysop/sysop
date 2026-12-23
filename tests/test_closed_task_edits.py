@@ -34,9 +34,15 @@ def git(cwd, *args):
     return r.stdout
 
 
+def fork(repo, branch="feat", target="main"):
+    """Step 2's base for `pr_head_check.py`'s fourth operand (Phase 539): the fork point, from
+    which its `UNREVIEWED:` line cannot fire."""
+    return git(repo, "merge-base", f"refs/heads/{branch}", f"refs/heads/{target}").strip()
+
+
 def check(repo, branch="feat", target="main"):
-    r = subprocess.run(["python3", str(SCRIPT), branch, target], cwd=repo, env=_ENV,
-                       capture_output=True, text=True)
+    r = subprocess.run(["python3", str(SCRIPT), branch, target, "main", fork(repo, branch, target)],
+                       cwd=repo, env=_ENV, capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
     return r.stdout
 
@@ -241,7 +247,8 @@ def test_no_merge_base_stops_with_its_reason(tmp_path):
     repo = seed(tmp_path, "T-1")
     git(repo, "checkout", "-q", "--orphan", "feat")
     git(repo, "commit", "-qm", "unrelated")
-    r = subprocess.run(["python3", str(SCRIPT), "feat", "main"], cwd=repo, env=_ENV,
+    main = git(repo, "rev-parse", "refs/heads/main").strip()
+    r = subprocess.run(["python3", str(SCRIPT), "feat", "main", "main", main], cwd=repo, env=_ENV,
                        capture_output=True, text=True)
     assert r.returncode == 3, r.stdout
     assert "found no merge base" in r.stdout and "Unshallow" in r.stdout, r.stdout
@@ -746,8 +753,8 @@ def test_the_name_reads_hold_from_a_subdirectory(tmp_path):
     git(repo, "commit", "-qm", "close T-1 beside a near-copy, and T-5 closed")
     want = ["CLOSED TASK EDITED: tasks/open/T-1.md", "CLOSED TASK RE-ADDED: tasks/open/T-5.md"]
     for cwd in (repo, repo / "tasks", repo / "tasks/open"):
-        r = subprocess.run(["python3", str(SCRIPT), "feat", "main"], cwd=cwd, env=_ENV,
-                           capture_output=True, text=True)
+        r = subprocess.run(["python3", str(SCRIPT), "feat", "main", "main", fork(repo)], cwd=cwd,
+                           env=_ENV, capture_output=True, text=True)
         got = [ln.split(" — ")[0] for ln in r.stdout.splitlines() if ln.startswith("CLOSED TASK")]
         assert got == want, (cwd, r.stdout + r.stderr)
 

@@ -492,14 +492,53 @@ already carried a committed flip (what the earlier defect left behind) read as "
 commit" and exited 0 over a default branch reading `open`; a review round found it.
 
 **What the re-check does and does not prevent.** It prevents the stray *commit* in the common
-case, but the flip is already written and staged by then, and a checkout carries a staged change
-with it. So a refusal there leaves the flip staged on the branch `HEAD` moved to, where that
-branch's next `git commit` would take it. The script does not unstage it: a restore in a checkout
-another actor now holds can drop that actor's own edits to the same file, the hazard the 4b/4c
-rollback's `HEAD --` form was disqualified for. It says so
-instead, and names the commands; run against a branch whose index differed, the printed recovery
-restored that branch's copy and the re-run committed the claim. Only the ref check is exact,
-because nothing can be checked between `git commit` and the ref it moves.
+case. It once could not prevent a stray *stage* either: the flip was `git add`ed before the
+re-check, and a checkout carries a staged change with it, so a refusal left the flip staged on
+the branch `HEAD` moved to, where that branch's next `git commit` would take it. The commit is now
+built in a temporary git index (below), so a refusal there stages nothing anywhere. Only the ref
+check is exact, because nothing can be checked between `git commit` and the ref it moves.
 
 **Why exit 1, unlike the fast-forward's skips.** Those skips exit 0 because the claim is on the
 default branch. Here it is not, so the runner must reconcile rather than proceed.
+
+## Step 4a — the default-branch check comes before the flip
+
+Step 4d's `--commit-claim` refuses when the primary checkout is off the default branch, but by
+then 4a has flipped the index on disk and 4b has written the lock and a worktree branched from
+wherever `HEAD` stood. Under `§ Merge policy: pr`, `/review-close` holds its integration branch in
+the primary checkout while it runs, so a claim then left its flip dirty on that branch, and the
+close's Step 6 `git checkout <default branch>` refused over it. The `head-is` check before the
+flip only moves 4d's refusal earlier, to a point where nothing has been written, which is why its
+`STOP:` skips the rollback: the rollback restores the task index from git's index, and with no
+flip of this claim's there, what it would discard is another writer's. `/auto-build` Step 5.0
+runs the same check after its primary-checkout check, for its 5.1 flip.
+
+## Steps 4d, 7d and 7f — the claim and release commits hold only their own flip
+
+`tasks/index.yml` is shared by every session working in the primary checkout, and its disk copy
+can hold edits that are not this claim's: another claim's Step 4a flip, made before its lock and
+waiting for its own commit, or a close's filed entry. `--commit-claim` used to `git add` the disk
+copy and commit it, so those edits landed under this claim's subject, a filed entry without its
+body (probed). The release commits of Steps 7d and 7f were a plain `git add` + `git
+commit`, which took the same edits plus anything else staged in the checkout.
+
+Both now commit `HEAD`'s own index with only this task's status changed. The script builds the
+commit in a temporary git index (`GIT_INDEX_FILE`), so the real index is touched only after the
+commit lands, to record the committed blob for this one path; nothing is staged on any failure,
+which also removed the staged flip a failed claim used to leave for the next plain commit to take.
+When the disk copy reads as exactly `HEAD`'s index with that one change, the disk text is
+committed as written (comments, quoting, CRLF), so a claim with no other writer about commits what
+the old `git add` did; otherwise the entry is changed in a re-dump of `HEAD`'s index. Each refuses
+while a merge, cherry-pick or revert is in progress, because a commit then would conclude it.
+
+Because the commit's tree is `HEAD`'s plus one path, a commit another writer lands after the read
+would be undone by it. The script re-reads `HEAD` just before `git commit`, and checks the new
+commit's parent after it: git reads `HEAD` again inside `git commit`, so a commit landing in that
+gap becomes the parent, and the run then stops and names it (`landed on`) rather than reporting
+success. Nothing undoes it automatically. A compare-and-swap (`commit-tree` + `update-ref`)
+would close the gap but skip the consumer's commit hooks, which validate the staged tree.
+
+`--commit-release` is a mode, not a pathspec commit in the skill text, because a pathspec commit
+still takes the whole disk file: another claim's unstaged flip would ride the release. Its
+refusals are the release's preconditions: the lock gone (`--release` has run), the disk reading
+the task `open`, and the checkout on the default branch.

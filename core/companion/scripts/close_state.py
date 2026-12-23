@@ -160,8 +160,9 @@ def cmd_worktrees(default: str) -> None:
     # root comes from `--git-common-dir`, never `--show-toplevel`, which answers "which worktree
     # am I standing in" (Phase 234, `Q-020`/`Q-307`(b)); `samefile` compares device and inode, so
     # a symlinked or differently cased spelling still matches. `git worktree list` names the main
-    # worktree first, the one handle that survives a `--separate-git-dir` checkout, where the
-    # common dir's parent is not the checkout at all. Matching by branch name instead (Phase 249,
+    # worktree first. Neither handle reaches the checkout under `--separate-git-dir` (or a `.git`
+    # that is itself a symlink): the list names the git dir there, and the common dir's parent is the git dir's parent, a layout
+    # these scripts do not resolve. Matching by branch name instead (Phase 249,
     # `Q-370`) classified the runner's own vantage `dirty` whenever a feature branch was checked
     # out in the primary. A lock naming the primary as its workspace is `claim_task.sh
     # --branch`'s mode: there the primary IS the paused work this step protects, so it is not

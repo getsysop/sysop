@@ -46,15 +46,13 @@ def _read(p: Path) -> str:
     return p.read_text()
 
 
-def _norm(s: str) -> str:
-    """Collapse whitespace runs so a phrase check survives a reflow.
-
-    A guard keyed to a physical line is walked through by nothing more hostile
-    than a line wrap -- this module's own first cut went red when a sentence it
-    required was rewrapped across two lines, which is the bypass the author-side
-    pass warns about, in the guard written to close it.
-    """
-    return " ".join(s.split())
+# Collapse whitespace runs so a phrase check survives a reflow.
+#
+# A guard keyed to a physical line is walked through by nothing more hostile
+# than a line wrap -- this module's own first cut went red when a sentence it
+# required was rewrapped across two lines, which is the bypass the author-side
+# pass warns about, in the guard written to close it.
+from _prose_guard_helpers import flat_stripped as _norm  # noqa: E402
 
 
 def _arms() -> set[str]:

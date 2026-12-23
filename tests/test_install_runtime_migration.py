@@ -29,6 +29,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from _install_commit import commit_all  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 INSTALL_SH = REPO_ROOT / "install.sh"
@@ -39,19 +40,8 @@ def _git(cwd, *args):
 
 
 def _commit_all(root, msg):
-    """Absorb the install output; commit only if something is staged.
-
-    See test_install_concat.py::_commit_all for the full reasoning. Short
-    version: a no-op `--update` leaving a clean tree is the correct Phase-148
-    behaviour, and before Phase 212 this call site was carried by vendored
-    `.pyc` churn rather than by anything the test meant to assert.
-    """
-    _git(root, "add", "-A")
-    staged = subprocess.run(["git", "diff", "--cached", "--quiet"],
-                            cwd=root, capture_output=True)
-    if staged.returncode == 0:
-        return
-    _git(root, "commit", "-qm", msg)
+    """Commit what the install wrote, or nothing when nothing is staged (`tests/_install_commit.py`)."""
+    commit_all(root, msg)
 
 
 def _run_install(target, *extra):

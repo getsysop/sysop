@@ -65,7 +65,10 @@
 #              a Low and a Medium) found Sonnet 5.5 at `high` producing the same
 #              design at every site as Opus 5.5 for about two-fifths of the tokens,
 #              while at `medium` it departed from the plan once. Two tasks is a
-#              small sample; last re-evaluated 2026-10-19, next on 2027-01-14, or
+#              small sample. On 2026-12-23 Sonnet 5.6 at `high` was run against
+#              Sonnet 5.5 at `high` on one Medium task, two runs each, and showed no
+#              regression, so the default stayed; no other role's default rests on a
+#              5.6 measurement yet. The roles were last re-evaluated 2026-10-19, next on 2027-01-14, or
 #              sooner when a model ships. With the executor on Sonnet it is also a different model
 #              from the reasoning-tier plan review, which is the independence
 #              `_shared/adversarial-review.md` asks for. `executor: reasoning`
@@ -128,7 +131,7 @@ about:
   security-gate:   "/review-close's per-branch security twin; a missed block is silent, so the deep model"
   planner:         "writes the plan for /claim-task and /auto-build"
   plan-review:     "adversarially reviews a plan before anything is built"
-  executor:        "implements the reviewed plan; most of the spend, and at high it matched opus in a two-task A/B"
+  executor:        "implements the reviewed plan; most of the spend. At high, Sonnet 5.5 matched Opus 5.5 on two tasks, and 5.6 held level with 5.5 on one"
 reevaluated:
   last: "2026-10-19"
   next: "2027-01-14, or sooner when a model ships"

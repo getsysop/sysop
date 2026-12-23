@@ -5,8 +5,8 @@ there and leaves the merges on local `main`, so `close_batch.sh` never marks the
 `Merged`. The header still reads `In Progress`, the lock is kept, the branch is 0
 commits ahead and its doc sits in the main checkout. `/sitrep` read that as `in progress
 — continue work; 0 of N tasks have Doc-Work trailers yet`, the misroute `Q-643` fixed
-for tasks. A re-run close does not reliably close the batch (its Step 2a reviews an
-empty diff), so the route is `close_batch.sh <N>` first, then `/review-close`.
+for tasks. A re-run close does not close the batch (its Step 2a rejects a branch with no
+commits past its base), so the route is `close_batch.sh <N>` first, then `/review-close`.
 
 The batch twin reuses the task path's state, `merged, close pending`, and its detector,
 `_merged_into_default`. Runs below use the shipped scripts step by step.

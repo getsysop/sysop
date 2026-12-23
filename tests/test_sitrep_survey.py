@@ -552,6 +552,7 @@ def test_the_docs_pending_state_is_routed_by_the_recommendation_cascade():
         # A non-empty roadmap is the point: without its own arm the docs-pending
         # state falls through to P7 and this recommends picking up FEAT-9.
         open_roadmap_ids=["FEAT-9"],
+        frontier=ss.Frontier(has_focus=True, focus=1, ready=["FEAT-9"]),
     )
     rec = ss._recommended_next(survey)
     assert rec is not None
@@ -629,7 +630,8 @@ def test_classify_task_branchless_claim():
 def _survey(open_ids=None, tasks=None, review_batches=None):
     """Minimal Survey for exercising _recommended_next. `review_batches` was
     added in Phase 105 so the P2/P4 batch priorities (unreachable while it was
-    hardcoded `[]`) can be exercised; existing P7/P8 callers pass only open IDs."""
+    hardcoded `[]`) can be exercised; existing P7/P8 callers pass only open IDs, which
+    this helper makes ready ones too. The none-ready arms are in `test_sitrep_frontier.py`."""
     return ss.Survey(
         timestamp=datetime(2026, 7, 6, tzinfo=timezone.utc),
         main_root=Path("/tmp/repo"),
@@ -639,27 +641,28 @@ def _survey(open_ids=None, tasks=None, review_batches=None):
         discrepancies=[],
         stale_days=7,
         open_roadmap_ids=list(open_ids or []),
+        frontier=ss.Frontier(has_focus=True, focus=1, ready=list(open_ids or [])),
     )
 
 
 def test_p7_deep_queue_recommends_roadmap():
-    """> one /auto-build batch of open tasks → /roadmap (strategize first)."""
+    """> one /auto-build batch of ready tasks → /roadmap (strategize first)."""
     rec = ss._recommended_next(_survey(["FEAT-1", "FEAT-2", "FEAT-3", "FEAT-4", "FEAT-5"]))
     assert rec is not None
     assert rec.command == "/roadmap"
     # read-only strategy view — no fan-out, so no /clear nudge (unlike /auto-build)
     assert rec.clear_nudge is False
-    assert "5 open roadmap" in rec.reason
-    assert rec.detail_lines == ["open: FEAT-1, FEAT-2, FEAT-3, +2 more"]
+    assert "5 tasks are ready in the current-focus phase (1)" in rec.reason
+    assert rec.detail_lines == ["ready: FEAT-1, FEAT-2, FEAT-3, +2 more"]
 
 
 def test_p7_shallow_queue_recommends_auto_build():
-    """1–4 open tasks (fits one batch) → /auto-build, with the /clear nudge."""
+    """1–4 ready tasks (fits one batch) → /auto-build, with the /clear nudge."""
     rec = ss._recommended_next(_survey(["FEAT-1", "FEAT-2", "FEAT-3", "FEAT-4"]))
     assert rec is not None
     assert rec.command == "/auto-build"
     assert rec.clear_nudge is True
-    assert rec.detail_lines == ["open: FEAT-1, FEAT-2, FEAT-3, +1 more"]
+    assert rec.detail_lines == ["ready: FEAT-1, FEAT-2, FEAT-3, +1 more"]
 
 
 def test_p7_boundary_exactly_one_batch_is_auto_build():
@@ -678,7 +681,7 @@ def test_p7_single_open_task_is_auto_build():
     """A single claimable task routes straight to /auto-build."""
     rec = ss._recommended_next(_survey(["FEAT-1"]))
     assert rec.command == "/auto-build"
-    assert rec.detail_lines == ["open: FEAT-1"]
+    assert rec.detail_lines == ["ready: FEAT-1"]
 
 
 def test_p8_idle_returns_none():
@@ -1782,6 +1785,7 @@ def _survey_with(tasks, *, roadmap=("FEAT-9",)):
         main_root=Path("/tmp/repo"), head_short="abc1234",
         tasks=list(tasks), review_batches=[], discrepancies=[],
         stale_days=7, open_roadmap_ids=list(roadmap),
+        frontier=ss.Frontier(has_focus=True, focus=1, ready=list(roadmap)),
     )
 
 
@@ -1857,7 +1861,7 @@ def test_run_survey_wires_the_resolver_to_the_classifier(tmp_path, monkeypatch):
     monkeypatch.setattr(ss, "_resolve_main_repo_root", lambda: tmp_path)
     monkeypatch.setattr(ss, "_git", lambda *a, **k: "abc1234")
     monkeypatch.setattr(ss, "_read_worktrees", lambda root: [])
-    monkeypatch.setattr(ss, "_read_index", lambda root, unreadable=None: {"FEAT-1": {"status": "in_progress"}})
+    monkeypatch.setattr(ss, "_read_index", lambda root, unreadable=None, phases=None: {"FEAT-1": {"status": "in_progress"}})
     monkeypatch.setattr(ss, "_read_review_batches", lambda root, unreadable=None: [])
     monkeypatch.setattr(ss, "_commits_unpushed", lambda b, r: 0)
     monkeypatch.setattr(ss, "_worktree_dirty", lambda p, *rest: False)
@@ -1889,7 +1893,7 @@ def test_run_survey_lock_loop_skips_only_review_batch_locks(tmp_path, monkeypatc
     monkeypatch.setattr(ss, "_resolve_main_repo_root", lambda: tmp_path)
     monkeypatch.setattr(ss, "_git", lambda *a, **k: "abc1234")
     monkeypatch.setattr(ss, "_read_worktrees", lambda root: [])
-    monkeypatch.setattr(ss, "_read_index", lambda root, unreadable=None: index)
+    monkeypatch.setattr(ss, "_read_index", lambda root, unreadable=None, phases=None: index)
     monkeypatch.setattr(ss, "_read_review_batches", lambda root, unreadable=None: [])
     monkeypatch.setattr(ss, "_commits_unpushed", lambda b, r: 0)
     monkeypatch.setattr(ss, "_worktree_dirty", lambda p, *rest: False)

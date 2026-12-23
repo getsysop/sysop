@@ -404,16 +404,19 @@ def test_rewording_the_hero_stat_label_stays_green():
 
     Re-pointed by Phase 320 (`Q-545`). The label was 'Shipped phases' beside a figure
     that is the phase NUMBER, not a count of phases — the sequence has holes, so the
-    two differ. Relabelling to 'Phases shipped through' makes the figure honest and
-    moved this control's anchor, which is exactly the outcome the assert below is for:
-    the control is the reason a relabel could not be a drive-by, and re-pointing it is
-    the price of the fix rather than a defect in it.
+    two differ. Relabelling to 'Phases shipped through' makes the figure honest.
+
+    Phase 532 (`Q-494` (b)): this control no longer hard-codes the label. Pinned to the
+    old wording, the rewording it exists to bless reddened it with "anchor moved", so it
+    now reads the label off the live page and replaces every word after `Phases`. The
+    round showed why replace and not append: appending kept the old words, so a reader
+    pinned to the current label's prefix still passed.
     """
     text = _read("docs/workflow.html")
-    reworded = text.replace(
-        '<div class="hero-stat-label">Phases shipped through</div>',
-        '<div class="hero-stat-label">Phases through</div>', 1)
-    assert reworded != text, "anchor moved; this control needs re-pointing"
+    label = re.search(_STAMP_SITES[1] + r'([^<]*)</div>', text)
+    assert label, "no hero stat label beside a phase figure; this control needs re-pointing"
+    assert label.group(4).strip(), "the label is the bare word; this control needs re-pointing"
+    reworded = text[:label.start(4)] + " landed to date" + text[label.end(4):]
     sites = monograph_phase_sites(reworded)
     assert sites["hero stat"], "rewording the label made the hero stat unreadable"
     assert len(set().union(*sites.values())) == 1
@@ -564,8 +567,19 @@ HISTORY = "docs/history.md"
 # `"900+ tests"` — which it did not match, and which is live on the page. A round
 # also walked `6100 tests` and `4,900 automated tests` through it. Widened to
 # four digits or comma-grouped, with a short qualifier allowed between.
+#
+# Phase 532 (`Q-494` (a)): emphasis and code spans around the figure or its qualifier
+# words are read too. `**6,799** tests`, the
+# house register in PHASE_LOG.md, walked through the first version, as did
+# `` 6,799 `pytest` tests `` and a three-word qualifier. The round added a code span around the
+# figure, and kept `\b`'s refusal of a figure glued to a letter or digit (`sha256 tests`) in
+# the lookbehinds, while an underscore before it is emphasis (`_6,799_ tests`). The
+# lookbehinds replace `\b`: with
+# `\b` a match was tried from every digit of a long `1,1,1,…` run, which took 73 seconds on
+# 100,000 characters; anchored to the run's first digit it takes milliseconds.
 SUITE_TOTAL_CLAIM = re.compile(
-    r"\b\d[\d,]{2,}\+?(?:\s+[a-z-]+){0,2}\s+tests?\b", re.I)
+    r"(?<![^\W_])(?<!,)\d[\d,]{2,}\+?[`*_]{0,2}"
+    r"(?:\s+[`*_]{0,2}[a-z-]+[`*_]{0,2}){0,3}\s+[*_]{0,2}tests?\b", re.I)
 
 
 def _history_bullets():
@@ -607,6 +621,43 @@ def test_the_history_timeline_is_still_parseable():
         "the detector no longer matches an ordinary suite-total sentence, so the "
         "ratchet below would pass over one"
     )
+
+
+@pytest.mark.parametrize("claim", [
+    "the suite passed **6,799** tests",
+    "the suite passed 6,799 `pytest` tests",
+    "the suite passed 6,799 passing pytest unit tests",
+    "the suite passed 6,799 **tests**",
+    "900+ tests",
+    "6100 tests",
+    "4,900 automated tests",
+    "the suite passed `6,799` tests",
+    "the suite passed _6,799_ tests",
+])
+def test_the_detector_reads_the_house_register(claim):
+    """`Q-494` (a): the four survivors of Phase 289's battery were one class, emphasis and
+    code spans around the figure or its qualifier, which is how this repo writes a figure."""
+    assert SUITE_TOTAL_CLAIM.search(claim), f"a suite total walked through: {claim!r}"
+
+
+@pytest.mark.parametrize("prose", [
+    "the 12 tests in this module",
+    "6,799 lines, and the tests ran",
+    "the sha256 tests",
+    "v1234 tests",
+])
+def test_the_detector_leaves_ordinary_prose_alone(prose):
+    assert not SUITE_TOTAL_CLAIM.search(prose), f"not a suite total: {prose!r}"
+
+
+def test_the_detector_is_linear_on_a_long_digit_run():
+    """With `\\b` in front, a long `1,1,1,…` run was tried from every digit: 2.9 seconds at
+    20,000 characters and 73 at 100,000 (Phase 532). The bound is loose: the old form took
+    2.9 to 6.7 seconds on this input across two machines' runs, the new one milliseconds."""
+    import time
+    start = time.perf_counter()
+    SUITE_TOTAL_CLAIM.search("1," * 10_000)
+    assert time.perf_counter() - start < 0.5
 
 
 def test_the_terminal_history_entry_carries_no_suite_total():

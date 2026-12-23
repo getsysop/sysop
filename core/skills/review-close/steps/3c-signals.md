@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 3c-signals 7e65c6e33590e6b1 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 3c-signals fd970c5ad700145a "<skill directory>"
 ```
 
 It prints `LOADED: 3c-signals`. **Exit 2**: stop and show its stderr.
@@ -24,16 +24,15 @@ Ask signals one at a time; track per-signal decisions in a structured tally (sou
   - **"Hold just this branch"**, offered only when the signal has a `BRANCH:` line: demote that branch from approved to rejected for this run, as Step 2d's "Hold for fix" does, with the reason `smoke FAIL — <the failing step>`. Skip the remaining signals on that branch and continue with the rest. Record the signal `failed-held`, with the signals skipped on that branch.
   - **"Waive — merge with the FAIL recorded"**: record the signal `failed-waived`, with the procedure's output verbatim, and file it as a task as for an unrunnable defect below, its body naming the failing step and carrying the redacted output; file it at the start of Step 4d. Step 8 reports it, and under `pr` Step 4d also puts it in the PR.
 - **Could not finish** — something outside the procedure stopped it. **Ask whether a re-run can succeed**, with `AskUserQuestion` and two options. **"Transient — halt and re-run"** covers an MCP tool not available, a credential, or a network or infrastructure error: **halt this run**. Do not proceed to Step 4. Before any halt in this step, file each unrunnable defect a "Continue the close" answer deferred to Step 4d, by the **Stop** path below; its answer is already recorded, so a later close will not ask it again. Surface what failed; the next `/review-close` invocation re-runs Step 3c. **"Cannot be completed as written"** makes the signal "Unrunnable as specified", with what failed as its reason. A procedure that ran to a FAIL takes the FAIL arm above, never this one.
-- **"Unrunnable as specified" is neither a waiver nor a halt.** File the blocking defect as a task by `/add-task` Steps 2, 3 and 5.1–5.3: `status: open`, `surfaced_by:` the task ids the signal's source names: the `§ <id>` of an index signal, or the doc's `roadmap_ids` (`[]` when it names none), and a body saying which part of the procedure cannot run and why. Then ask with `AskUserQuestion`: **"Continue the close"** or **"Stop the close"**.
+- **"Unrunnable as specified" is neither a waiver nor a halt.** File the blocking defect as a task by `/add-task` Steps 2, 3, 5.1 and 5.2: `status: open`, `surfaced_by:` the task ids the signal's source names: the `§ <id>` of an index signal, or the doc's `roadmap_ids` (`[]` when it names none), and a body saying which part of the procedure cannot run and why. Then ask with `AskUserQuestion`: **"Continue the close"** or **"Stop the close"**.
   - **Continue:** file it at the start of Step 4d. A close that stops before Step 4d names it on Step 8's `Manual smoke:` line, unfiled.
-  - **Stop:** file it now, then halt as for a transient failure. `HEAD` is the default branch before Step 4, so the commit is chained after that check:
+  - **Stop:** file it now, then halt as for a transient failure. `HEAD` is the default branch before Step 4, so the commit goes there, one argument per id you added and per other file those steps wrote, leaving out `--with` when there is none:
 
     ```bash
-    python3 sysop/scripts/validate_tasks.py
-    python3 sysop/scripts/git_check.py head-is "<default branch>" && git add -- tasks/index.yml <each other file those steps wrote> && git commit -m "docs: review-close file unrunnable smoke — <N> task(s)"
+    python3 sysop/scripts/close_index.py --merge-target "<default branch>" --file smoke "<filed id>" --with "<other file>"
     ```
 
-    If the check exits non-zero, nothing was committed: name the defect on Step 8's `Manual smoke:` line, unfiled, and halt. Never commit on a red validator. Without `tasks/index.yml`, name the defect on Step 8's `Manual smoke:` line for the human to file.
+    Pass `timeout: 300000` to the Bash tool call; it can wait 120 s for the tracker lock. It commits `HEAD`'s index plus only those entries, as 4a-fix item 6 does; leave any difference it leaves in `tasks/index.yml`. If it exits non-zero, name the defect on Step 8's `Manual smoke:` line, unfiled, and halt; on `ERROR: <default branch> is not at a commit …` a commit may have landed, so say that on the line too. Without `tasks/index.yml`, name the defect on Step 8's `Manual smoke:` line for the human to file.
 - Waivers do NOT halt; they accumulate for Step 8.
 - "Already ran it manually" is trusted at face value — the entire point of the gate is letting the human assert that the smoke was done, by them or by an executor whose quoted PASS they accept.
 

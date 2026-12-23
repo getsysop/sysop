@@ -45,8 +45,8 @@ def _step(name: str, nxt: str) -> str:
 def _prescribed() -> dict[str, str]:
     step6 = _step("## Step 6: Clean Up", "## Step 7:")
     pr = _step("#### `pr` policy", "## Step 5:")
-    record = re.findall(r"^\s*(git rev-parse \"<default branch>\")$", pr, re.M)
-    gate = re.findall(r"^\s*(git rev-list \"<PUSHED FROM>\.\.<default branch>\" \^\"origin/<default branch>\")$",
+    record = re.findall(r"^\s*(git rev-parse \"refs/heads/<default branch>\")$", pr, re.M)
+    gate = re.findall(r"^\s*(git rev-list \"<PUSHED FROM>\.\.refs/heads/<default branch>\" \^\"origin/<default branch>\")$",
                       step6, re.M)
     rebase = re.findall(r"`(git rebase --onto \"origin/<default branch>\" \"<PUSHED FROM>\" "
                         r"\"<default branch>\")`", step6)
@@ -125,7 +125,7 @@ def test_a_dirty_resume_returns_to_the_new_check_not_the_reset():
 
 def test_the_gate_precedes_the_reset_and_forbids_it():
     step6 = _step("## Step 6: Clean Up", "## Step 7:")
-    gate = step6.index('git rev-list "<PUSHED FROM>..<default branch>"')
+    gate = step6.index('git rev-list "<PUSHED FROM>..refs/heads/<default branch>"')
     reset = step6.index("git reset --hard origin/<default branch>\n")
     assert gate < reset
     rule = step6[gate:reset]

@@ -234,6 +234,43 @@ def test_main_repo_root_resolves_relative_common_dir(tmp_path):
     assert resolved == str(main_root)
 
 
+def _repo_with_worktree(root: Path) -> tuple[Path, Path]:
+    """A repository on `main` with one commit, and a linked worktree of it."""
+    def git(*a, cwd):
+        subprocess.run(["git", *a], cwd=cwd, check=True, capture_output=True)
+    main = root / "main"
+    main.mkdir(parents=True)
+    git("init", "-q", "-b", "main", cwd=main)
+    git("-c", "user.name=t", "-c", "user.email=t@example.com",
+        "commit", "-q", "--allow-empty", "-m", "c", cwd=main)
+    git("worktree", "add", "-q", "-b", "feat/x", str(root / "wt"), cwd=main)
+    return main, root / "wt"
+
+
+@pytest.mark.parametrize("body,name", [
+    ("```yaml\nTASK: FEAT-0123\nSTATUS: EXECUTED\n```\n", "FEAT-0123.json"),
+    ("I finished. No envelope here.", "_unparseable_s_a.json"),
+])
+def test_an_inherited_git_dir_does_not_move_the_envelopes(monkeypatch, tmp_path, body, name):
+    """Real git, resolver unmocked: under a git hook `GIT_DIR` names the hook's repository."""
+    for var in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(var, raising=False)   # the fixture's own git, run from a git hook
+    mine, my_wt = _repo_with_worktree(tmp_path / "mine")
+    other, other_wt = _repo_with_worktree(tmp_path / "other")
+    old = other / pse.ENVELOPES_DIR / "_unparseable_old.json"
+    old.parent.mkdir(parents=True)
+    old.write_text("{}", encoding="utf-8")
+    os.utime(old, (0, 0))
+    monkeypatch.setenv("GIT_DIR", str(other / ".git" / "worktrees" / "wt"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other_wt))
+    monkeypatch.setenv("GIT_COMMON_DIR", str(other / ".git"))
+    rc = _run_main_with_stdin(monkeypatch, {
+        "last_assistant_message": body, "session_id": "s", "agent_id": "a", "cwd": str(my_wt)})
+    assert rc == 0
+    assert (mine / pse.ENVELOPES_DIR / name).is_file()
+    assert [p.name for p in (other / pse.ENVELOPES_DIR).iterdir()] == ["_unparseable_old.json"]
+
+
 # === main() — integration ==================================================
 
 

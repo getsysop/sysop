@@ -116,17 +116,19 @@ def test_the_refusal_routes_to_4a_skip() -> None:
 
 def test_each_exit_routes_where_the_script_means_it() -> None:
     """Phase 425's round (lens B, M1): Exits 0, 2, 3 and 4 and the body-file rule could each be
-    rewritten with every guard green once the arm's digest was re-made."""
-    assert _exact_line(_RECIPE, "- **Exit 0** prints").endswith("Stage and gate it, below.")
+    rewritten with every guard green once the arm's digest was re-made. Phase 536 (`Q-640`, Wade
+    2026-12-12): the published arm merges its recorded head `-s ours` first, so `--since` and its
+    exit 3 left the script and the recipe."""
+    assert _exact_line(_RECIPE, "- **Exit 0** prints").endswith("Gate it, below.")
     assert _exact_line(_RECIPE, "- **Exit 4** prints").endswith(
         "two actors moved that task's status. Report both values and STOP.")
-    two = _exact_line(_RECIPE, "- **Exit 2**: nothing was written")
-    assert "stop and show its line. **Exit 3**: an operand is still a placeholder; write it out and re-run." in two
+    two = _exact_line(_RECIPE, "- **Exit 2**: nothing was staged, and nothing written unless the line says `was written but git could not stage it`")
+    assert two.endswith("; stop and show its line."), two
+    assert "Exit 3" not in two and "--since" not in _RECIPE
     body = _exact_line(_RECIPE, "**A conflicted body file under `tasks/`**")
     assert "**Under `--headless`, STOP**" in body and "abort and 4a-SKIP the branch" in body
     assert "read both sides and keep both edits" in body
     assert "**Never `--continue` past a red validator.**" in _RECIPE
-    assert '```bash\npython3 sysop/scripts/resolve_append_conflict.py index --since "<ref>" "<branch>"\n```' in _RECIPE
     assert '```bash\npython3 sysop/scripts/resolve_append_conflict.py index\n```' in _RECIPE
 
 

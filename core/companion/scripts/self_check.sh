@@ -72,7 +72,11 @@ fi
 # git-common-dir, so anything asking "what will run_checks use" must anchor the
 # same way. Hoisted from probe 6 by Phase 182 — the round found probe 3 still
 # reading `$REPO_ROOT`, which is the *same* defect Phase 143 fixed for probe 6
-# and left here.
+# and left here. Already physical: the operand is built on `$REPO_ROOT`, which
+# git prints physically, and `cd <dir>/.git/..` drops the `.git/..` textually
+# before any link is followed, so a `.git` that is itself a symlink still
+# resolves to the checkout, as run_checks.sh's answer from the same top does.
+# Do not swap this for `git rev-parse --path-format=absolute`, which follows it.
 MAIN_ROOT="$REPO_ROOT"
 _cd="$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null)"
 if [[ -n "$_cd" ]]; then

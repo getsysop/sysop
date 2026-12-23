@@ -9,8 +9,10 @@ false on both shipped callers:
   `validate_tasks.py` before it commits (`/claim-task` 4c, `/auto-build` 5.3), Invariant 9 refuses
   `in_progress` with no lock, and the prescribed rollback (`git checkout tasks/index.yml`)
   discards the stray flip with this claim's own.
-* **A claim that stopped after its lock** is committed alongside, and is consistent: the lock is
-  on disk, so the validator passes. What it leaves is a held claim with no agent, not drift.
+* **A claim that stopped after its lock** was committed alongside until Phase 526, and was
+  consistent: the lock is on disk, so the validator passes. Since Phase 526 (`Q-804`) the claim
+  commit holds only its own flip, so the stranded one stays on disk, still consistent, until its
+  own claim resumes and commits it. What it leaves is a held claim with no agent, not drift.
 
 The refusal was reverted. These tests run the validator and the rollback the skills prescribe
 against the same fixture as `tests/test_claim_commit_mutex.py`.
@@ -81,9 +83,10 @@ def test_the_prescribed_rollback_discards_the_stray_flip(repo):
 
 
 @needs_interpreter
-def test_a_locked_stranded_flip_is_committed_alongside_and_consistent(repo):
-    """A claim that died after its lock: the next claim's commit carries its flip, and the
-    validator, which reads the lock on disk, stays clean."""
+def test_a_locked_stranded_flip_stays_on_disk_until_its_own_claim_commits_it(repo):
+    """A claim that died after its lock: the next claim's commit no longer carries its flip
+    (Phase 526, `Q-804`); it stays on disk, the validator, which reads the lock on disk, stays
+    clean, and the dead claim's own `--commit-claim` commits it when it resumes."""
     _flip(repo, "TECH-0002")
     _lock(repo, "TECH-0002")                     # the dead session got as far as 4b
     _flip(repo, "TECH-0001")
@@ -91,5 +94,10 @@ def test_a_locked_stranded_flip_is_committed_alongside_and_consistent(repo):
     assert _lock_errors(repo, "TECH-0002") == []
     r = _commit_claim(repo, "TECH-0001")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert _status_at_head(repo, "TECH-0002") == "in_progress"
+    assert _status_at_head(repo, "TECH-0001") == "in_progress"
+    assert _status_at_head(repo, "TECH-0002") == "open"
+    assert "TECH-0002" in (repo / "tasks" / "index.yml").read_text()
     assert _lock_errors(repo, "TECH-0002") == []
+    r = _commit_claim(repo, "TECH-0002")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _status_at_head(repo, "TECH-0002") == "in_progress"

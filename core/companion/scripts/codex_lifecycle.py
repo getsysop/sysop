@@ -63,6 +63,7 @@ def review(args, prompt):
         if not args.close_id:
             raise Refuse("supply --close-id for the Sysop close")
         receipt = close_arms.receipt(args.close_id, root=root)
+        close_arms.require_receipt_harness(receipt, "codex")
     pin = args.pin
     check_pin(root, pin, args.sha)
     patch = review_patch(root, args)

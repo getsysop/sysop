@@ -102,8 +102,10 @@ Check `git status -- review_tasks.md` for uncommitted changes. The `/codebase-re
 If uncommitted changes exist:
 
 ```bash
-git add review_tasks.md && git commit -m "docs: save pending review tasks"
+git add review_tasks.md && git commit -m "docs: save pending review tasks" -- review_tasks.md
 ```
+
+The commit names `review_tasks.md`, so anything else staged in this checkout (another session's claim flip in `tasks/index.yml`, say) stays out of it.
 
 This **must** happen before Step 4 writes verdicts, so the triage commit only contains classification changes. It runs *after* the index pass on purpose: those uncommitted batches are exactly the ones this run has to classify, so the passes above must see them.
 
@@ -225,7 +227,7 @@ If zero batches were classified (everything was carried forward), skip the commi
 Otherwise commit:
 
 ```bash
-git add review_tasks.md && git commit -m "docs: triage <N> review batches (<F> flagged)"
+git add review_tasks.md && git commit -m "docs: triage <N> review batches (<F> flagged)" -- review_tasks.md
 ```
 
 This persists the classification so future `/triage` / `/auto-fix` / `/auto-judge` / `/sitrep` runs skip re-analysis, and so anyone browsing `review_tasks.md` can see when each batch was classified and what needs manual work.

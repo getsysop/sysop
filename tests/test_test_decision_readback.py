@@ -561,16 +561,30 @@ class TestTheExecutorArm:
     def test_the_executor_is_told_to_read_its_write_back(self):
         text = _live_text()
         assert "**Then read it back, before you go on.**" in text
-        assert "grep -niE -A1 '^#+[[:space:]]*test[[:space:]]+decision" in text, (
-            "-A1 is load-bearing: without it the step tells the executor to inspect the "
-            "line under the heading, which its own output never shows")
+        assert "grep -niE -A2 '^#+[[:space:]]*test[[:space:]]+decision" in text, (
+            "-A2 is load-bearing: the step tells the executor to inspect the line under the "
+            "heading, and most bodies put a blank line between the two (#1108)")
         assert ('python3 sysop/scripts/git_check.py file "<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>" '
-                '&& grep -niE -A1') in text, (
+                '&& grep -niE -A2') in text, (
             "an unsubstituted <BODY_PATH_AS_RESOLVED> makes grep fail for a missing "
             "FILE, which reads exactly like a missing RECORD")
         assert "The authority is the orchestrator's Step 8 read-back" in text, (
             "the grep is fence-blind; a step that does not say so invites the next "
             "reader to delete the arm that is not")
+
+    @pytest.mark.parametrize("skill", ["claim-task", "auto-build"])
+    @pytest.mark.parametrize("gap", ["", "\n"], ids=["schema's shape", "a blank line under the heading"])
+    def test_the_read_back_shows_the_line_under_the_heading(self, tmp_path, skill, gap):
+        """#1108: `-A1` printed the blank line most bodies have there, so the schema template
+        the step says is visible never was. Runs each skill's own grep."""
+        text = (REPO_ROOT / "core" / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+        flags = re.findall(r"&& grep (-niE -A\d+) '(\^#\+[^']*decision\\b)'", text)
+        assert len(flags) == 1, flags
+        body = tmp_path / "body.md"
+        body.write_text(f"# T\n\n## Test decision\n{gap}<recorded at /claim-task plan time>\n")
+        r = subprocess.run(["grep", *flags[0][0].split(), flags[0][1], str(body)],
+                           capture_output=True, text=True)
+        assert "<recorded at /claim-task plan time>" in r.stdout, r.stdout
 
     def test_the_executor_is_told_the_template_is_not_a_record(self):
         text = _live_text()

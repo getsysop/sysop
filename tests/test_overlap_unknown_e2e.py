@@ -258,18 +258,58 @@ def test_auto_build_step1_drops_every_annotation_when_the_primitive_fails_partwa
 
 
 @pytest.mark.parametrize("script", ["claim_task.sh", "batch_work.sh"])
-def test_the_seeded_lock_says_to_quote_free_text(script):
+def test_the_seeded_lock_says_to_quote_free_text(script, tmp_path):
     """A live consumer lock carried an unquoted `notes:` value containing `: `, and every
     YAML reader saw it as unreadable (the shell readers are anchored awk, and read on). The seeded template now says so beside the two
-    free-text fields, as a YAML comment every reader skips."""
+    free-text fields, as a YAML comment every reader skips. Both scripts build the lock
+    body with `printf`, one argument a line (`batch_work.sh` since `Q-802`), so each lock
+    is read from a real claim."""
     import yaml
 
-    text = (SCRIPTS / script).read_text(encoding="utf-8")
+    if script == "claim_task.sh":
+        repo = tmp_path / "repo"
+        iso = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null"}
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", str(repo)],
+                       check=True, capture_output=True)
+        for args in (["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                     ["config", "commit.gpgsign", "false"],
+                     ["commit", "-q", "--allow-empty", "-m", "seed"]):
+            subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True,
+                           env=iso)
+        r = subprocess.run(["bash", str(SCRIPTS / script), "--branch", "--lock", "T-1",
+                            "feat/x", "A"], cwd=str(repo), capture_output=True, text=True,
+                           env=iso, timeout=120)
+        assert r.returncode == 0, r.stdout + r.stderr
+        text = (repo / "sysop/runtime/locks/T-1.lock").read_text(encoding="utf-8")
+    else:
+        repo = tmp_path / "proj" / "repo"  # own parent: the worktree is a sibling
+        repo.mkdir(parents=True)
+        iso = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+               "WORKTREE_PREFIX": "bw"}
+        iso.pop("WORKTREE_ROOT", None)
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "-q", str(repo)],
+                       check=True, capture_output=True)
+        (repo / "review_tasks.md").write_text(
+            "# Review Tasks\n\n### Batch 1 — One `Pending`\n\n> **Branch:** `feat/one`\n\n- [ ] a\n",
+            encoding="utf-8")
+        (repo / "sysop" / "scripts").mkdir(parents=True)
+        for name in ("review_index.py", "_log.py"):
+            shutil.copy(SCRIPTS / name, repo / "sysop" / "scripts" / name)
+        (repo / ".gitignore").write_text("sysop/runtime/\n", encoding="utf-8")
+        for args in (["config", "user.email", "t@t"], ["config", "user.name", "t"],
+                     ["config", "commit.gpgsign", "false"], ["add", "-A"],
+                     ["commit", "-q", "-m", "seed"]):
+            subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True,
+                           env=iso)
+        r = subprocess.run(["bash", str(SCRIPTS / script), "1"], cwd=str(repo),
+                           capture_output=True, text=True, env=iso, timeout=120)
+        assert r.returncode == 0, r.stdout + r.stderr
+        text = (repo / "sysop/runtime/locks/BATCH-1.lock").read_text(encoding="utf-8")
     hint = [l for l in text.splitlines() if l.startswith("# plan_summary and notes are free text")]
     assert hint == [HINT], hint  # the advice itself, not only its opening words
     at = text.index(hint[0])
     assert text.index("\nplan_summary: (update with", at) == at + len(hint[0]), \
-        "the hint must sit directly above plan_summary:, inside the lock heredoc"
+        "the hint must sit directly above plan_summary:, inside the lock body"
     sample = hint[0] + '\nplan_summary: "a: b"\nnotes: "held: waiting on data"\n'
     assert yaml.safe_load(sample) == {"plan_summary": "a: b", "notes": "held: waiting on data"}
 

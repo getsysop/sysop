@@ -34,7 +34,7 @@ Two asymmetric scope sources — the load-bearing insight:
   verdict means "no declared overlap," NOT "provably safe."
 - **An in-flight task's scope is a fact** — it is actively building in a
   worktree, so read the real changed set with
-  ``git -C <worktree> diff --name-only <default branch>...HEAD`` (plus
+  ``git -C <worktree> diff --name-only refs/heads/<default branch>...HEAD`` (plus
   uncommitted). The base is **resolved**, never assumed to be ``main``
   (`Q-380`); when it cannot be resolved the committed half is skipped and the
   assessment says so in a note, rather than quietly reporting uncommitted work
@@ -614,16 +614,25 @@ def _git_name(raw: bytes) -> str:
 
 
 def _run_git_name_only(workspace: str, base: str) -> tuple[bool, list[str]]:
-    """``git -C <ws> diff --name-only -z <base>...HEAD``. Returns (base_resolved,
-    paths). base_resolved is False when the ref doesn't exist / git errors.
+    """``git -C <ws> diff --name-only --no-renames -z <base>...HEAD``. Returns
+    (base_resolved, paths). base_resolved is False when the ref doesn't exist / git errors.
+
+    ``--no-renames`` lists a rename under its old path too: paired, a branch that moved
+    ``src/a.py`` to another directory named only the new path, so a candidate keyed on
+    ``src/a.py`` graded ``none`` while git's merge would carry its edit into the moved file.
 
     ``-z`` and ``_git_name``, not ``text=True`` (`Q-612`): without ``-z`` git
     prints a non-ASCII name as a quoted octal escape (``"n\\303\\251.py"``) under
     the default ``core.quotePath``, so it matched no task's key files, and under
-    ``core.quotePath=false`` a non-UTF-8 name ended the advisory."""
+    ``core.quotePath=false`` a non-UTF-8 name ended the advisory.
+
+    ``base`` is the default branch's NAME, read as ``refs/heads/<name>``: bare, a
+    same-named tag resolves first, and a tag at the branch's tip read every
+    committed path as unchanged (`Q-703`)."""
+    ref = base if base.startswith("refs/") else f"refs/heads/{base}"
     try:
         r = subprocess.run(
-            ["git", "-C", workspace, "diff", "--name-only", "-z", f"{base}...HEAD"],
+            ["git", "-C", workspace, "diff", "--name-only", "--no-renames", "-z", f"{ref}...HEAD"],
             capture_output=True,
             timeout=_GIT_TIMEOUT_S,
             check=False,
@@ -643,7 +652,8 @@ def _run_git_porcelain(workspace: str) -> _ChangedPaths:
     "git could not say" must not reach the grade as the same answer.
 
     Under ``-z`` a name is never quoted, and a rename or copy is two fields,
-    ``XY <new>`` then ``<old>``: the new path is kept and the old one skipped."""
+    ``XY <new>`` then ``<old>``: both are kept, as the committed half's ``--no-renames``
+    keeps both."""
     try:
         r = subprocess.run(
             ["git", "-C", workspace, "status", "--porcelain", "-z"],
@@ -665,11 +675,13 @@ def _run_git_porcelain(workspace: str) -> _ChangedPaths:
     for f in fields:
         if len(f) < 4:
             continue
-        if b"R" in f[:2] or b"C" in f[:2]:
-            next(fields, None)  # the rename's or copy's old path
         path = _git_name(f[3:])  # strip the 2-char XY status + separating space
         if path:
             out.append(path)
+        if b"R" in f[:2] or b"C" in f[:2]:
+            old = next(fields, None)  # the rename's or copy's source path
+            if old:
+                out.append(_git_name(old))
     return _ChangedPaths(out)
 
 
@@ -807,7 +819,7 @@ def _lock_files_impacted(raw: dict[str, Any]) -> list[str]:
     """Extract paths from a lock's ``files_impacted:`` list. This is a *declared*
     factual scope (a fallback for the worktree diff), so it's trusted verbatim
     rather than shape-filtered — only placeholder-shaped entries are dropped:
-    the ``(update manually or via git diff --name-only main)`` seed
+    the ``(update manually or via git diff --name-only refs/heads/<default branch>...HEAD)`` seed
     claim_task.sh writes, and any parenthetical / spaced note (real repo paths
     carry no spaces). Trusting the list keeps extensionless config files
     (``Makefile``, ``.env``) the prose heuristic would otherwise discard."""

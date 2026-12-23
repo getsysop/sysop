@@ -307,9 +307,11 @@ def _commit_changed_files(repo_root: Path, commit: str) -> tuple[set | None, str
         # -c core.quotePath=false + -z: git C-quotes non-ASCII paths by default,
         # which would never match the UTF-8 repo_rel and silently mis-read a
         # changed non-ASCII file as "current". `--` pins commit as a revision.
+        # `--no-renames`: paired, a file moved since the scan was listed under its new
+        # path only, so a finding on the old path read "current".
         res = subprocess.run(
             ["git", "-C", str(repo_root), "-c", "core.quotePath=false",
-             "diff", "-z", "--name-only", commit, "--"],
+             "diff", "-z", "--name-only", "--no-renames", commit, "--"],
             capture_output=True, text=True,
         )
         if res.returncode != 0:

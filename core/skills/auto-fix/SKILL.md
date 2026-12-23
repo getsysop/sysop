@@ -353,7 +353,7 @@ If verify fails:
 
 After verify passes but before pushing, re-check that the fixes themselves didn't introduce new convention violations:
 
-1. List all files changed in this branch: `cd <WORKTREE_PATH> && git diff --name-only <default branch>...HEAD`
+1. List all files changed in this branch: `cd <WORKTREE_PATH> && git diff --name-only refs/heads/<default branch>...HEAD`
 2. For each changed file, re-read the applicable conventions from **`convention_map.md` and `security_map.md`** (both maps; the third site of the same one-map gap)
 3. Scan the **new/changed lines** (not just the task locations) for violations of those conventions
 4. Common regression patterns to watch for:
@@ -437,7 +437,7 @@ You are reviewing **Batch <N> — "<TITLE>"** after a fix pass on the cheaper me
 ## Step 1: Load the diff
 
 ```bash
-cd <WORKTREE_PATH> && git diff <default branch>...HEAD
+cd <WORKTREE_PATH> && git diff refs/heads/<default branch>...HEAD
 ```
 
 Read the diff in full. Note which files changed and what convention each change enforces (e.g., "added `_sanitize_log()` wrapper", "added `useAbortableFetch`", "replaced `str(e)` with generic message").
@@ -542,7 +542,7 @@ summary: "Batch <N> complete: <Title>. <Scope>."
 ---
 ```
 
-> **`branch_tip:` is stamped LAST, after this branch's final commit.** `/review-close` Step 3b compares it against the branch tip and **refuses to collect** a doc that later commits have overtaken, because Step 4c routes `summary:` into the durable record in the same commit that flips the task to `done`. Read it with `git -C <WORKTREE_PATH> rev-parse HEAD` — from the worktree, not from the main checkout, whose `HEAD` is a different branch. **Anything committed to this branch after the stamp stops the next close at exit 6**, so if a later step here commits, it must re-stamp. Omitting the field is not a silent opt-out either — it prints `PENDING-DOC STALENESS UNKNOWN:` on every close of every batch this skill produces, which is a gate exempting the whole review-batch path while looking armed.
+> **`branch_tip:` is stamped LAST, after this branch's final commit.** `/review-close` Step 3b compares it against the branch tip and **refuses to collect** a doc that later commits have overtaken, because Step 4c routes `summary:` into the durable record in the same commit that flips the task to `done`. Read it with `git -C <WORKTREE_PATH> rev-parse HEAD` — from the worktree, not from the main checkout, whose `HEAD` is a different branch. **Anything committed to this branch after the stamp stops the next close at exit 6**, so if a later step here commits, it must re-stamp, rewriting `summary:` for the new tip in the same write. Omitting the field is not a silent opt-out either — it prints `PENDING-DOC STALENESS UNKNOWN:` on every close of every batch this skill produces, which is a gate exempting the whole review-batch path while looking armed.
 
 > **Why 4e is the right place, stated correctly.** An earlier version of this note said *"Sonnet pushed this branch before Step 4 ran and 4e commits nothing"* — and both clauses were false. The fix agent's push is at **4b**, inside Step 4, and **4d commits twice and pushes** (the `fix(batch-<N>) … (opus verify)` and `revert(batch-<N>)` commits) between that push and this step. The stamped value is still right, but for the other reason: 4e is simply the LAST step, so `HEAD` here is after everything 4d did. The operative rule above — re-stamp if a later step commits — is triggered by a step the old note claimed did not exist.
 

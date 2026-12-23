@@ -707,9 +707,9 @@ RESUME_CALLS = (
     'python3 sysop/scripts/git_check.py published "<branch>"',
     'python3 sysop/scripts/pending_doc_collect.py quarantine "<name>.md"',
     'python3 sysop/scripts/pending_doc_collect.py consume "<consolidated doc>.md"',
-    'python3 sysop/scripts/git_ro.py . rev-list --count origin/<default branch>..<default branch> --not',
+    'python3 sysop/scripts/git_ro.py . rev-list --count origin/<default branch>..refs/heads/<default branch> --not',
     'python3 sysop/scripts/git_ro.py . rev-list --left-right --count origin/<default branch>...HEAD',
-    'git checkout -b "merge/review-close-<close-id>" <default branch>',
+    'git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>',
     'python3 sysop/scripts/git_check.py head-is "<integration branch>" && git push origin "refs/heads/<integration branch>"',
     'find sysop/runtime/close/ -maxdepth 2 -name AWAITING -o -maxdepth 2 -name STOPPED',
     'python3 sysop/scripts/git_check.py head-is "<approved branch name>" && git push origin "refs/heads/<approved branch name>"',
@@ -717,12 +717,12 @@ RESUME_CALLS = (
 )
 
 RULE_B_CALLS = (
-    'python3 sysop/scripts/git_check.py head-is "<default branch>" && git fetch origin <default branch>',
+    'python3 sysop/scripts/git_check.py head-is "<default branch>" && git fetch origin refs/heads/<default branch>',
     'python3 sysop/scripts/git_check.py ancestor "refs/remotes/origin/<default branch>" "refs/heads/<default branch>"',
     'git rev-parse "refs/heads/<default branch>"',
     'python3 sysop/scripts/git_check.py head-is "<default branch>" && git merge --no-edit',
-    'python3 sysop/scripts/git_check.py head-is "<default branch>" && git push origin "<SHA>:<default branch>"',
-    'git fetch origin <default branch> && python3 sysop/scripts/git_check.py ancestor "<SHA>" "refs/remotes/origin/<default branch>"',
+    'python3 sysop/scripts/git_check.py head-is "<default branch>" && git push origin "<SHA>:refs/heads/<default branch>"',
+    'git fetch origin refs/heads/<default branch> && python3 sysop/scripts/git_check.py ancestor "<SHA>" "refs/remotes/origin/<default branch>"',
 )
 
 
@@ -804,7 +804,8 @@ def test_every_step_4_commit_is_chained_after_its_rule_a_check() -> None:
     commits = [line for t in texts for _, line in _fenced_commands(t)
                if re.search(r"\bgit commit\b", line)]
     # Phase 497: Step 7's friction-log commit under `direct`, chained after the default branch's check.
-    assert len(commits) == 6, commits
+    # Phase 525 (`Q-804`): 4a-fix item 6's and 3c's filings commit through `close_index.py --file`.
+    assert len(commits) == 4, commits
     for line in commits:
         assert re.match(r'python3 sysop/scripts/git_check\.py head-is "(<merge target>|<default branch>)" && ',
                         line), line

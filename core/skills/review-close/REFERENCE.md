@@ -227,10 +227,13 @@ Prose asserting an order is not a test of it.
 
 ## `RC-3-7`
 
-**The rule.** The changed-file list is read with `git diff --name-only <base>...HEAD` — **three
-dots, always**. Two dots compare the two *tips*, so everything the base gained since the branch
-was cut renders as though the branch **deleted** it. The rule is stated as a shell comment inside
-the prescribed command block, which is where the operator reads it.
+**The rule.** The changed-file list is read with `git diff --name-only --no-renames
+<base>...HEAD` — **three dots, always**. Two dots compare the two *tips*, so everything the base
+gained since the branch was cut renders as though the branch **deleted** it. And **no rename
+pairing**: git pairs renames by default, and a paired rename is listed under its new name only.
+`--no-renames` lists it as a deletion of the old path plus an addition of the new, the shape a
+plain deletion already has, so nothing downstream meets a new kind of line. The rule is stated as
+a shell comment inside the prescribed command block, which is where the operator reads it.
 
 **What its loss would change.** Not a failure — a wrong answer, silently. The two-dot form exits
 0 and returns a list, so nothing halts; the list is simply not the one the step means. Every
@@ -240,7 +243,18 @@ did, item 4's doc-only test classifies a code diff as documentation when the cod
 only as phantom deletions, and Step 8's `Unverified surfaces:` line reports the corruption as
 coverage. `/review-close` **manufactures** the condition rather than merely meeting it — Step 1b
 commits `review_tasks.md` to `main` before any branch is inspected — so the stale-base case is
-the normal one here, not the edge.
+the normal one here, not the edge. Rename pairing corrupts the same list in the other direction,
+by omission: `hooks/pre-commit` renamed to `pre-commit.sample` (git's own way to disable a hook)
+or `foo.py` to `foo.py.bak` lists only a doc-shaped name, so item 4 skips a diff that removed
+code; and a file moved out of `frontend/` drops `frontend/` from the list, so item 3 does not arm
+the surface the move emptied. `4a-post` and `4a-fix` run the same command, so they inherit both,
+and item 5's run-level stop reads each approved branch's list with the same flag: left paired
+while `4a-post`'s was not, a renamed code file with no command source passed Step 3 and stopped
+the close after the merges.
+Step 2b's reviewers read the full diff, whose `rename from` header names both paths, and never
+needed this. Step 2d's also-fixed check compares against a paired `--name-only` list too, and is
+left: a line that names only a rename's old path reads as outside the diff, which it reports
+rather than passes.
 
 **Where it came from.** Internal tracker #241, and the build that rebuilt Step 2's diff basis for
 this defect class. Step 2a's note is the canonical statement and this comment defers to it.
@@ -249,7 +263,10 @@ this defect class. Step 2a's note is the canonical statement and this comment de
 two-dot `git diff` in the shipped tree by whole line, over the raw text, so a regression of the
 *command* fails there first. The pin covers what that scan cannot see: the comment that says why,
 which a rewrite could delete or invert with the command left correct — measured, and missed by
-the scan in all three shapes.
+the scan in all three shapes. The flag is pinned by the command constants in
+`tests/test_review_close_merged_tree_gate.py`, which require both passes to run it, and by
+`tests/test_changed_file_list_renames.py`, which runs the command each site ships in a repository
+whose branch renames files.
 
 ---
 
@@ -365,6 +382,38 @@ by demonstration, not by argument.
 
 ---
 
+## The `scripts=` stamp on `begin` — provenance
+
+The plugin delivers this skill, and the bash installer delivers `sysop/scripts/`. A plugin
+updates by commit, while the scripts update only when the consumer runs `sysop-update.sh`, so
+new skill text can meet an older script. When the new text passed an argument the old script
+did not read, the script exited 0 and dropped it: a hold's reason was recorded as `-`, and the
+hold still took effect. `begin`'s arm-list check already stopped a skew whenever the arm list
+changed, which is why some releases stopped older installs at `begin`, but any other script
+change went through.
+
+The stamp makes that check cover every script. One digest of every script a release ships is
+carried by the skill's `begin` line and by `close_arms.py`, so a skew in either direction stops
+at `begin`, before any step changes a worktree. An install older than the stamp reads the
+stamp as an arm it does not know, and refuses with the same update instruction. It refuses on
+any script difference, not only on a changed interface: a test recomputes the digest, and
+nobody bumps it by hand or decides which differences matter. A bash-only install copies its
+skills and its scripts from one commit, so it meets the refusal only when an update kept its own
+edited `close_arms.py`, whose constant is then the old release's, or when the consumer runs a
+copy of this skill they made themselves: the copy keeps the stamp it was made with, and takes the
+installed skill's `begin` line after any update that changes a script.
+
+A consumer can keep an edited script through an update. The stamp cannot see that, because it is
+a constant in `close_arms.py`, not a reading of the other files. So the installer records in the
+lock each kept script whose upstream copy differs from the one the edit was based on (hook
+templates aside: no skill passes them anything), and `begin` prints a `KEPT:` line for each and
+goes on. The line names no direction: after an update back to an older release, the kept copy
+can hold a change that release lacks rather than lack one. A consumer may keep a patch on
+purpose, and refusing would stop every close until they gave it up.
+
+Only this skill opens with a command that can check. The other skills that call
+`sysop/scripts/` still run against whatever is installed.
+
 ## `--prepare` and `--resume` — provenance
 
 ### Why a prepare stops at the end of Step 3c
@@ -398,7 +447,7 @@ point of a prepare is to have paid for that review once; the answer then decides
 **Every stop not named as recordable halts the prepare** (inside the maintainer's answer (b)): a prepare
 has no instruction to record at an exit the text gives none for. The spec's § 3.3 lists the nine
 such sites before the boundary. A `VERDICT: BLOCKED` is the one stop the maintainer's answer narrowed: under
-`--prepare` it stops its branch, and the attended close keeps the whole-close stop. **On the
+`--prepare` it stops its branch, and the attended close asks what to do with it (the `2b-fix` arm). **On the
 unpushed-main group it still halts the prepare** (round 1, semantics lens): the group's commits
 are on local `<default branch>`, which every integration branch is cut from, so there is no branch
 to hold and the blocked commits would merge.
@@ -439,13 +488,48 @@ this phase's:
 The default branch moving keeps a branch's Step 2b verdicts because 2b reviews `git diff
 <base> <branch>`, anchored on the branch's newest common ancestor with either default branch,
 which moves only when the default branch gains a commit the branch already holds (a fetch of the
-upstream a branch was cut from); a moved base misses the key, so that branch is reviewed again. **The unpushed-main group is the exception** (round 2, execution lens): its diff is
+upstream a branch was cut from), or on where a recorded PR head and the branch meet, which moves
+when the recorded heads change (a change that re-runs every branch) or when the default branch
+gains a commit that makes the head unusable (a sibling merged by a merge commit); a moved base
+misses the key, so that branch is reviewed again. A resume never recomputes it for Step 4a (§
+*Step 2's base past a recorded head*). **The unpushed-main group is the exception** (round 2, execution lens): its diff is
 `origin/<default>...HEAD`, so a commit on local `<default branch>` since the prepare (a claim flip
 during an overnight build, or the resume's own Step 1b save) is unreviewed, and `RERUN 3` naming
 local `<default branch>` re-runs 2b for the group. Steps 3 and 3c read the default branch directly.
 
 `finish` re-reads `origin/<default branch>` because Step 3c fetches it after `begin`; comparing
 the resume against `begin`'s value would re-run Steps 3 and 3c on every resume.
+
+### Why `begin` prints what is on disk for each branch
+
+A headless prepare on a newer model added a `find` over the branch worktree's `sysop/runtime`,
+to list the branch's pending docs (one run listed the locks as well). The worktree is outside the project,
+`dontAsk` denied the call, and a denial in Steps 1 to 3c halts the prepare. Measured on one
+fixture with one skill text: two of three prepares halted on the newer model and none of three
+on the older. No step asked for that read. The runner wanted a fact the prepare never gave it,
+and "run every command exactly as written" did not stop it adding a command of its own.
+
+`close_run.py begin` already read those files, to hash them for the resume's staleness check,
+so it prints what it found as `ON DISK <branch>:`, and the step names that line as all a prepare
+knows about them. The rule beside it, to name no branch's workspace in a command or a file read of
+the runner's own, covers the reads the line does not answer: before Step 3b every read of a workspace is made
+by a `sysop/scripts/` command, which `dontAsk` admits where it denies a `find` or a `git -C`.
+With both, six of six prepares finished, three on each model, on that fixture with one
+security map section added so that both Step 2b gates spawned. Drop the line
+and the runner is back to wanting the fact; drop the rule and a different question about the
+worktree halts the next prepare.
+
+The `claimed with no pending doc` tail is early notice of Step 3b's refusal, the collect's exit 8,
+by that rule's usual case: a task lock names the branch, a review batch's lock excluded, and
+`begin` found no doc that claims it. It is not the collect's verdict. `begin` looks in the main
+checkout, the branch's linked worktrees and each lock's `workspace:`, with its own lock and doc
+readers; the collect looks in the workspace Step 3b's step 0 resolves and in main, with its own.
+Measured shapes where they differ: a workspace doc with no `branch:` (the tail, where the collect
+stops on a collision), a clone whose lock names no workspace (the tail, where the collect takes
+the doc), and a doc on main spelled `branch: refs/heads/<branch>` (no tail, where the collect
+exits 8). A test holds the tail to the collect's exit code on the shapes `/claim-task` and
+`/document-work` write. The rule forbids looking in a workspace, not reading a lock in the main
+checkout, which Step 2a step 3a still does for a branch claimed without a worktree.
 
 ### Why the resume runs Step 1 and a first check before asking anything
 
@@ -987,7 +1071,7 @@ batch's lock and park record.
 
 By the time a PR is stuck, Step 4c has deleted the pending docs it consolidated (item 6) and
 unlinked their locks (item 4's script, `close_index.py`). Neither is in any commit, and Step 4c's index flips, body
-moves and doc entries exist only in its commit on the integration branch. A re-run cuts a new
+moves and doc entries exist only in its commits on the integration branch. A re-run cuts a new
 integration branch from local `<default branch>`, re-approves the same branches, and Step 3b's
 exit 8 does not refuse them, because its discriminator is the lock (*Why a claimed branch with no
 document is refused*). The replacement PR would merge without Step 4c's work, and the old 4d-1
@@ -1098,6 +1182,9 @@ Editor-addressed history for `### 2a. Feature Branches`. Nothing here binds the 
 
 ### Why a branch's diff starts at its newest common ancestor with either default branch
 
+A branch with commits past a usable recorded PR head starts later; see § *Step 2's base past a
+recorded head*.
+
 Step 2's diffs ran three-dot from local `<default branch>`, which anchors on the merge-base with
 local `<default branch>` alone. A consumer whose local `<default branch>` was behind `origin` had a
 branch cut from `origin/<default branch>` reviewed with the upstream commits between the two as
@@ -1115,7 +1202,8 @@ merge-base with `origin/<default branch>`, on the maintainer's ruling: then only
 commit can show in the branch's diff, never upstream work, and git's own pick between the two
 went by commit date. The verdict key (`gate_verdict.py`'s `ends`) computes the same base, so the
 key and the reviewed diff cannot disagree. Step 2a step 3a's ignored-file check takes the same
-base as its BASE, or upstream code raises its question. Step 1 never fetches, so
+base as its BASE, or upstream code raises its question. Step 1 fetches it only in
+1-pre's recorded-head check, and only when a recorded head is in scope; otherwise
 `origin/<default branch>` is as of the last fetch. The unpushed-main group keeps
 `origin/<default branch>...HEAD`; its target is local `<default branch>` itself. The first close
 after an update misses every recorded Step 2b verdict once, the group's included, because the key
@@ -1192,10 +1280,11 @@ for a clone or a `--branch` claim, so an unanswered hit merged: the reported def
 answer recorded. The SKIP is what the ask promised. A check that did not run is asked once
 (`Hold` or `Merge without the check`), and an away result holds.
 
-**Commit and copy go through a heredoc.** `git -C <workspace> add` and `git -C … commit` bind no
-allow rule (`-C` is not a wrapper the matcher strips), so under `dontAsk` the recommended answer
-would be denied. The heredoc runs under `Bash(python3 -:*)`, and its commit names the path, so
-nothing else staged in the worktree rides along.
+**Commit and copy go through a shipped script.** `git -C <workspace> add` and `git -C … commit`
+bind no allow rule (`-C` is not a wrapper the matcher strips), so under `dontAsk` the recommended
+answer would be denied. `feature_branch.py keep-ignored` runs under its own `python3
+sysop/scripts/…` rule (it was a heredoc), and its commit names its paths, so nothing else
+staged in the worktree rides along.
 
 **Each workspace shape answers differently.** A `--clone` workspace is a separate repository: a
 commit the close made there would never reach this repository's branch, which is what Step 4a
@@ -1208,10 +1297,12 @@ the common dir's parent is somewhere else. A `--branch` claim's workspace is the
 which may be on the default branch at close time, so the check reads the branch's commits
 (`--branch`) rather than whatever is checked out.
 
-**The commit answer costs a re-run when the doc carries `branch_tip:`, and the step says so.**
-The close commits the file onto the branch, which moves the tip past the doc's `branch_tip:`, so
-Step 3b's collect exits 6 and SKIPs the branch; a doc without the key is collected as it is. That is the staleness gate doing its job: a doc must describe the tip that
-merges.
+**The commit answer re-stamps the doc, or costs a re-run.** The close commits the files onto
+the branch, which moves the tip past the doc's `branch_tip:`. The arm then re-stamps the doc when
+the person says its `summary:` still describes the branch (§ *Step 4a — the reviewed commit*, *Its
+re-stamp*). A doc left stale makes Step 3b's collect exit 6 and SKIP the branch, which is the
+staleness gate doing its job: a doc must describe the tip that merges. A doc without the key is
+collected as it is.
 
 ## Step 2b — provenance
 
@@ -1459,9 +1550,25 @@ that never reached the end. `review_pins.py receipt` compares them, rather than 
 the comparison is mechanical; running it is still an instruction, as recording is. Its exit 2 is a
 check that could not run (a path, a missing copy, an older script), so it stops the close rather than
 voiding a verdict and blaming the reviewer. A missing or wrong receipt voids the
-verdict and stops the close as a `BLOCKED` one does, but is reported as `VOID`, never as a
+verdict and is handled as a `BLOCKED` one is, but is reported as `VOID`, never as a
 violation: it failed to read its rules, and any violations it did list are reported beside it. A pasted
 copy takes no receipt, since nothing could be left unread.
+
+A copy handed by path ends on a blank line and `END OF COPY <12 hex>`, the first 12 hex of the
+sha256 of the copy's file name, a NUL and the text before it. The receipt quotes the copy's last line, and that line used to be
+whatever the last section ended on: one consumer's ended on a 1,757-character line, and
+reviewers shortened it with `...` at Step 2b and at `4a-fix`'s re-check, which voided correct
+verdicts and dropped an approved fix commit. The receipt stays an exact match, so the writers
+supply a short last line instead: `convention_size.py --write`; `convention_map.py`, for the
+built-in cut and, after its size check, for a declared program's copy, so the program's
+contract is unchanged; and `security_map_filter.py` when its copy takes the file arm. The
+name in the digest makes two copies handed to one reviewer end differently even at the same
+line count and with the same text, as `4a-fix`'s re-check meets with two targets whose cuts kept
+the same sections, since the check takes the one `READ:` line that matches each copy and refuses
+two that match one. A copy with no non-blank text gets no end line, so the receipt's
+empty-copy stop still fires. The sizes the writers print (`WROTE`, `COPY:`, and the `TOTAL` that picks the arm) count
+the text before the end line. A pasted copy has none, and `2b-security.md`, handed for lookups
+with no receipt, stays both maps verbatim.
 
 ### What the Step 3b disambiguation replaced
 
@@ -1633,6 +1740,30 @@ it (`map:`), and `convention_map.py` runs it per target and checks the result.
   already wrote, and was dropped. `convention_map.py path` finds an earlier cut by target, so a
   re-check or a resume hands the copy Step 2b handed rather than cutting a new one.
 
+**With no program declared, `convention_map.py` cuts the map itself.** The gap the program closed
+for the reference consumer was every consumer's: with no `map:` line, path-routed rules reached no
+reviewer at any `TOTAL`, and the zero-total arm said "hand the agent the map" without naming a
+file. A smaller consumer was in exactly that position, with 12,065 characters of `CLAUDE.md`
+sections and 35,255 of convention map (its overlay counted once) that no gate read.
+
+- **The cut is the security twin's** (`security_map_filter.cut`), so one heading rule decides what
+  both gates' copies keep. It drops a section only when every glob in its heading is concrete and
+  none matches the diff, and only when its heading's glob field holds nothing but backticked
+  globs: that consumer's `` `ledger.beancount` and any code that opens it `` section scopes more
+  than its glob names, and was first dropped from a change to a module that opens the ledger. Over
+  six of that consumer's merged diffs, copies ran 22,850 to 27,090 characters.
+- **Placeholder sections stay in the copy, and the prompt says they bind nothing**, as
+  `/security-audit` and `/codebase-review` already rule for a section whose globs never resolved.
+  There they were about 16,000 characters of a pack's unfilled template (`<api module>`). Telling
+  the reviewer to apply one to a file it "plainly describes" would revive a pack rule the
+  consumer's own overlay restated without it: that consumer's tests section drops the pack's
+  `APP_ENV` ordering rule, and `<tests dir>` plainly describes `tests/`.
+- **It writes the path a program writes**, so the receipt, `path`, the `4a-fix` re-check and the
+  resume carry needed no change. The verdict key covers the cut's code as it covers a program's
+  bytes.
+- **A copy that keeps no `##` section says so in the last line of its text**, above its end line, counted by the cut, since the
+  text above each map's first section is always kept and so the copy is never empty by itself.
+
 ## Step 2b — verdict reuse
 
 A consumer's one-week field report counted unmoved branches re-checked three or
@@ -1644,7 +1775,7 @@ one. `gate_verdict.py` keys each gate's `APPROVED` to every input the review dep
   two ends fix the diff. The base is in the key because an unmoved tip over a moved base would
   review a different diff.
 - **What the agent can be handed.** The convention gate hashes the whole of `CLAUDE.md`, the
-  section names, and the convention map and its overlay (the `TOTAL` 0 arm hands the map); the
+  section names, and the convention map and its overlay (Step 2b hands a cut of them); the
   security gate hashes the security map and its overlay, and `security_map_filter.py`, which cuts
   the agent's copy of them. The sources are hashed, not the runner's
   copy, because the paste arm has no file. They are whole files because the first build cut
@@ -1690,6 +1821,62 @@ whose branch re-ran nothing keeps its recorded verdict and never looks up. `clos
 `RERUN 2b` when `CLAUDE.md` or a map changed, which are hashed inputs, so the gate whose inputs
 changed misses on every target; the other gate can still reuse. A dry run records
 too: 2b already writes runtime files then, and its verdict is a real one.
+
+## Step 2b — a BLOCKED target
+
+Step 2b step 4 once listed a blocked target's violations and stopped "until violations are fixed or
+explicitly waived", with nothing after it. A consumer chose to fix on the branch seven times in a
+month, and each time improvised the commit, the doc, the re-check and when to stop, with fix-of-fix
+loops of three rounds twice. Run on a scratch consumer, a commit on a reviewed branch trips three
+gates at once: `review_pins.py check` prints `FOREIGN:` for the branch tip, because the agents
+baseline holds it; `close_arms.py tip` prints `MOVED:`, the `4a-moved` arm; and Step 3b's collect
+exits 6, `PENDING-DOC STALE`. The `2b-fix` arm's order is what clears each:
+
+- **The first fleet's checks run before the fix**, which is why the stub sits after the HARD RULE.
+  A baseline captured after the fix and before the re-check's spawn is a new step 2, not the
+  after-the-fact capture the leak arm forbids: that one would record the agents' own work as the
+  starting state. `4a-fix`'s re-check re-captures the same way.
+- **One commit, made by `feature_branch.py fix-commit`**, so `reviewed --own-commit` takes it in (it
+  records a commit only when its one parent is the commit recorded last) and Step 4a's tip check
+  reads the branch as unmoved. The script refuses a path under `tasks/`: a fix commit that stages a
+  task file runs the project's tasks hook, which can fail on a stale index the close has not
+  rebased yet, and a violation that needs a task edit is not a close-time fix.
+- **`pending_doc_hold.py restamp` moves `branch_tip:` past exactly that one commit**, and keeps the
+  old value in `branch_tip_was:`, so the provenance stays. It refuses a doc whose tip was already
+  behind the reviewed commit: that doc was stale before the fix, and a re-stamp would hide it. The
+  person answers whether `summary:` still describes the branch, because only a reader of both can
+  tell, and a no routes to `/document-work`.
+- **The re-check reviews the whole target at its new commit**, both reviewers as Step 2b spawns
+  them, with the earlier violations listed so it confirms they are closed. A review of the fix
+  commit alone would approve a commit the merge does not stop at. Steps 2d, 3 and 3c come after
+  Step 2b, so they already read the new commit and need no re-run. Its approval is not recorded
+  for reuse: the key covers Step 2b's text, not the violations listed for this one target. The
+  baseline is taken again because the fix moved the tree, and it must precede the spawn.
+- **Fix commits only what it names.** `fix-commit` refuses a tracked change nobody named, which
+  would go unreviewed, and a named path that did not change or is ignored. An untracked file it
+  leaves, as Steps 1b and 3b do. A failed `git add` or commit, a hook's among them, empties the
+  index again, which was empty before it. A refusal leaves the runner's edits, so the arm has the
+  runner put them back before Step 3b's clean-tree check meets them.
+- **The re-stamp is all or nothing, and passes what collect passes.** It checks every doc's rewrite
+  before it asks or writes, so a sibling `<stem>--<n>.md` it would refuse cannot leave its twin
+  re-stamped. A doc it cannot read, or whose tip is not a commit name, is left as it is: Step 3b's
+  collect reports those as `STALENESS UNKNOWN` and goes on, and another branch's unreadable doc is
+  no reason to hold this branch out.
+- **A rejected branch is not asked about**, since it is not merging; before, a block on one
+  stopped the close. Under `--headless` the arm takes `Stop the close` without asking, which is
+  what the step did before the arm existed.
+- **The group under Codex or Antigravity is reviewed once more.** That lifecycle's `reviewed
+  --expect` wants every review of the group at one commit, and the first fleet's row names the
+  pre-fix commit, so its first check after the re-check refuses and asks for one more review.
+- **One round, then the question without `Fix`.** A re-check that blocks the fix leaves hold out,
+  waive or stop, as `4a-fix` does not amend and re-check again. The consumer's loops show what a
+  second round costs and how rarely it ends the question.
+- **The test that pins a fix is judged by the re-check, not run reverted.** The consumer met a test
+  that passed with its fix reverted, and the reviewer prompt asks about each added test; a
+  runner-side revert would need a test command per language.
+- **`Fix` is not offered for a void verdict or a gate that could not be computed**, since no code
+  change clears either, nor under `--dry-run`, where nothing may be committed. `--prepare` and `--unattended` keep their own rule: hold the branch, halt on
+  the group.
 
 ## Step 2b — the security copy
 
@@ -1969,6 +2156,26 @@ a section written under one never fails today's check. An earlier draft of the a
 granted a carve-out on the ground that the heading *predated any rule*. That was false: every
 section that existed then was authored under a consumer-side copy of the same tier, bound and
 never-list included.
+
+### Why the authoring comment says brace, not only quote
+
+Quoting answers two hazards — `<…>` read as a redirection, and a path truncated at a space —
+and not a third. zsh reads a letter after `$name:` as a history modifier, and it does so inside
+double quotes. Measured on zsh 5.9: `a A c e h l P q Q r t u` rewrite the word silently; `f F g
+w` do too when the next letter is one of those (`"$sha:frontend/…"` loses `fr`); and `s` is a
+hard `bad substitution` that stops a zsh script. `"$branch:tasks/…"` applies `:t`, and a real `git show` then fails
+with `ambiguous argument 'xasks/open/T-1.md'`, exit 128 — the `unreadable` signature the
+diagnostic bullet routes. Braces end the variable name before the colon, so `${branch}:tasks/…`
+cannot meet it, and it is the one spelling the skill prescribes. The diagnostic once said the shipped placeholders were
+"braced"; they are angle-bracket placeholders, which carry no variable and so cannot meet the
+hazard either way. The rule binds where the runner writes the variable.
+
+The same rule sits in the reviewer prompts of this skill, `/codebase-review` and
+`/security-audit`, and in `_shared/adversarial-review.md`'s source text. There `"$sha:$entry"` is
+inert (`$` is not a modifier), but `"$sha:core/…"` applies `:c` and `"$sha:src/…"` stops at
+`:s`, so a reviewer that writes a literal directory after the colon meets it. Each section that
+hands such a template states the rule itself rather than pointing at one note elsewhere, as the
+loop-variable rule does: a rule held by a pointer moves when its target does.
 
 ## Step 3b — provenance
 
@@ -2917,16 +3124,52 @@ head and take a usable runner-up, and round 2 reproduced why that was worse: the
 skipped head held are then replayed, the conflict they cause reads as two actors, and nothing
 reports the head that was passed over. `not usable` stops at the same conflict with a true
 reason. A branch is normally cut before exactly one close, so one head
-applies. A `review_tasks.md` batch header or statistics conflict on the published arm takes the
-same test, because `batch_work.sh` commits its claim to `<default branch>` the same way. A merge
-conflict continues with `git -c core.editor=true merge --continue`, never `rebase --continue`,
-which exits 128 there (an entry closed by this phase because its new route made it reachable).
+applies. A merge conflict on the published arm continues with `git -c core.editor=true merge
+--continue`, never `rebase --continue`, which exits 128 there (an entry closed by this phase
+because its new route made it reachable).
 
-**The published arm cannot rebase** (Step 4a item 2), so the ruling's second half covers it. On a
-`status:` conflict, `git diff <head>...<branch>` shows only what the branch changed after leaving
-the head's history. If that does not touch the conflicted line, the branch's side is a stale flip,
-and the target's side wins. A branch that moved the status itself still stops, which keeps the
-two-actor STOP.
+**The published arm cannot rebase** (Step 4a item 2), so it first merges the head into the target
+with `git merge --no-ff -s ours`. That merge keeps the target's tree and makes the head an
+ancestor, so the branch's `--no-ff` merge has a merge base past every claim commit the head
+holds. It reads `<head>..<branch>`, the range `--onto` replays, and a `status:` line or a
+`review_tasks.md` batch header that the head's claims set (`batch_work.sh` commits its claim to
+`<default branch>` the same way) is no longer the branch's change. A conflict that still appears is
+two actors, as on the local-only arm.
+
+**Why it then flattens.** Left in place, the `-s ours` commit keeps the head an ancestor of the
+target, and every other branch the head holds then reads as merged: item 1 prints
+`RECORDED HEAD: none` for it instead of `REPLAY 0`, so it merges as a no-op, and Step 4c's
+`rev-list --count <branch> ^HEAD` reads `0`, routes its doc and closes its task; under `pr`, Step 6
+then deletes `origin/<branch>`, which step 0b had just found holding unlanded commits. That held in
+either branch order (the round's two lenses, reproduced). `published_merge.py flatten` rewrites the
+record commit and the branch merge as one merge of the target's earlier tip and the branch, with
+the same tree and message, so the conflicts are the `-s ours` merge's and the record commit leaves
+the target's history (the head stays an ancestor only when the branch itself holds it, and then
+every branch inside the head is merged too); `drop` removes the record commit when item 4 4a-SKIPs the branch or the branch merge starts no
+merge, since a record left on the target hides the same branches a resumed close would read. A
+STOP that leaves the merge for a person cannot drop under it (`drop` refuses on `MERGE_HEAD`), so
+the stop names both follow-ups: `flatten` after `merge --continue`, `drop` after `merge --abort`.
+
+**The narrower route it replaced.** The arm first merged from the branch's fork point and, on a
+`status:` conflict, read `git diff <head>...<branch>`: when the branch's own commits did not touch
+the line, the conflict was a stale flip and went to the target's side, through
+`resolve_append_conflict.py index --since`. That caught only the flips that conflicted. Where the
+target had since moved the status back to the fork point's value (a release, after the claim
+landed), the three-way merge saw no change on the target's side and took the stale flip at exit 0.
+A branch that set the status itself after that release was taken the same way, with no two-actor
+stop. The fork-point merge also re-applied any line the head's squash landed that the target later
+removed, on any file, and a consumer reported it conflicting on shared docs the squash carried. In a scratch
+repository, measured before the maintainer's ruling (2026-12-12), the `-s ours` merge kept the
+target's `open` in the first case and stopped on the second; flattened, the next branch inside the
+head still printed `REPLAY 0`.
+
+**What it costs.** The `-s ours` merge declares the head's content landed. After that PR's squash
+is reverted on `<default branch>`, the branch's commits the head holds are dropped at exit 0, as
+the local-only arm's `--onto` already drops them; the fork-point merge had put them back. Step 1-pre's
+recorded-head check now stops the close on such a head unless it reads `BLIND`; a `BLIND` head's
+ref is deleted by hand (Step 4d and `WORKFLOW.md` say so). Flattening keeps
+the old head's history out of `<default branch>` under `direct` and out of the integration PR's
+commit list under `pr`; the merge it leaves is the one the arm always made.
 
 **Readers, swept by class rather than by the filing's sites.** The filing named `/sitrep`. The
 same ancestry-only count sat in Step 1a's `ahead` (an unstarted claim cut before the squash read
@@ -2937,6 +3180,49 @@ two `FAILED` listings. Each now passes
 `cleanup_worktrees.sh`'s `MERGED` arm was left alone: it reads a squash-merged worktree as
 `ACTIVE`, which reclaims nothing, and widening it would reclaim unstarted claims, whose tips the
 heads also contain.
+
+### Step 2's base past a recorded head
+
+A branch cut from commits a later squash landed carries them as ancestors: in one consumer's
+report (internal tracker #918), published branches were cut from an integration branch's
+local-only commits, and its PR then squashed. From the fork point, Step 2's diffs showed those
+commits as the branch's work (the squash carried 2,979 lines of docs, by the report's
+measurement). Step 4a merges only what is past a usable recorded head, so the review read more
+than the merge brings in. `feature_branch.py base`
+now starts where that head and the branch meet, chosen by the rule Step 4a uses
+(`gate_verdict.recorded_head`). It is `ends`, so the verdict key, both map cuts and the Codex
+review patch move with it. A branch with nothing past the head (landed) keeps the fork point,
+and so does one that meets the head at two commits (a criss-cross): the wider range is the safe
+direction. A single meeting point is past the fork point by construction: the head is usable
+only when every commit of the branch it lacks is the branch's own, so it holds the fork point.
+
+**Why Step 4a checks the base again.** Step 2 chooses the head against local and
+`origin/<default branch>`. Step 4a chooses against the merge target, which under `direct` gains
+the close's earlier branches and under `pr` is the integration branch. If 4a then chooses no
+head, or another one, its merge starts before `<base>` and brings in commits the review no
+longer showed. `UNREVIEWED:` lists them, less what the target, local `<default branch>` and
+`origin/<default branch>` hold. It cannot fire for a branch Step 2 read from the fork point,
+which those refs hold. A stacked branch whose sibling merged first does not reach it: Step 4a
+chooses no head and merges from the sibling's tip, past `<base>`. A branch that merged an
+in-flight sibling cut from `<default branch>` does: once the sibling is in the target, the head
+lacks a commit the target has and is not usable, and the merge would start at the target. So
+does a head deleted between Step 2 and 4a, or 4a choosing an older one. The branch is
+4a-SKIPped, not the close stopped (the maintainer's ruling, 2026-12-14); the next close reads it
+with the sibling merged and chooses both heads again.
+
+**A resume carries the prepare's base; it never computes it again.** The guard is only as good
+as its `<base>`: a base computed at Step 4a is, by construction, one the guard never fires on. A
+sibling that landed on `origin/<default branch>` after the prepare (by a merge commit, not a
+squash) makes the head unusable, and the base recomputed then widens past what the prepare's
+reviewers read, so the merge brought back commits a squash had already landed and the guard said
+nothing. Detecting the move at `close_run.py check` did not close it (the first attempt, in this
+phase's own round): Step 3c and Step 4-pre fetch after the resume's last `check`. So `begin`,
+which runs just before Step 2a with no fetch between, records each branch's base by running
+`feature_branch.py base` as the runner does, and `reviewed` prints it as `BASE: <branch> <sha>`;
+the resume writes that as `<base>`. A branch the resume reviews again from Step 2a carries the
+base that run printed. A landed branch, or a prepare whose older scripts recorded none, computes
+it at Step 4a; a landed branch's is the fork point, which `UNREVIEWED:` never reads past. A
+sibling landing mid-resume now 4a-SKIPs the branch for one close.
 
 ### The closed-task check: why item 1 reads the bodies before the merge
 
@@ -2961,8 +3247,8 @@ since the fork is the same race from the other side: a branch replayed after a s
 landed and a close archived the task puts the stale open copy back beside the closed one, again
 with no conflict. That line has no merge-anyway arm, because the merge would only put the stale
 copy back; a body whose archive copy predates the fork is a reopen and is not named. A body the branch adds that the target has since moved between `open/` and `deferred/` takes the same line, as `deferred it at` or `undeferred it at`. On the
-published arm with a usable head the merge works from the fork point rather than the range the
-check reads, so a re-add there is not caught; that is the arm's behaviour on any file.
+published arm with a usable head, the `-s ours` merge of that head makes the branch merge read the
+range the check reads, so a body the target closed after the squash stays closed.
 
 ### A landed branch stays approved
 
@@ -2987,6 +3273,8 @@ against the newer one the squash landed: the index-conflict entry's population (
 an `add/add` conflict. Not merging removes that population, and (c), for every branch a recorded
 head fully contains. That entry's other populations do not involve a landed branch and are untouched. The re-stamp trap (Step 4a rewrites the ref)
 does not bite, because the check reads the head, which nothing rewrites.
+Since the published arm merges the head `-s ours` before the branch, such a merge would now find
+nothing to take either; the rule stays, because not merging needs no merge commit.
 
 **Why Step 3c honours a landed branch's answers, and still asks the rest.** A landed branch's
 commits are in a merged PR's head or the default branch, so a before-merge question about it is
@@ -3044,16 +3332,51 @@ branch or `origin`'s. Lens C showed a doc in the main checkout's pending-docs is
 held it: `/document-work` on a `--branch` claim writes there directly, so a branch at the default
 branch's tip with zero commits landed on its first close. The stamp excludes a doc no close has held:
 that one, and a doc a close collected but never held because it stopped after Step 4a merged, whose
-branch is reviewed in full as before. What it does not exclude, round 2 showed: the same
+branch the next close lands by Step 4a item 5's merge record (or, merged by older scripts, rejects,
+since it has no commits past its base). What it does not exclude, round 2 showed: the same
 zero-commit doc, once a close has held it, lands at the next close, and the PR arm takes no stamp at
 all. The cost is bounded: Step 4c 1b routes an unheld zero-commit doc and closes its task whatever
 step 0b says, so landing it skips only a review of an empty diff. The maintainer kept the stamp on that
-reading (2026-10-06); a record written when Step 4a actually merges a branch is filed. Lenses A and C
+reading (2026-10-06); the record written when Step 4a merges a branch is § *A close's merge record*. Lenses A and C
 showed the `origin/<default branch>` container was refused downstream: with local `main` behind it,
 Step 4c 1b's `rev-list --count <branch> ^HEAD` was non-zero, so the doc did not route, and Step 6's
 safe `-d` refused the branch. The arm now uses the ref both of those test against. `/sitrep`'s twin
 keeps both refs and needs no stamp: it only routes, and the close's full review is the loud
 direction.
+
+**A branch with nothing left to merge is rejected.** A `direct` close that merged a branch at Step
+4a and stopped before Step 4b leaves it inside `<default branch>`, its batch `In Progress` and its
+doc collected but unheld: step 0b prints `NOT LANDED — <default branch> contains it, but no doc
+naming it carries held_since:`, and the branch has no commits past its base. Step 2a had no
+verdict for that. An approval would reach Step 4b, whose `close_batch.sh` ancestry gate passes
+trivially for a branch with no commits of its own, and step 0b prints the same line for a claim
+that wrote its doc in its worktree and made no commit, so an approval keyed on the line could mark
+a batch nobody worked `Merged`. So the verdict is reject, which merges nothing and closes no batch.
+Step 4a item 5's merge record now lands a stopped close's branch at step 0b first, so the reject
+meets a claim that made no commit and a branch merged by scripts that wrote no record.
+The test is `<base>..<branch>`, not step 1's log: the log leaves out commits a recorded PR head
+holds, and a branch inside a head whose `origin` copy has moved on still has to reach Step 4a's
+`REPLAY 0`, which 4a-SKIPs it and so keeps its doc from routing.
+
+The batch commands go only in the reason, for a person who knows whether the batch was worked,
+and only where the two shapes differ the way `/sitrep` tells them apart: under `direct`, with the
+doc in the main checkout's pending-docs (Step 3b collected it) and no worktree on the branch (3b
+removed it). A claim keeps its worktree and its doc. A `--branch` claim's workspace is the main
+checkout, where `/document-work` writes its doc, so with no commit it can meet the same three
+conditions: that is why the conditions route a person and never feed Step 4b. Under `pr` a stopped
+close abandons its integration branch, so local `<default branch>` never holds the merge. The
+arm receipt's `reviewed` record is no better a separator: it is written for every branch step 1
+reads, merged or not, and Step 4a's rebase arm can replace the commit it names. A record written
+when Step 4a merges is the open fix.
+
+The commands are those `4a-post`'s `direct` recovery names, as `/sitrep`'s `merged, close pending`
+route already says. Step 4c still routes the branch's doc and closes its tasks unless 1c holds it,
+as for any contained branch. Run them before the follow-up close: once that close routes the doc,
+`/sitrep` loses the doc its route keys on and reads the batch as `in progress` (measured on the
+stopped-close fixture); the rejected branch survives Step 6, so the commands still work after it, and for the same reason
+the person deletes it once its doc is routed: no close will.
+A rejected branch skips Step 2d, so its `## After merge` sections ride in the reason: the stopped
+close printed none of them.
 
 **The lock workspace's status read.** The PR arm's lock loop already refused a workspace on the
 branch with uncommitted work, with a bare `git status --porcelain`. The first build said 0b left
@@ -3086,7 +3409,29 @@ record command for it, which 4d-1 says.
 which holds only until someone reverts the squash. Then `--onto` skips the reverted commits, Step
 2a approves a held branch as landed, and Step 4c 1b closes its task with the work gone (round 2,
 reproduced). The maintainer's ruling (2026-10-01): an operator rule, not a check. Step 4d tells the operator
-to delete a PR's ref when its squash is reverted, and automatic detection is filed.
+to delete a PR's ref when its squash is reverted, and automatic detection was filed; it is the next paragraph.
+
+**The detection (2026-12-12): Step 1-pre's `reverted_heads.py`, which stops; the readers are unchanged.** The first ruled check, that the head's whole patch still reverse-applies to the default branch, failed on unreverted heads: over one consumer's 66 recorded heads, none reverted, it held for 39 one first-parent commit after their own squash and for 11 after five, because any later edit near a PR's lines breaks a whole-patch apply. The shipped check judges hunk by hunk. A hunk that removes a non-blank line or creates a file is undone when it applies forward to the target and no longer in reverse: the lines it replaced are back. A hunk that only adds lines is not judged, because its context recurs after the addition and it applies forward to a file nobody reverted; nor is one that removes only blank lines, which a formatter puts back. Hunks in `tasks/` and `sysop/` are not judged: claim flips and Sysop's files change on every close, and every false fire measured before this exclusion was one of them. On that consumer the check fired on no head one or five commits after its squash, nor on any head read inside a later one when that later close ran, and in nine scratch cases it named every revert (whole, by hand past moved lines, partial, edited later, squashed with other work; the edited-later and moved-lines cases are named by a second hunk the later edit did not touch) and none of the controls (a re-land, a neighbour edit, a later edit of the PR's own line, a deletion-only squash). It cannot see a revert of a PR that only added lines to existing files, removed only blank lines, created only empty files, changed only modes, or only touched records: those heads print `BLIND:` and the operator rule stays.
+
+**What reads `IN EFFECT` although it was reverted.** A hunk the target took a later edit inside of (within three lines of the PR's change), or whose file was renamed after the revert, applies in neither direction, and the check reads that as in effect. It cannot do otherwise: applying in neither direction is also how most unreverted heads read once the default branch moves on (on that consumer, 34 of 66 heads five commits after their own squash and 52 at the tip), so a stop or a note there would fire on most closes, and retrying with less context fired on two unreverted heads at the tip. A PR whose every judged hunk was reverted and then edited this way reads `IN EFFECT`, and the operator rule covers it. So does a created file the default branch copied elsewhere before the revert, or one of two identical files the PR created, which the moved-file rule reads as moved.
+
+**Which heads.** Only a head that shares a commit past the target with a local branch can change an answer, in either direction: the head holds the branch's tip (Step 2a's landed check, Step 4c) or the branch holds the head and goes past it (Step 4a's replay). The check runs inside 1-pre, after `clone_sync.py`, whose fast-forwards change that set, and fetches the default branch first only when some head is in scope, so a close with no recorded head touches no network. `/sitrep` does not fetch: its line names the commit it read. A failed fetch is reported and the last copy checked, because a stop on every offline close would teach people to delete refs. A head is recorded only after its PR merged on the remote, so a target fetched in the run holds the squash; one read as last fetched (`/sitrep`, `--dry-run`, a failed fetch) may predate the merge and read the PR as undone, so its `REVERTED:` line says to fetch before the `fix:` (round 2: a stuck PR's close left both default-branch copies without the squash).
+
+**Which target.** `origin/<default branch>`, and also local `<default branch>` whenever it has
+commits the remote lacks and holds the squash (the squash is in effect at its merge base with the remote; a local branch a stuck PR left un-reset never got it, and judging it read the PR as reverted): under `pr` a revert reaches the default branch as an unpushed local
+commit that rides the next close, and every reader (`pr_head_check.py`, `feature_branch.py`,
+`close_state.py`) reads the local branch. Judging only the remote passed that revert at exit 0
+and Step 4a then dropped the PR's commits (the round, reproduced). A created file whose exact
+content the target holds at a path that did not hold it at the merge base was moved, not
+reverted, so it does not stop; a file
+moved and edited still reads reverted. A file identical at the head and the target, mode included, is in effect
+without an apply, a file already named gets no further apply, which keeps a repository-wide PR's check to the files changed since. Branches
+are read by full refname, so a tag named like a branch changes nothing, and the patch's own flags
+fix what the user's diff, apply and `-diff`/`binary` attribute config would change (`--text`),
+and the path reader takes a quoted or a raw name. `fix:` and `restore:` print each ref as one
+shell word.
+
+**A wrong stop.** Its exit is the `fix:` command, by the maintainer's ruling: the branch's commits then read as not landed and are reviewed and replayed in full, the safe direction, and the replay of commits that did land can conflict, or bring back a file the default branch has since moved or deleted, so the person reads the replayed diff. No acknowledgement record was built. The fetch in `restore:` puts the ref back the way Step 4d recorded it.
 
 **Round 2's patches to the landed path.** The landed check reads frontmatter with the same `fm_re`
 Steps 3b, 3c and 4c use, so a BOM or a branch name containing `---` reads the same in the close
@@ -3095,11 +3440,9 @@ fetches feature branches. A stale remote-tracking ref let a lockless clone's pus
 landed and be deleted by Step 6. A failed `ls-remote` is NOT LANDED. A `REPLAY 0` branch Step 2a
 did not approve as landed is 4a-SKIP rather than merged under neither arm, and 4c 1b's head test
 does not route a 4a-SKIP's doc. The first cut trusted containment at every step after 0b, so a
-reviewer approving a NOT LANDED clone reached Step 6's remote deletion anyway. On the published
-arm, the structural recipe reads what the branch changed from `git diff <head>...<branch>`. Stage
-1 is the pre-squash merge base, so read from it every stale flip looks like a branch edit the
-recipe tells the operator to re-apply. The resolution is per line, not per hunk, because a hunk
-can hold the branch's own line beside the stale one. `/sitrep`'s stale arm does not fire for a
+reviewer approving a NOT LANDED clone reached Step 6's remote deletion anyway. The published
+arm's per-line recipe from `git diff <head>...<branch>`, which this round added, is gone: the arm
+now merges the head `-s ours` before the branch, so no stale flip reaches a conflict. `/sitrep`'s stale arm does not fire for a
 task whose doc is held, whether or not the landed test passes.
 
 **Why the `merge --continue` rule exists.** Step 4a merges a published branch `--no-ff`, and a
@@ -3107,6 +3450,51 @@ conflict there cannot be continued with `rebase --continue`, which exits 128
 (`no rebase in progress`). The rule is exact for the same reason the rebase one is: `-c` is not a
 wrapper the matcher strips. A PR merged outside the run (4d-1) needs its head recorded because
 otherwise the next close cannot tell that PR's claim flips from a branch's own work.
+
+**A doc still in the branch's workspace.** A PR merged outside a close (by hand, or
+after a close stopped) leaves the doc `/document-work` wrote in the branch's workspace: only Step
+3b collects it into the main checkout, and that runs after step 0b. Reading the main checkout
+alone printed `NOT LANDED`, Step 4a's `REPLAY 0` rule then 4a-SKIPped the branch, and Step 4c kept
+its doc, so the task never closed. Step 0b and `/sitrep` now also read the docs in each workspace
+a lock naming the branch records and in each linked worktree it is checked out in. The
+discriminator keeps its job: `/document-work`'s `NO COMMITS` walk excludes the recorded heads, so
+it writes no doc for a branch a recorded head already contains, and a workspace doc on such a
+branch was written while its commits were still its own. An unstarted claim whose doc was written
+before its flips' head was recorded lands like the zero-commit doc above, and is bounded the same
+way. A clone whose ref is past the head is still live work. Only the PR arm takes a workspace
+doc: `held_since:` is written into the main checkout's copy alone, so the `in <ref>` arm and
+`UNRECORDED SQUASH:` read held docs only.
+
+**`UNRECORDED SQUASH:`, a squash from before PR heads were recorded.** A branch a close merged
+and held (`held_since:`) whose PR squashed before Step 4d recorded heads has no ancestry and no
+ref, so step 0b printed `NOT LANDED`, and the close reviewed shipped work and, on approval, merged
+it `--no-ff` again. A `git cherry` test cannot see a squash of several commits: it printed `+` for
+every commit on both branches a consumer met. A reverse apply of the branch's diff holds at the
+squash commit and fails once the default branch moves on. The files hold:
+`reverted_heads.took_files` walks the local default branch's first-parent line for the first
+commit whose tree holds the tip's version of every path the branch changed outside `tasks/` and
+`sysop/`, and it found the shipping squash first on both branches. A squash the default branch
+has since reverted matches as well, and recording its head would land work that is gone, which
+Step 1-pre's revert check cannot see when the change only added lines. So
+`reverted_heads.kept_since` merges the branch into the default branch's tip, in a throwaway
+repository over the real one's objects with no config, so `/sitrep` writes nothing and no merge
+driver the repository configures runs (an "ours" driver had turned a revert into a match): a clean merge that changes something means the default branch lost part of the
+change, and the branch is `NOT LANDED`; a conflict outside `tasks/` and `sysop/` means it changed
+the same lines since, which both consumer branches showed, so the lead stands and the line says
+so. A conflict does not clear the branch: a revert of one hunk beside a conflict in another reads
+the same, so before asking, step 0b shows the stat of what the default branch changed in the
+branch's files after that commit and the lines the branch added that its tip no longer holds
+(`feature_branch.py since`), and the person reads it. The full patch since the squash ran to 4,508
+and 10,878 lines on the two consumer branches; the missing lines were 1 of 175 and 265 of 2,755,
+and every added line in a revert. A recorded head of the named PR that does not contain the branch ends the lead too. That is
+still a lead, not a verdict: the files could have arrived another way, so the line names the
+commit and its `(#N)`, and only a recorded head that contains the branch lands it: an attended
+close asks, and an unattended one SKIPs the branch. Recording it makes the branch the PR arm's case, which every later step already
+handles, once Step 1-pre's revert check, which ran before the head existed, has read it. A head of another PR that does not contain the branch leaves
+the line in place, so `Review it` is the exit. With no such commit the branch is `NOT LANDED` as before, and so is a branch whose
+file a later branch in the same squash also changed: the squash holds the later version. It walks
+the local default branch only, as the `in <ref>` arm reads it, and checks the first 400 commits
+that touch the branch's files, oldest first.
 
 ### A held doc's branch and the reuse shape
 
@@ -3146,8 +3534,53 @@ could produce. On the maintainer's answer (2026-10-06) the label went, rather th
 close that merged the branch printed its steps, and printing them again at the follow-up close
 invites running a migration or a deploy twice. A stuck-PR stop prints them in its report, since
 that close did not see the merge (round 1, lens C). A `direct` close that stopped after Step 4a merged
-and before Step 8 printed nothing; its doc is unstamped, so the next close reviews the branch in
-full, over an empty diff.
+and before Step 8 printed nothing. Step 4a item 5's merge record lands the branch at the next close,
+and `2‑after` reads it there, because that close's Step 8 never ran, while its doc or lock still names
+its tasks: a stop before Step 4c. A stop in Step 4d comes after 4c routed the docs and dropped the
+locks, so nothing names the tasks afterwards, and that close's stop report prints the sections
+itself. Step 6 forgets the record before Step 8, so a completed close's branch, kept for a held doc,
+is not read twice. A branch merged by
+scripts that wrote no record is rejected by the next close, which finds no commits left, and the
+reject's reason carries those sections (Step 2a step 1).
+
+### A close's merge record
+
+A review round of 2026-10-06 asked for one record, written when Step 4a merges a branch, that says
+a close reviewed and merged it. Measured on 2026-12-17: the Rule B shape was gone (Rule B merges
+rather than rebases), and the stopped-close shapes ended in Step 2a step 1's reject rather than a
+review of an empty diff. What was left: the batch closed by hand, the branch
+kept and rejected at every close until a person deleted it, `/sitrep` reading the batch in progress
+once a close had routed its doc, and a stop at Step 4d losing the `## After merge` sections.
+
+**What it is.** `refs/sysop/merged-by-close/<branch>`, at the tip Step 4a item 5 merged, written by
+`feature_branch.py merged` only when the merge target is the default branch. Under `pr` the target is
+an integration branch or the reused PR branch, which a squash replaces, and a recorded PR head
+answers for it. A ref, not the arm receipt (each close has its own id, and the next close cannot
+name the old one) and not the pending doc (Step 4c may route it before a stop at Step 4d).
+`held_since:` is written at Step 4c 1c, after most of the stops this covers, and records a hold
+rather than a merge; the maintainer kept it on that reading (2026-10-06), and it is unchanged.
+
+**What a reader trusts.** `feature_branch.py landed` and `/sitrep`'s `_merge_record` take a record
+only when it equals the branch's local tip and the local default branch contains that tip. A commit
+after the record, or a reset `main`, falls back to the reading without it. Nothing rewrites a merged
+branch's commits: Rule B merges, `flatten` keeps the branch's tip a parent, and `4a-fix` drops only
+its own commit. A branch with no commits past its base is rejected at Step 2a step 1 and never
+reaches item 5, so a claim with a doc and no commit gets no record.
+
+**Its lifetime.** Step 6 forgets it for every branch the close merged and every branch step 0b landed
+by a record (a recorded PR head may land the same branch first), a branch kept for a held doc
+included, so a record exists only for a close that stopped before Step 6. Two narrow paths keep a
+record past a close that printed the sections: a stuck PR under `pr` skips Step 6 after a policy
+switch, and a stop in Step 7 falls between the forget and Step 8. `forget` and the
+writer drop a record whose branch is gone, so a later branch of that name inherits one only when
+it was cut, before either ran, at the recorded commit with the default branch still there: a
+fast-forward merge and nothing since. The record then lands work the default branch already holds. Step 4b
+takes a branch step 0b landed by a record as an operand, and no other landed branch: a claim with
+no commits whose held doc a close stamped lands by the stamp alone, and `close_batch.sh`'s ancestry
+gate would then close a batch nobody worked (measured). On a batch already `Merged` it prints
+`Skipped: <N>:already-merged` and exits 0 (measured). The rule that a record-landed branch reached
+Step 4a is what makes it safe: a branch with no commits past its base never reaches item 5. `landed` still needs `origin` to answer `ls-remote`; a `direct` close
+cannot push without one, so a repository with no remote never lands a branch this way either.
 
 ### The retired notes ledger's conflict bullet
 
@@ -3178,9 +3611,9 @@ costs close time rather than queue growth.
 
 This is a choice, not a constraint. A fix committed to a feature branch moves the branch tip past
 the `branch_tip:` its pending-doc recorded, and Step 3b's collect then refuses with `PENDING-DOC
-STALE`. `/document-work` Step 3 handles its own in-branch fixes by re-stamping
-`branch_tip:`, and the close could do the same. It would then be editing a record another skill
-wrote, whose `summary:` does not mention the fix. Landing the fix after the merges avoids that and
+STALE`. `/document-work` Step 3 handles its own in-branch fixes by rewriting its doc,
+`branch_tip:` and `summary:`, and the close could do the same. It would then be rewriting a record
+another skill wrote, whose `summary:` its author did not write for the fix. Landing the fix after the merges avoids that and
 buys two further properties:
 - it fixes the merged state once, even when two branches touched the file;
 - `4a-post` then runs the consumer's full list and the pre-scan over a tree that contains the fix,
@@ -3527,6 +3960,15 @@ the person just chose, while a commit someone else made beneath it, or a merge, 
 Step 4a. A resume needs no such record: it applies that answer before its second `check`, which
 reads the branch as moved, and the Step 2a re-run that follows records the new commit.
 
+**Its re-stamp.** The commit leaves the branch's pending doc naming the tip before it, so Step
+3b's collect would SKIP the branch as stale, though a committed fixture rarely changes what the
+doc's `summary:` says. The arm runs `pending_doc_hold.py restamp`, as `2b-fix` does, and the
+person answers the summary question. The re-stamp moves past exactly one commit on top of the
+commit Step 2 reviewed, so a branch's `Commit` answers go in one `keep-ignored` run, and the
+reviewed commit it is handed is the one recorded before the commit, never the one
+`--own-commit` records. A `2b-fix` commit later in the same close then re-stamps from the newer
+record, one commit on.
+
 **A resume** copies, with `close_run.py reviewed`, the commits the prepare's own Step 2a
 recorded, which the prepare's `finish` carries into the run from its receipt. Not `begin`'s tips:
 `begin` runs before Step 2a, so a branch that moved after `begin`, was reviewed there, and moved
@@ -3617,14 +4059,6 @@ only the lines stage 3 added". That keeps the target's deletes and loses the bra
 `/add-task` promotion, adjacent to the target's append, brought the promoted note back. The conversion
 found it while converting the block; `notes` takes the target's lines less the branch's deletes,
 plus the branch's additions the target did not also make.
-
-### Why `--since`
-
-On Step 4a item 2's published arm with a recorded PR head, stage 1 predates the claim commits that
-head contains, so a status the claim set reads as two actors. `--since "<ref>" "<branch>"` reads
-the branch's changes from its merge base with the ref, the same thing the item's `git diff
-"<ref>"...` test reads, and prints `TARGET SIDE:` for each status it kept on the target's side,
-for Step 8.
 
 ## Step 4c — provenance
 
@@ -3736,6 +4170,22 @@ not finish the task*, and it lives on a different record: the pending doc, which
 holds. It is written by `/document-work` when the branch is documented and removed by
 `pending_doc_hold.py clear`, after the shape of `clear_user_action.py`; no step of the close path
 removes it. 1c holds on either field.
+
+**`clear` asks before it writes.** Work done off the branch
+during a hold, such as a production seed, changes what `summary:` should say, and no commit
+shows it: Step 3b's staleness measure counts branch commits only, and Step 4c copies `summary`
+into `PROJECT_STATUS.md` §6 as the doc has it. A GDP close would have routed a test-only summary
+after the prod seed had run; its runner corrected it by hand. The hold's release is the one moment the out-of-branch work is known to be
+done, so a bare `clear` prints the hold and the summary and writes nothing; `--summary-current`
+or `--summary -` (stdin, through a quoted heredoc, as `close_run.py` takes a reason) is the
+answer. An answer is refused while a task the doc names still has `user_action` set, so the
+question is asked at the last hold to come off. The question is enforced, not printed beside a
+write: an advisory line is what a re-stamp that defeats the staleness gate looks like.
+**Not covered:** a doc held only on `user_action` (`clear_user_action.py` never reads pending
+docs), a `hold:` removed by hand, and a newer same-named doc that Step 3b's collect copies over
+an answered one: its `summary:` is the one `/document-work` wrote for it. A doc written while main's
+copy still held carries the hold (`guard`'s `CARRY HOLD:`), and the collect refuses one that drops
+it and names carrying it as the only route, so it is held again and `clear` asks about it.
 
 **Rejected:** inferring the hold from a body section still marked incomplete (`## User ops`, a
 rollout list). That is not a mechanical test, because it asks the closer to judge prose, and the closer reading
@@ -3904,6 +4354,111 @@ Step 4b has had a trust-but-verify gate for this failure class for some time and
 which is what let a rename-only commit pass as a consolidation (Sysop's internal tracker #203). The
 `git mv`s inside the heredoc stage themselves, so a commit can carry the renames and none of the
 shared-doc edits and still look like a successful consolidation from its subject line alone.
+Item 4 now commits the renames in a commit of its own (next section); the gate's subject check and
+its clean-tree check still hold item 7's commit to the shared docs.
+
+### Why item 4 commits the index itself, and from `HEAD`'s copy
+
+Until this build, item 4's script staged the status flips and the body renames, and item 7's
+commit carried them. Between the two the tracker write mutex was not held: items 5 and 6 are
+separate calls, and a Python hold ends with its process. A claim's `--commit-claim` in that window
+commits `-- tasks/index.yml`, the whole file, so it carried the close's `done` flips and `archive/`
+body paths while the renames stayed staged. The default branch then named archive bodies its tree
+still held under `open/`, which the validator rejects, and item 7's check that its own commit
+touched the index failed although the flips were on the branch. Measured on a fixture under
+`direct`; under `pr` the primary checkout is on the integration branch, where `--commit-claim`
+refuses before writing. So the commit moved into the script, before it releases the mutex, and a
+claim waits for it.
+
+The commit is built from `HEAD`'s `tasks/index.yml` with the close's flips applied, in a temporary
+git index started from `HEAD`, and not from the file on disk. A claim's Step 4a flip sits
+uncommitted on disk until its own commit, and the disk copy the script rewrites carries it, so a
+commit of the disk copy lands that flip under the close's subject. `--release` never commits, so a
+claim that then stops leaves the default branch reading the task `in_progress` with no lock. The
+temporary index also leaves other paths' staged changes where they are; a staged edit to the
+index file itself is unstaged after the commit, with the disk keeping it. It is a plain `git commit`, so the repository's hooks run and
+see exactly the committed tree: they inherit `GIT_INDEX_FILE`. The validator runs on that tree
+exported, with the real locks beside it, for the same reason: on the disk copy a claim's flip made
+before its lock exists failed the close.
+Item 4's own validator call on the working tree went for the same reason; the BeanRider
+ISSUE-0049 note it carried (bare `python3` finds PyYAML through the script's own bootstrap) still
+holds for the validator calls Step 4a makes.
+
+Item 7's clean check leaves `tasks/index.yml` out for the same reason. Its failure arm says to
+stage what is missing, and with the file in the check a claim's on-disk flip was swept into the
+consolidation commit by that route instead.
+
+Under `pr` the flip left on disk has no writer that can commit it while the close runs: the
+primary checkout is on the integration branch, and `--commit-claim` refuses there. Before this
+build the flip rode into the integration branch under the close's subject and reached the default
+branch through the PR. Now it stays dirty, and Step 6's `git checkout <default branch>` refuses
+over it; the Step 6 gate's `DIRTY` stop and the unattended land's `dirty` park report it. A loud
+stop that a person reconciles replaced a silent wrong commit.
+
+Item 4 was one route by which the close took another writer's edit to the index; it was not the
+only one. 4a-fix item 6, at the start of Step 4d, and Step 3c's Stop filing ran `git add` on the
+whole `tasks/index.yml` for the tasks `/add-task` wrote, and validated the disk copy first. Both
+now commit through `close_index.py --file`, the same build from `HEAD`'s index (below).
+
+A failed commit releases the mutex with the flips and moves written, and a claim's
+`--commit-claim` can then commit the index alone: the flips without the moves. A re-run reads an
+entry whose `HEAD` body is under `archive/` while `HEAD`'s tree still holds the body under
+`open/` or `deferred/`, and commits that move.
+
+`--merge-target` is a flag, not a required argument. Without it the script stages and does not
+commit, as before, so a skill copy older than the script still gets the shape its item 7 expects.
+A skill copy newer than the script passes a flag the old script refuses as "not a task id" before
+writing anything, which stops the close loudly rather than silently.
+
+### The close's filings and plain commits leave another writer's index edit alone
+
+4a-fix item 6 and Step 3c's Stop filing follow `/add-task` Steps 5.1 and 5.2, which write the
+entries and bodies with the editor, and then commit with `close_index.py --file notes|smoke`. The
+script commits `HEAD`'s index plus only the ids it is given, read from the disk copy, with their
+bodies and the `--with` files, under the tracker mutex, through the same temporary-index build as
+item 4. `/add-task` Step 5.3, the validator on the working tree, is left out: a claim's flip made
+before its lock fails it, and its instruction ("fix the data and re-run") pointed the runner at
+another session's entry. The script validates the tree it commits instead. When the disk copy reads
+as exactly `HEAD`'s index plus the filed entries, wherever in the list they were put, the disk text
+is committed as written, so a filing with no other writer about commits what the old `git add` did,
+comments and all; otherwise the commit is a re-dump, as item 4's always is. Position does not count
+because `/add-task` appends and a runner may still group an entry with its phase: when only an append
+matched, that commit dropped the index's comments and left the disk copy differing from it by order
+alone, which item 6 tells the runner is another writer's edit. A filing adds entries and never edits one, so an
+id `HEAD` already holds with other fields is refused, and one it holds unchanged is reported as
+`ALREADY_FILED:`. Its body is still committed when `HEAD` lacks it: an older `--commit-claim`
+committed the whole disk index, so the close's entry could reach `HEAD` under the
+claim's subject without its body (an install can run an older `claim_task.sh` than this script),
+and the script cannot tell that commit from its own. A re-run after its own
+commit finds nothing to add and commits nothing. The entries go in the disk copy's order, and the
+disk text is read without newline translation, so a CRLF index is committed as written.
+`--with` takes paths under `tasks/` only: `/add-task` writes nothing else.
+
+A claim whose older `--commit-claim` failed left its flip staged (its `git add` came before the
+commit and the moved-checkout check); the current one stages nothing, but an older
+`claim_task.sh`, a release committed by hand, and a person's `git add` can still leave one. A plain `git commit` takes everything staged, so item 7's
+consolidation commit and 4a-fix's fix commit chain `git_check.py nothing-staged "tasks/index.yml"`
+after `head-is`, Step 1b's save and rotation commits chain it first, and a staged index stops
+them. They stop rather than unstage: the staged edit is
+another session's, and that session's re-run stages it again. The close's two script commits do
+unstage it as a side effect: item 4 and the `--file` filing set git's index to what they
+committed for `tasks/index.yml`, so a flip staged before either ran is left on disk, unstaged, and
+nothing is lost. The check therefore stops a plain commit only for a flip staged after the
+close's last script commit, or on a close that made none. It names a symlinked index's target
+too, because an older `claim_task.sh` staged the resolved file. A pathspec commit was ruled out for
+item 7 and 4a-fix by measurement: `git commit -- <paths>` takes the listed files' unstaged hunks
+too, which skips the `git diff --cached` read item 7 asks for, and it fails whole on an absent
+optional doc. Step 1b's two commits do name their paths after `--`: their files are fixed and
+present, and each is added in the same call. Step 4b's `close_batch.sh` commit stays a plain one,
+because its resume commits only what is staged; the script stops instead when anything but
+`review_tasks.md` is staged, before its first rewrite and again before its commit, and a run that
+writes nothing (Step 6's lock-release re-run) is not stopped. Its by-hand fallback names
+`review_tasks.md`.
+
+A fix made at close never edits `tasks/index.yml`: 4a-fix item 3 stages each edited file whole,
+so staging the index takes another session's uncommitted edit there, such as a claim's flip, into
+the fix commit. A note that needs an index change is filed through item 6, which commits from
+`HEAD`.
 
 ### Where §6's entries end, and why item 5's check compares everything else
 
@@ -3935,7 +4490,8 @@ check exits 2. Neither consumer's §6 has the shape today; a writer that makes o
 never creates it. An unindented line under an entry is not ambiguous: it ends the run, as a marker
 written straight after the last entry does in the reported case.
 
-**What the check compares, and what it leaves to the prose.** Everything outside the entry run is
+**What the check compares, and what it leaves to the prose.** Each routed doc's entry was written
+(below); everything outside the entry run is
 unchanged; §6 holds the count the Rotation check leaves, with the new entries above the newest old
 ones in order; no line of §6's furniture reached the changelog, which was the durable half of the
 reported loss; no line the changelog had at `HEAD` is gone; and, under `[Unreleased]` and outside
@@ -3946,7 +4502,7 @@ does **not** check that a rotated entry arrived in the changelog. The dedupe may
 and deciding whether an existing bullet is that entry's own takes the reading the prose prescribes.
 
 **Why it runs before item 6.** Item 6 deletes the pending-docs, and a doc is the only other copy of
-the entry it produced. It cannot run before everything: item 4's heredoc has already staged the
+the entry it produced. It cannot run before everything: item 4's script has already committed the
 index flip and reaped the claim artifacts by then, and the first rewording of its lead said nothing
 was staged. A check after the deletion hands its runner a remedy that can destroy the one
 copy left. The first cut of this check sat in item 7, and its round showed exactly that: a
@@ -3966,6 +4522,29 @@ file and passed over a real loss.
 this check was built, carried `### Changed` three times and `### Fixed` twice under `[Unreleased]`.
 Stopping the close on history it did not write would stop every close until a human edits the file.
 So a fork this close created stops it, and one that was already there is reported.
+
+**Why the check is given the routed docs by name.** Until it was, it worked out how many entries to
+expect from the entries it found, so an untouched `PROJECT_STATUS.md` agreed with itself: a write
+that died before it reached the file printed `added 0` and `RESULT: ok`, and item 6 was next to delete
+the untracked doc that held the entry's text. The check needs a figure from outside the files it
+reads. It takes names rather than a count because the count nearest to hand is wrong on real
+closes: a hand-cut docs branch merges and writes no pending-doc, so "N merged branches" is higher
+than the entries owed, and a check fed that number would stop an honest close. The names are the
+ones item 6 passes to `consume`, a name that matches no waiting doc is refused before anything is
+compared, and the count follows from them. A run with no name is refused too, so a call in the
+old form cannot pass.
+
+**Why a close of more than 4 docs is counted in the changelog as well.** The Consolidation clause
+gives §6 one line for the whole close and sends each doc's detail to the changelog, so there the
+bullets are the docs' only other copy, and one §6 line proves nothing about them. Each
+entry that rotated out accounts for one new bullet at most, matched on its text or its task id with
+its date. Two shapes still miscount, and neither occurred in 46 real wide closes: a reworded bullet
+with no task id is taken for a doc's, and an entry whose own bullet the dedupe dropped can claim a
+doc's that repeats its words, which is why the exit arm looks for each doc's bullet before writing. A text match alone, with no cap, was wrong both ways: a consumer's `Complete (feature):`
+lines never matched, so their bullets stood in for docs', and a doc's bullet that held a rotated
+entry's short summary was not counted. A bullet's date cannot decide it: 24 of 47 real wide closes
+date some docs' bullets by the work and not the close. On a close of 4 or fewer the changelog is not
+counted: `summary` is in §6 already, so a missing `bugfix` bullet loses the bullet and not the text.
 
 ### The changelog dedupe's join key, and where a class heading is looked for
 

@@ -156,10 +156,6 @@ KNOWN_OUT_OF_RANGE = {
     # in range by length again, though it still names a pre-Phase-387 line. 3182 left in Phase
     # 406 the same way, with Step 2b's stubs and arm headers, and so did 3233, once the twin's
     # arm moved: its round, lens A.)
-    ("review-close/SKILL.md", 3486): "pre-Phase-387 line; review-close's last heredocs left the file",
-    ("review-close/SKILL.md", 3529): "pre-Phase-387 line; review-close's last heredocs left the file",
-    ("review-close/SKILL.md", 3531): "pre-Phase-387 line; review-close's last heredocs left the file",
-    ("review-close/SKILL.md", 3580): "pre-Phase-387 line; review-close's last heredocs left the file",
     # Phase 421 (`Q-665`) moved Steps 1a-1c's, 2b's and 3c's shell into scripts, and the spliced
     # core ends before these three again (back in range from Phases 403 and 406 to Phase 420).
     # (3154 and 3182 left again in Phase 430: its two stubs and arm headers put the spliced core
@@ -168,7 +164,8 @@ KNOWN_OUT_OF_RANGE = {
     # put the spliced core past it, so it is in range by length again, though it still names a
     # pre-Phase-387 line.)
     # Phase 423 moved CLAUDE.md's Phase log rows for Phases 1-379 to REVIEW_ARCHIVE.md.
-    ("CLAUDE.md", 278): "a Phase 194-era table row; the row is in REVIEW_ARCHIVE.md since Phase 423",
+    # (278 left in Phase 525: its row made CLAUDE.md 278 lines, so the citation is in range by
+    # length again, though it still names a Phase 194-era row.)
     # Phase 504 (`Q-473`) rewrote the zero-total arm's check for a derived set and dropped its
     # history paragraph, so the step file ends before the line Phases 464-465 cited.
     ("review-close/steps/2b-no-conventions.md", 13): "pre-Phase-504 line; the arm is 11 lines",

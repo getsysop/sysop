@@ -119,8 +119,10 @@ def test_a_kept_branch_is_not_offered_for_deletion_and_routes_through_the_hold(c
 
 
 def test_the_route_s_clear_command_clears_the_hold_and_then_routes_to_the_close(closed):
-    """The command the route names runs, and once it has the hold step drops out."""
-    _run(closed, sys.executable, "sysop/scripts/pending_doc_hold.py", "clear", BRANCH)
+    """The command the route names runs, answered as its `ASK:` line offers
+    (`--summary-current`), and once it has the hold step drops out."""
+    _run(closed, sys.executable, "sysop/scripts/pending_doc_hold.py", "clear", BRANCH,
+         "--summary-current")
     got = _survey(closed)
     d = next(d for d in got["discrepancies"] if d["kind"] == KIND)
     assert "pending_doc_hold.py" not in d["suggestion"], d

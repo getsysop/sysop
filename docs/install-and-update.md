@@ -82,26 +82,39 @@ When you've hand-edited a managed script and committed, the next `bash sysop/scr
 ```
 ── preserved managed paths (Phase 24b) ──
 
-  ↻  sysop/scripts/archive_review_tasks.py   (consumer-modified; UPSTREAM CHANGED it too; --accept-upstream to overwrite)
-  ↻  sysop/scripts/hooks/pre-commit   (consumer-modified; upstream unchanged; --accept-upstream to overwrite)
+  ↻  sysop/scripts/archive_review_tasks.py   (consumer-modified; UPSTREAM DIFFERS from its base; --accept-upstream to overwrite)
+  ↻  sysop/scripts/hooks/pre-commit   (consumer-modified hook; Sysop's git-hooks/ CHANGED; merge by hand)
 
   preserved: 2 managed path(s) preserved due to consumer modification.
   Re-run with --accept-upstream <relpath> (repeatable) or --accept-upstream-list <file> to override.
+  Not for a hook: the update refuses --accept-upstream for one.
 
-  ⚠ upstream changed 1 of them since 1652a44512f7. Each kept copy lacks
-    upstream's change, and the skills this update refreshed may rely on it. Read the
-    change, then take it (--accept-upstream, re-applying your edit if it is still
-    needed) or merge it by hand:
+  ⚠ upstream's copy of 1 of them differs from the one your edit was based on.
+    Each kept copy may lack a change this release has, or hold one it lacks (after a
+    move back), and the skills this update refreshed may rely on the difference. Read
+    it, then take upstream's copy (--accept-upstream, re-applying your edit if it is
+    still needed) or merge it by hand:
       git -C /path/to/sysop diff 1652a44512f7 -- core/companion/scripts/archive_review_tasks.py
+    The lock records each kept script (not a hook template) under kept_behind_upstream,
+    and /review-close names it with a KEPT: line when a close begins, until upstream's
+    copy is taken or an update returns to the copy your edit was based on.
+
+  ⚠ Sysop's git hooks differ between your last install and this update, and 1 hook(s)
+    you edited are kept.
+    A populated hook descends from core/companion/git-hooks/, its examples/ included,
+    which the installer does not copy. Read the difference and merge by hand what your
+    hook should have (after --ref to an older release, it shows what that release lacks):
+      git -C /path/to/sysop diff 1652a44512f7 -- core/companion/git-hooks
+    Once this update is committed, the next one compares with this release.
 ```
 
-The preserved files are NOT touched by the overwrite; the rest of the pipeline runs as normal. A file marked `upstream unchanged` needs no decision: keeping it loses nothing. A file marked `UPSTREAM CHANGED it too` is one where your copy now lacks upstream's change, and the skills the same update refreshed may call what it lacks. A modified copy that is already byte-identical to the new one is not kept: it reads `✓ matches upstream:` and is not listed. Two-pass workflow when you want some of them updated:
+The preserved files are NOT touched by the overwrite; the rest of the pipeline runs as normal. A file marked `upstream unchanged from its base` needs no decision: keeping it loses nothing. A file marked `UPSTREAM DIFFERS from its base` is one where upstream's copy is not the one your edit was based on. Usually your copy lacks upstream's change, and the skills the same update refreshed may call what it lacks; after an update back to an older release (`--ref`), it may instead hold a change that release lacks. For a script, the base is the old install's copy at the update that first records it, kept in the lock, so an update back to it or an upstream revert to it clears the mark. A hook is read differently: see *Hook templates* below. A modified copy that is already byte-identical to the new one is not kept: it reads `✓ matches upstream:` and is not listed. Two-pass workflow when you want some of them updated:
 
 ```bash
 # 1. First run: see what's preserved.
 bash sysop/scripts/sysop-update.sh
 
-# 2. For each file marked UPSTREAM CHANGED, run the `git -C … diff` line the
+# 2. For each file marked UPSTREAM DIFFERS, run the `git -C … diff` line the
 #    summary printed (under --ref it names your clone and the pinned commit),
 #    and read your side with:
 #    git log --oneline -p -- sysop/scripts/<file>
@@ -110,15 +123,19 @@ bash sysop/scripts/sysop-update.sh
 bash sysop/scripts/sysop-update.sh --accept-upstream sysop/scripts/archive_review_tasks.py
 # or
 echo "sysop/scripts/archive_review_tasks.py" > /tmp/accept.txt
-echo "sysop/scripts/hooks/pre-merge-commit" >> /tmp/accept.txt
+echo "sysop/scripts/review_pins.py" >> /tmp/accept.txt
 bash sysop/scripts/sysop-update.sh --accept-upstream-list /tmp/accept.txt
 ```
 
-The list-file form ignores `#`-comments and blank lines; stale entries (paths that were not actually consumer-modified) surface as a `note: accept-upstream: <relpath> not in preserved set; ignored` line after the pipeline so they don't accumulate silently.
+The list-file form ignores `#`-comments and blank lines; stale entries (paths the update did not keep for your edits) surface as a `note: accept-upstream: <relpath> not in preserved set; ignored` line (one naming a script the update kept because it does not install it says there is no copy to take) after the pipeline so they don't accumulate silently.
 
-**Fail-closed posture.** If the shadow worktree can't be reconstructed (Sysop source missing the OLD commit, pre-bash-installer anchor, etc.), `--update` in non-`--force` mode aborts, rather than overwrite your customizations, when a managed path has uncommitted changes. The error names the three escape hatches: fetching the lock's commit by SHA (`git fetch origin <sha>`; most common — the commit may simply be missing locally, and a plain `git fetch` cannot restore a force-pushed one), `--accept-upstream <path>` (take upstream per file), or `--force` (skip preservation entirely). With a clean tree it proceeds instead, prints `⚠  ancestor unreachable — committed-edit detection skipped`, and overwrites any *committed* edit to an in-scope script or hook — recover those from git history. See WORKFLOW.md § 8.2c for the full contract.
+**A script the update does not install stays yours.** When an update does not install a `sysop/scripts/` file the last one did (an update back to an older release with `--ref`, or a release that dropped the script) and you edited it, it is not removed. The update prints `⚠ keep: <path> (consumer-modified since <commit>, and this update does not install it, so it is yours and no longer managed; git rm it if you do not want it)`, lists it under *kept as yours, no longer managed*, and leaves it out of the lock. An unedited copy is removed as before. In the same way, a `sysop/scripts/` file your last install did not list (a copy kept like that, or your own file at a name Sysop later ships) is not overwritten when it differs from the update's copy: it is kept with a `⚠ keep:` line, the lock lists a kept script (not a hook) under `kept_behind_upstream` so `/review-close` names it with a `KEPT:` line when a close begins, and `--accept-upstream <path>` takes Sysop's copy instead (for a hook, a symlink or anything not a regular file, move yours aside and re-run). `--force` removes and overwrites as it always has, and a full → loop downgrade removes the lifecycle scripts, edited or not.
+
+**Fail-closed posture.** If the shadow worktree can't be reconstructed (Sysop source missing the OLD commit, pre-bash-installer anchor, etc.), `--update` in non-`--force` mode stops before it overwrites anything when a managed path has uncommitted changes. Its pre-update snapshot has already committed those changes, so the stop holds for one run. The error names the three escape hatches: fetching the lock's commit by SHA (`git fetch origin <sha>`; most common — the commit may simply be missing locally, and a plain `git fetch` cannot restore a force-pushed one), `--force` (skip preservation entirely), or re-running as is: the tree is now clean, so the clean-tree path below applies, and your edits stay in the snapshot commit the error names. `--accept-upstream` changes nothing at this check. With a clean tree it proceeds instead, prints `⚠  ancestor unreachable — committed-edit detection skipped`, and overwrites any *committed* edit to an in-scope script or hook — recover those from git history. See WORKFLOW.md § 8.2c for the full contract.
 
 **Hook templates.** `sysop/scripts/hooks/pre-commit` and `sysop/scripts/hooks/pre-merge-commit` are in scope, so consumer-customized hook *bodies* survive `--update` automatically — closing the gap Phase 15 left open (Phase 15 protected `.git/hooks/<base>` armed copies but the upstream pipeline still overwrote the `sysop/scripts/hooks/<base>` templates). Re-arming after reconciling remains a Phase 15 contract: `bash sysop/scripts/install_hooks.sh` after the update.
+
+An edited hook is yours, and `--update` never offers Sysop's copy of it: `--accept-upstream` naming a hook (either spelling, or in a list file) stops the run before it changes anything, because the copy it would take is the skeleton, and a populated hook descends from `core/companion/git-hooks/examples/`, which the installer does not copy. Instead, a kept hook is read against the whole of `core/companion/git-hooks/`, examples included: when that directory differs between your last committed install and this update, the hook's row reads `Sysop's git-hooks/ CHANGED; merge by hand` and the summary prints the `git diff` to read, under `--ref` naming your clone and the pinned commit (after a move back to an older release, the diff shows what that release lacks). Running `--update` again before you commit shows the same diff. Nothing about a hook is stored in the lock, so once an update is committed the next one compares with that release: merge the change then, or find it again with the same `git diff` from the older commit.
 
 ### Plugin path: how updates work
 
@@ -128,10 +145,10 @@ Recommended setup for consumers who want both paths:
 
 1. **Turn on auto-update for the Sysop marketplace.** Third-party marketplaces have auto-update **off** by default in Claude Code. We recommend enabling it for Sysop: toggle via `/plugin` → Marketplaces tab → Sysop → Auto-update, or set `"autoUpdate": true` for Sysop under `extraKnownMarketplaces` in `~/.claude/settings.json`. With auto-update on, Claude Code refreshes the marketplace and pulls the latest commit of every installed Sysop plugin at the start of each session — no other action needed for slash-command updates.
 2. **There is no `/plugin update` command.** Updates apply at session start when auto-update is on. To force a check mid-session: `/plugin marketplace update Sysop` refreshes the marketplace's plugin list (catches new packs appearing upstream — e.g., `sysop-flutter` once that pack is populated); follow with `/plugin install <plugin>@sysop` per already-installed plugin to pull the latest commit.
-3. **Pinning the plugin path.** Every Sysop `plugin.json` deliberately omits the `version` field, so Claude Code tracks each commit (auto-update on every commit). This is a conscious choice: adding a `version` would *freeze* plugin updates until a manual bump, and Claude Code offers no consumer-side version pin (`install sysop@x.y.z` isn't a thing), so a version field would cost frequent updates without buying a pin. To hold the plugin path at a known state, turn off auto-update for the Sysop marketplace (above) and update deliberately. For a **hard pin to a reviewed rev**, use the bash path — `bash install.sh <target> --ref <tag-or-commit>` (or `bash sysop/scripts/sysop-update.sh --ref <tag-or-commit>`) installs from that rev instead of HEAD; any rev resolves, so a commit SHA works when no usable release tag is published. See [SECURITY.md](../SECURITY.md) § "How updates reach you — and how to pin".
+3. **Pinning the plugin path.** Every Sysop `plugin.json` deliberately omits the `version` field, so Claude Code tracks each commit (auto-update on every commit). This is a conscious choice: adding a `version` would *freeze* plugin updates until a manual bump, and Claude Code offers no consumer-side version pin (`install sysop@x.y.z` isn't a thing), so a version field would cost frequent updates without buying a pin. To hold the plugin path at a known state, turn off auto-update for the Sysop marketplace (above) and update deliberately. For a **hard pin to a reviewed rev**, use the bash path — `bash install.sh <target> --ref <tag-or-commit>` (or `bash sysop/scripts/sysop-update.sh --ref <tag-or-commit>`) installs from that rev instead of HEAD; any rev resolves, so a commit SHA works when no usable release tag is published. With the plugin installed too, turn its auto-update off while the bash path is pinned: `/review-close` stops at its first command whenever the plugin's skills and the installed `sysop/scripts/` come from different commits. See [SECURITY.md](../SECURITY.md) § "How updates reach you — and how to pin".
 4. **Reset / recovery.** Installed plugins live at `~/.claude/plugins/cache/`. To force a clean re-pull: `/plugin uninstall <plugin>@sysop` then `/plugin install <plugin>@sysop`.
 
-**Reconciling plugin + bash-installer updates.** When upstream Sysop ships a change, both sides typically move in the same commit: a skill body edit (plugin path) often comes with a matching convention-map or checks.yml change (bash-installer path). The two paths update independently — plugin auto-updates at the next session start; bash-installer changes require an explicit `bash install.sh <target> --update`. Run `--update` whenever you notice a Sysop plugin auto-updated to a new commit; the `--update` snapshot diff + post-overwrite delta table (WORKFLOW.md § 8.2b) show what changed in your project tree.
+**Reconciling plugin + bash-installer updates.** When upstream Sysop ships a change, both sides typically move in the same commit: a skill body edit (plugin path) often comes with a matching convention-map or checks.yml change (bash-installer path). The two paths update independently — plugin auto-updates at the next session start; bash-installer changes require an explicit `bash install.sh <target> --update`. Run `--update` whenever a Sysop plugin auto-updated to a new commit: `/review-close`'s first command compares a stamp of the scripts its skill shipped with against the installed `sysop/scripts/`, and stops the close until they match. The same stop meets a bash install pinned with `--ref` while the plugin auto-updates: the plugin has no pin, so when you pin the bash path, turn the plugin's auto-update off as well and move both deliberately (step 3). The `--update` snapshot diff + post-overwrite delta table (WORKFLOW.md § 8.2b) show what changed in your project tree.
 
 ## Codex
 
@@ -271,6 +288,12 @@ customization paths renamed to plain data), selecting per-role models from
 Before merging or pushing, the agent shows the reviewed branches and SHAs and
 waits for explicit approval (`approve-agy` / `require-agy`).
 
+**What the reviewer profile does not switch off.** Antigravity's `search_web`
+tool ran when asked under the reviewer's read-only profile and in a claim's
+`invoke_subagent` (measured live on `agy` 1.6.0), and the permission grants
+agy documents name no category that covers it. A reviewer or claim agent that
+text in a diff or task steers could put what it has read into a search query.
+
 **What the preview has been run on.** It has not yet run end to end on the
 released code. Its one complete run, attended, on a throwaway project with a
 single task, used an earlier build whose close reviewer has since been rebuilt,
@@ -350,11 +373,13 @@ bash sysop/scripts/claim_task.sh --release <TASK-ID>
 #                     worktree aborts the release with everything left intact)
 ```
 
-It reads the branch and worktree from the lock, so you supply only the task ID. It removes the worktree (never the main worktree), flips the task's `status:` back to `open`, deletes the lock, runs `validate_tasks.py`, and prints — but does not run — the commit:
+It reads the branch and worktree from the lock, so you supply only the task ID. It removes the worktree (never the main worktree), flips the task's `status:` back to `open`, deletes the lock, runs `validate_tasks.py`, and prints — but does not run — the command that commits the release:
 
 ```bash
-git add tasks/index.yml && git commit -m "chore: release <TASK-ID>"
+bash sysop/scripts/claim_task.sh --commit-release <TASK-ID>
 ```
+
+It commits the committed index with only that task set back to `open`, so another session's uncommitted edit to `tasks/index.yml` stays out of the release commit.
 
 The status flip goes through a PyYAML round-trip, never a hand-edit, so the queue stays validator-clean. It resolves an interpreter that can read your queue before it gives up — the project venv first (`.venv/bin/python3`, then `venv/bin/python3`, anchored on the **main** checkout so a run from a worktree or a subdirectory still finds it), then whatever `python3` is on PATH — so you do not need to activate anything, and a PEP-668 host where PyYAML can only live in a venv is a normal host rather than a broken one. Only when *nothing* available can `import yaml` does `--release` stop **before touching anything** and print the manual reversal — the same steps by hand:
 
@@ -368,7 +393,8 @@ python3 sysop/scripts/validate_tasks.py    # confirm the queue is consistent. Ex
                                            # state that printed this recipe. Fix it first:
                                            #   python3 -m venv .venv && .venv/bin/pip install pyyaml
                                            # then re-run this line; the script finds that venv itself.
-git commit -am "chore: release <TASK-ID>"
+git diff -- tasks/index.yml               # should show only that task's status line
+git commit -m "chore: release <TASK-ID>" -- tasks/index.yml
 ```
 
 Hand-editing `status:` is normally off-limits (`tasks/README.md` rule 2) precisely because it can desync the lock — but doing it in the *same pass* as the lock removal (exactly what `--release` automates) is the sanctioned reversal, and `validate_tasks.py` confirms nothing is left dangling.
@@ -393,7 +419,7 @@ It removes the worktree, reverts the batch header, its `[/]` boxes and the stati
 Sysop's whole payload is the set you committed as `chore: install Sysop` — the `sysop/` vendor dir (scripts, docs, the friction log), plus the `.claude/` merge, the two `.agents/skills/` links and the Antigravity `AGENTS.md` bridge and `.agents/skills.json` entry if you turned them on, `tasks/`, and the `CLAUDE.md` / `.gitignore` appends (the exact per-file managed-path list is recorded in `.claude/sysop.lock`'s `managed_paths`; see WORKFLOW.md § 8.2b). Because it is all tracked:
 
 - **Revert the install commit** if nothing has touched the payload since — e.g. a fresh install you're immediately undoing: `git revert <install-commit>`. Once you've actually *used* Sysop, later cycles have committed to `tasks/index.yml`, so a revert conflicts there — fall back to deleting the paths instead.
-- **Delete the managed paths.** Everything Sysop owns lives under `sysop/`, so removing it is `git rm -r sysop`, then commit — nothing of yours is mingled in there to pick apart (Phase 128; the pre-namespace flat `scripts/` layout is why older docs warned about selective removal). Sysop also *merges* into any existing `.claude/`, so revert that merge using `managed_paths` in `.claude/sysop.lock` as the source of truth rather than deleting `.claude/` wholesale. `tasks/` stays — it holds both Sysop's scaffold (`schema.md`, `README.md`) and your own planning content (`vision.md`, `decisions.md`, the queue); keep or prune it as you like.
+- **Delete the managed paths.** Everything Sysop owns lives under `sysop/`, so removing it is `git rm -r sysop`, then commit — nothing of yours is mingled in there to pick apart, except a script an update kept as yours (its *kept as yours, no longer managed* block named it) (Phase 128; the pre-namespace flat `scripts/` layout is why older docs warned about selective removal). Sysop also *merges* into any existing `.claude/`, so revert that merge using `managed_paths` in `.claude/sysop.lock` as the source of truth rather than deleting `.claude/` wholesale. `tasks/` stays — it holds both Sysop's scaffold (`schema.md`, `README.md`) and your own planning content (`vision.md`, `decisions.md`, the queue); keep or prune it as you like.
 - **Remove the two Codex links** (if you have them — see [§ Codex](#codex)). Check each one is still Sysop's before deleting, because a link you repointed is your data, not ours:
 
   ```bash
@@ -410,7 +436,7 @@ Sysop's whole payload is the set you committed as `chore: install Sysop` — the
   Delete the *links*, never `.agents/` or `.agents/skills/` recursively — those directories may hold your own entries. Avoid a trailing slash on the link itself (`rm -rf .agents/skills/codebase-review/`): on macOS that deletes the real skill through the link, while GNU `rm` refuses. If removing the links leaves the parents empty, leaving the empty dirs behind is fine; they may not be ours to delete. If you added the manual `AGENTS.md` block instead, remove that block too.
 - **Remove the Antigravity setup** (if you have it — see [§ Antigravity](#antigravity)): run `bash sysop/scripts/sysop-update.sh --no-antigravity` before deleting `sysop/`. It removes the `AGENTS.md` bridge only while it is still Sysop's two lines, and acts on `.agents/skills.json` only as far as the lock's `antigravity_manifest` says Sysop added to it: a file Sysop created and still holding just its entry is deleted, and otherwise Sysop's entry is stripped; with no recorded owner the file is left alone. By hand: delete `AGENTS.md` only if it is exactly `<!-- sysop:managed:agents-md -->` then `@[CLAUDE.md](CLAUDE.md)`, and remove the `{"path": ".claude/skills", "exclude": ["_shared"]}` entry from `.agents/skills.json` only if the lock records `antigravity_manifest` — otherwise that entry is yours — and remove the `"sysop-lifecycle"` entry from `.agents/hooks.json` (deleting the file if the lock records `agy_hooks: "created"` and nothing else is in it), or its hooks will call `sysop/scripts/agy_hooks.py` after `sysop/` is gone.
 - **Disarm the git hooks** — the one untracked, unrecoverable surface. `install.sh` copies Sysop's two hooks into `.git/hooks/` (which git never tracks): `rm -f .git/hooks/pre-commit .git/hooks/pre-merge-commit`. Remove only hooks Sysop armed — if you had your own, `install_hooks.sh` backed them up alongside as `*.bak.<timestamp>`.
-- **Delete the recorded PR heads** (`§ Merge policy: pr` only). Each `/review-close` records its merged PR's head as a local ref under `refs/sysop/merged-pr-heads/`, so the next close and `/sitrep` can tell the claim flips that close landed from a branch's own work. If one of those PRs' squash is reverted on `main`, delete that PR's ref (`git update-ref -d refs/sysop/merged-pr-heads/<N>`), because a recorded head reads as landed until it is removed. Refs are never tracked or pushed, so no revert reaches them: `git for-each-ref --format='%(refname)' refs/sysop/ | xargs -n 1 git update-ref -d`.
+- **Delete the recorded PR heads** (`§ Merge policy: pr` only). Each `/review-close` records its merged PR's head as a local ref under `refs/sysop/merged-pr-heads/`, so the next close and `/sitrep` can tell the claim flips that close landed from a branch's own work. If one of those PRs' squash is reverted on `main`, delete that PR's ref (`git update-ref -d refs/sysop/merged-pr-heads/<N>`), because a recorded head reads as landed until it is removed. `/review-close` checks the heads a local branch shares commits with before it starts, stops on one whose PR was undone, and prints that command; it cannot judge a PR that only added lines to existing files, removed only blank lines, created only empty files, changed only modes, or changed only `tasks/` and `sysop/`, nor see a revert later edited within three lines of the PR's change, and `/sitrep` warns about both kinds. Refs are never tracked or pushed, so no revert reaches them: `git for-each-ref --format='%(refname)' refs/sysop/ | xargs -n 1 git update-ref -d`.
 - **Plugin users:** also `/plugin uninstall <plugin>@sysop` per installed Sysop plugin.
 
 Outside the repo, the only traces are the optional `SYSOP_SRC` line in your shell rc and the Claude Code plugin cache — remove those if you added them.

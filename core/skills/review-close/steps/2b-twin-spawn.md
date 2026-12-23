@@ -1,7 +1,7 @@
    - **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
       ```bash
-      python3 sysop/scripts/close_arms.py loaded "<close-id>" 2b-twin-spawn a9946505da49e0ae "<skill directory>"
+      python3 sysop/scripts/close_arms.py loaded "<close-id>" 2b-twin-spawn 36f791d1ddbba726 "<skill directory>"
       ```
 
       It prints `LOADED: 2b-twin-spawn`. **Exit 2**: stop and show its stderr.
@@ -17,4 +17,4 @@
 
    Everything else is carried verbatim, and the two that matter most are the do-not-mutate rule and the do-not-create-files rule: this agent has the same tools and the same measured failure modes as step 3's.
 
-   **It carries the same `VERDICT: BLOCKED` authority, and that is an escalation stated rather than slipped in.** A security lens can now stop a close. The alternative — advisory only — was considered and refused: a gate that reports a routed security violation and merges anyway is the state this entry was filed about, one report louder. Step 4 already treats *any* `BLOCKED` as a stop, so no new disposition is needed; what is new is which agents can raise one.
+   **It carries the same `VERDICT: BLOCKED` authority, and that is an escalation stated rather than slipped in.** A security lens can now stop a close. The alternative — advisory only — was considered and refused: a gate that reports a routed security violation and merges anyway is the state this entry was filed about, one report louder. Step 4 already settles *any* `BLOCKED` the same way, so no new disposition is needed; what is new is which agents can raise one.

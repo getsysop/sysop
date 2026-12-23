@@ -1391,6 +1391,9 @@ class TestFlipPredicateRefusalArms:
     def test_an_untracked_tracker_refuses_the_resume(self, tmp_path):
         repo = _repo(tmp_path / "repo", tasks=None)
         _git(repo, "rm", "-q", "--cached", "README.md")
+        # Committed, not left staged: since Phase 526 (`Q-804`) a staged change besides
+        # review_tasks.md stops the close before it reads anything, which is not this arm.
+        _git(repo, "commit", "-qm", "untrack the readme")
         (repo / "review_tasks.md").write_text(
             BASE_TASKS.replace("`Pending`", "`Merged`", 1)
         )

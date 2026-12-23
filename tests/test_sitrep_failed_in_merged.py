@@ -131,7 +131,7 @@ def test_run_survey_reports_every_failed_task_of_every_merged_batch(tmp_path, mo
     monkeypatch.setattr(ss, "_git", lambda *a, **k: "abc1234")
     monkeypatch.setattr(ss, "resolve_default_branch", lambda root: "main")
     monkeypatch.setattr(ss, "_read_worktrees", lambda root: [])
-    monkeypatch.setattr(ss, "_read_index", lambda root, unreadable=None: {})
+    monkeypatch.setattr(ss, "_read_index", lambda root, unreadable=None, phases=None: {})
     monkeypatch.setattr(ss, "_read_locks", lambda root, unreadable=None: [])
     monkeypatch.setattr(ss, "_find_discrepancies", lambda *a, **k: [])
     survey = ss.run_survey()
@@ -198,6 +198,7 @@ def _survey(failed, open_ids=()):
         timestamp=datetime.now(timezone.utc), main_root=Path("/x"), head_short="abc",
         tasks=[], review_batches=[], discrepancies=[], stale_days=7,
         open_roadmap_ids=list(open_ids), failed_in_merged_batches=failed,
+        frontier=ss.Frontier(has_focus=True, focus=1, ready=list(open_ids)),
     )
 
 

@@ -259,7 +259,7 @@ _validate_merge_target() {
     echo "   whole point of the flag, and 'HEAD' hands the question back to where" >&2
     echo "   you happen to be standing. Write the branch name Step 4-pre recorded" >&2
     echo "   (the integration branch under \`pr\`, the approved branch under PR-reuse," >&2
-    echo "   the default branch under \`direct\`); \`git rev-parse --abbrev-ref HEAD\` prints it." >&2
+    echo "   the default branch under \`direct\`); \`git branch --show-current\` prints it." >&2
     return 1
   fi
   return 0
@@ -417,7 +417,9 @@ if [[ -z "$MERGE_TARGET_REF" ]]; then
     exit 1
   fi
   if [[ "$MERGE_POLICY" == "direct" ]]; then
-    MERGE_TARGET_REF="$DEFAULT_BRANCH"
+    # Qualified: a bare name resolves a same-named tag first, so `_ref_id` read no
+    # branch and the target arm never ran (`Q-703`).
+    MERGE_TARGET_REF="refs/heads/${DEFAULT_BRANCH}"
     MERGE_TARGET_SOURCE="policy:direct"
   else
     MERGE_TARGET_SOURCE="unresolved:pr"
@@ -720,24 +722,36 @@ rebuild_index() {
 
 # ── Helper: resolve the canonical sysop/runtime/locks/ ────────
 # Locks live under the MAIN repo (Phase 32). `git rev-parse --git-common-dir`
-# returns the `.git` DIRECTORY — the repo root is its dirname — and answers
-# with the relative `.git` from a main checkout, which needs absolutising.
-# Deliberate duplicate of the resolution in batch_work.sh / claim_task.sh /
-# next_task.py / validate_tasks.py / scope_overlap.py (and, since Phase 368,
-# the tracker-mutex twin, now in _tracker_lock.py), each of which names the others: these files are delivered independently, so a sourced helper missing
-# from a partial install would be a worse failure than the duplication.
+# returns the `.git` DIRECTORY — the repo root is its dirname. An absolute
+# answer is already physical; a relative one is resolved with logical `pwd`,
+# which keeps a `.git` that is itself a symlink in the checkout, and printed in
+# `--show-toplevel`'s physical spelling when that is the same directory.
+# batch_work.sh's copy carries the measurements.
+# A copy, not shared: batch_work.sh (`resolve_main_root`), claim_task.sh
+# (`resolve_primary_root`), and the Python resolvers (next_task.py,
+# validate_tasks.py, scope_overlap.py, _tracker_lock.py and others) resolve the
+# same root, and `grep -rn -e '--git-common-dir' sysop/scripts/` finds them.
 resolve_main_root() {
-  local common_dir
+  local common_dir root top
   common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || return 1
   [[ -n "$common_dir" ]] || return 1
   if [[ "$common_dir" = /* ]]; then
     dirname "$common_dir"
+    return 0
+  fi
+  # `CDPATH= cd`: git answers with the RELATIVE `.git` from a primary checkout,
+  # and `cd .git` consults `CDPATH`. The sixth and last member of the class
+  # Phase 264 swept — the lock directory this resolves would otherwise be a
+  # decoy under an exported `CDPATH`, and the doubled echo would corrupt it.
+  root="$(dirname "$(CDPATH= cd "$common_dir" && pwd)")"
+  # Plain `pwd`, not `pwd -P`: where `.git` is itself a symlink, `pwd -P` follows
+  # it out of the checkout. Then git's spelling of the same directory, when it
+  # has one: `-ef`, because with `core.worktree` or `GIT_WORK_TREE` set the work
+  # tree is another directory, and the root here stays where it always was.
+  if top="$(git rev-parse --show-toplevel 2>/dev/null)" && [[ -n "$top" && "$top" -ef "$root" ]]; then
+    printf '%s\n' "$top"
   else
-    # `CDPATH= cd`: git answers with the RELATIVE `.git` from a primary checkout,
-    # and `cd .git` consults `CDPATH`. The sixth and last member of the class
-    # Phase 264 swept — the lock directory this resolves would otherwise be a
-    # decoy under an exported `CDPATH`, and the doubled echo would corrupt it.
-    dirname "$(CDPATH= cd "$common_dir" && pwd)"
+    printf '%s\n' "$root"
   fi
 }
 
@@ -756,8 +770,9 @@ resolve_locks_dir() {
 #
 # `-ef` (same device+inode), NOT `==`. `pwd -P` resolves symlinks but NOT CASE:
 # `here` comes from `git rev-parse --show-toplevel` (the ON-DISK spelling) while
-# `main_root` is derived by cd-ing into the path the caller entered (the ENTERED
-# spelling). On a case-insensitive filesystem — every default macOS install —
+# `main_root` was derived by cd-ing into the path the caller entered (the ENTERED
+# spelling; `resolve_main_root` prints the on-disk one now, but a linked worktree's
+# answer is the path git recorded, so `-ef` stays). On a case-insensitive filesystem — every default macOS install —
 # `cd ~/projects/repo` and `cd ~/Projects/repo` reach the same directory and
 # compare UNEQUAL as strings. The batch-lock sweep below is gated on this, so it
 # silently did not run, and the remedy the script itself prints ("released by
@@ -768,7 +783,9 @@ close_landed_on_main() {
   main_root="$(cd "$main_root" && pwd -P 2>/dev/null)" || return 1
   here="$(cd "$REPO_ROOT" && pwd -P 2>/dev/null)" || return 1
   [[ "$here" -ef "$main_root" ]] || return 1
-  branch="$(git symbolic-ref --short HEAD 2>/dev/null)" || return 1
+  # `branch --show-current`: `symbolic-ref --short` prints `heads/<name>` when a
+  # tag shares the name, which withheld the sweep (`Q-703`). Detached prints "".
+  branch="$(git branch --show-current 2>/dev/null)" || return 1
   [[ -n "$DEFAULT_BRANCH" && "$branch" == "$DEFAULT_BRANCH" ]]
 }
 
@@ -947,6 +964,41 @@ if ! $DRY_RUN && [[ -L "$TASKS_FILE" ]]; then
   echo "   replace the link with a regular file. Keep review_tasks.md as a regular file at" >&2
   echo "   the repository root (git mv the real file there, in place of the link), commit, then re-run." >&2
   exit 1
+fi
+
+# ── Another writer's staged change (`Q-804`) ─────────────────
+# The close-batch commit below is a plain `git commit`, so it takes everything staged in
+# the checkout, under a subject that claims only the batch close. In a shared primary
+# checkout what is staged beside review_tasks.md is another writer's: a person's work, or a
+# claim's tasks/index.yml flip left staged by an older `claim_task.sh --commit-claim` that
+# failed (the current one stages nothing). It is not this close's to commit or to unstage, so
+# the close stops and names it: before its first rewrite of review_tasks.md, and again just
+# before the commit, for a change staged mid-run. Not before a run that writes nothing: Step
+# 6's re-run over an already-merged batch only releases its lock and commits nothing.
+# Returns 1 (after printing why) when anything but review_tasks.md is staged.
+refuse_foreign_staged() {  # $1 = what was and was not written
+  local staged rc=0
+  staged=$(git -C "$REPO_ROOT" diff --cached --name-only -- . ':(exclude)review_tasks.md') || rc=$?
+  if [[ $rc -ne 0 ]]; then
+    echo "❌ git diff --cached failed (exit ${rc}), so this close cannot tell what its commit would take." >&2
+    echo "   $1" >&2
+    return 1
+  fi
+  [[ -z "$staged" ]] && return 0
+  echo "❌ Staged changes besides review_tasks.md are in git's index:" >&2
+  printf '%s\n' "$staged" | sed 's/^/     /' >&2
+  echo "   The close-batch commit is a plain 'git commit', so it would take them under" >&2
+  echo "   'docs: close Batch'. They are another writer's (a person's work, or a claim's" >&2
+  echo "   tasks/index.yml flip): not this close's to commit or to unstage." >&2
+  echo "   Stop and report them; 'git diff --cached' shows them." >&2
+  echo "   $1" >&2
+  return 1
+}
+FOREIGN_CHECKED=false
+# A printed re-run carries the merge target this run was given, as the step's command does.
+RERUN_TARGET=""
+if [[ "$MERGE_TARGET_SOURCE" == operand ]]; then
+  RERUN_TARGET="--merge-target ${MERGE_TARGET_REF} "
 fi
 
 CLOSED=()
@@ -1139,7 +1191,7 @@ for BATCH_NUM in "${BATCH_NUMS[@]}"; do
       echo "      ⚠️  Could not compare this batch against HEAD, so an interrupted-close"
       echo "          resume cannot be offered. If review_tasks.md has uncommitted edits,"
       echo "          commit them by hand after checking what is in the file:"
-      echo "            git add review_tasks.md && git commit -m 'docs: close Batch ${BATCH_NUM}'"
+      echo "            git add review_tasks.md && git commit -m 'docs: close Batch ${BATCH_NUM}' -- review_tasks.md"
       SKIPPED+=("${BATCH_NUM}:already-merged")
     elif [[ $FLIP_STATE -eq 0 ]]; then
       if $DRY_RUN; then
@@ -1299,10 +1351,17 @@ for BATCH_NUM in "${BATCH_NUMS[@]}"; do
       git rev-parse --symbolic-full-name "$1" 2>/dev/null | grep . || printf '%s' "$1"
     }
     _merged_into_target() {
-      local branch_sha target_id branch_id
+      local branch_sha target_id branch_id target="$MERGE_TARGET_REF"
+      # A target naming a local branch is read as that branch: bare, a same-named tag
+      # wins, `_ref_id` prints no branch and this arm is skipped (`Q-703`; Step 6
+      # passes `--merge-target "<default branch>"`).
+      if [[ -n "$target" && "$target" != refs/* ]] \
+         && git show-ref --verify --quiet "refs/heads/${target}" 2>/dev/null; then
+        target="refs/heads/${target}"
+      fi
       branch_sha="$(git rev-parse --verify --quiet "$1^{commit}" 2>/dev/null)" || branch_sha=""
-      if [[ -n "$branch_sha" && -n "$MERGE_TARGET_REF" ]]; then
-        target_id="$(_ref_id "$MERGE_TARGET_REF")"
+      if [[ -n "$branch_sha" && -n "$target" ]]; then
+        target_id="$(_ref_id "$target")"
         branch_id="$(_ref_id "$1")"
         # The target must be a LOCAL BRANCH, and that is not tidiness — it is what
         # makes the ref-name identity test above mean anything. Round finding
@@ -1320,7 +1379,7 @@ for BATCH_NUM in "${BATCH_NUMS[@]}"; do
         # it fails CLOSED — an unrecognised target shape simply falls through to
         # the default-branch arm.
         if [[ "$target_id" == refs/heads/* && "$target_id" != "$branch_id" ]] \
-           && git merge-base --is-ancestor "$1" "$MERGE_TARGET_REF" 2>/dev/null; then
+           && git merge-base --is-ancestor "$1" "$target" 2>/dev/null; then
           return 0
         fi
       fi
@@ -1329,7 +1388,7 @@ for BATCH_NUM in "${BATCH_NUMS[@]}"; do
       # above is the whole verification, and probing a branch named "" would
       # be `--is-ancestor X ""` — an error git reports as "not merged".
       if [[ -n "$DEFAULT_BRANCH" ]] \
-         && git merge-base --is-ancestor "$1" "$DEFAULT_BRANCH" 2>/dev/null; then
+         && git merge-base --is-ancestor "$1" "refs/heads/${DEFAULT_BRANCH}" 2>/dev/null; then
         return 0
       fi
       return 1
@@ -1456,6 +1515,13 @@ for BATCH_NUM in "${BATCH_NUMS[@]}"; do
     TOTAL_TASKS_CLOSED=$((TOTAL_TASKS_CLOSED + TASKS_IN_BATCH))
     CLOSED+=("$BATCH_NUM")
     continue
+  fi
+
+  # The first rewrite of this run stops on another writer's staged change, before anything
+  # is written (see refuse_foreign_staged).
+  if ! $FOREIGN_CHECKED; then
+    refuse_foreign_staged "Nothing was written: no status flip, no commit, no lock released. Re-run once they are committed or unstaged by their owner." || exit 1
+    FOREIGN_CHECKED=true
   fi
 
   # Atomic rewrite: apply all sed mutations to a single tempfile, then mv into
@@ -1611,13 +1677,16 @@ if ! $DRY_RUN && [[ ${#COMMIT_SET[@]} -gt 0 ]]; then
       echo "   without taking the working-tree copy — which would sweep any unrelated" >&2
       echo "   edit into a close commit. Refusing." >&2
       echo "   Commit by hand once you have checked what is in the file:" >&2
-      echo "     git add review_tasks.md && git commit -m \"docs: close Batch ${BATCH_LIST}\"" >&2
+      echo "     git add review_tasks.md && git commit -m \"docs: close Batch ${BATCH_LIST}\" -- review_tasks.md" >&2
       exit 1
     fi
     echo "   ℹ️  Committing the staged flip; the working tree is not re-staged."
   else
     git -C "$REPO_ROOT" add -- review_tasks.md
   fi
+  # `Q-804`: again here, after this close's own staging, for a change staged mid-run. The
+  # flip stays staged, so the re-run below resumes the commit once the other change is gone.
+  refuse_foreign_staged "Nothing was committed; review_tasks.md holds this close's flip, staged. Once they are committed or unstaged by their owner, re-run with the same batches: bash sysop/scripts/close_batch.sh ${RERUN_TARGET}${COMMIT_SET[*]} (it resumes the commit)." || exit 1
   # Wrap the commit in explicit failure handling. `set -euo pipefail` would
   # otherwise abort the script silently mid-flow on hook failure (e.g., a
   # pre-commit hook missing a venv-installed CLI), and the caller (typically
@@ -1631,7 +1700,7 @@ if ! $DRY_RUN && [[ ${#COMMIT_SET[@]} -gt 0 ]]; then
     echo "   Inspect git status and the pre-commit-hook output above; common causes:" >&2
     echo "     • pre-commit hook missing a venv-installed CLI (re-run with PATH=.venv/bin:\$PATH)" >&2
     echo "     • commit signing failure" >&2
-    echo "   Re-run \`bash sysop/scripts/close_batch.sh ${COMMIT_SET[*]}\` after fixing —" >&2
+    echo "   Re-run \`bash sysop/scripts/close_batch.sh ${RERUN_TARGET}${COMMIT_SET[*]}\` after fixing —" >&2
   echo "   the re-run detects the uncommitted flip and re-attempts the commit (Q-364)." >&2
     exit 1
   fi
@@ -1688,7 +1757,7 @@ if ! $DRY_RUN && [[ ${#COMMIT_SET[@]} -gt 0 ]]; then
       echo "   ⏸  Close committed on '${CB_BRANCH:-detached HEAD}', and this repository's default branch could not be resolved."
       resolve_default_branch "$REPO_ROOT" >/dev/null 2>&1 || resolve_default_branch "$REPO_ROOT" >/dev/null || true
       echo "      Locks kept, and the claim artifacts with them. Declare the default branch to git"
-      echo "      (above), then release both with: bash sysop/scripts/close_batch.sh ${COMMIT_SET[*]}"
+      echo "      (above), then release both with: bash sysop/scripts/close_batch.sh ${RERUN_TARGET}${COMMIT_SET[*]}"
     else
     echo "   ⏸  Close committed on '${CB_BRANCH:-detached HEAD}', not ${DEFAULT_BRANCH} in the main checkout."
     echo "      Locks kept, and the claim artifacts with them — the batch is not merged yet."

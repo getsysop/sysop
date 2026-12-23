@@ -2,10 +2,10 @@
 """Validate tasks/index.yml and per-task body files against the schema.
 
 Enforces every invariant documented in tasks/schema.md. Designed to run in
-pre-commit, and via --path against a tasks/ tree other than the repo's own —
-`git-hooks/examples/pre-commit-tasks-validate.example` points it at an export of
-the STAGED tree. --path changes which tree is validated, not which invariants
-apply: the in-progress lock check (Invariant 9) still runs (see main()).
+pre-commit, via --staged against the tree git's index holds
+(`git-hooks/examples/pre-commit-tasks-validate.example` runs it that way), and via
+--path against a tasks/ tree other than the repo's own. Either changes which tree
+is validated, not which invariants apply: the in-progress lock check (Invariant 9) still runs (see main()).
 --skip-lock-checks is the one way to turn Invariant 9 off, for a tree that has no
 lock state to read (CI, where sysop/runtime/ is gitignored): it skips both of
 Invariant 9's halves and nothing else, and says so on every run.
@@ -13,6 +13,7 @@ Invariant 9's halves and nothing else, and says so on every run.
 Usage:
     python sysop/scripts/validate_tasks.py
     python sysop/scripts/validate_tasks.py --path tasks/
+    python sysop/scripts/validate_tasks.py --staged           # the tree git's index holds
     python sysop/scripts/validate_tasks.py --quiet            # pre-commit mode
     python sysop/scripts/validate_tasks.py --skip-lock-checks # CI: no lock state
     python sysop/scripts/validate_tasks.py --self-test       # internal consistency check
@@ -26,6 +27,7 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1878,6 +1880,14 @@ def main(argv: list[str] | None = None) -> int:
         "the in-progress lock check, unless --skip-lock-checks is also given.",
     )
     parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Validate tasks/ as git's index holds it, not the working tree: run from "
+        "the top level, it exports the staged tree to a temporary directory with the "
+        "real locks beside it. A path under tasks/ still unmerged there is an error. "
+        "Not with --path.",
+    )
+    parser.add_argument(
         "--quiet",
         action="store_true",
         help="Only print on failure (suitable for pre-commit hooks); the "
@@ -1901,7 +1911,96 @@ def main(argv: list[str] | None = None) -> int:
     if args.self_test:
         return _self_test()
 
+    if args.staged:
+        if args.path:
+            print("ERROR: --staged and --path both name the tree to validate; give one")
+            return 2
+        # realpath: macOS's temp dir is a link (/var → /private/var), and the findings name
+        # the resolved path, so the header names the same one.
+        export = os.path.realpath(tempfile.mkdtemp(prefix="sysop-staged-tasks."))
+        try:
+            rc = _export_staged(Path(export))
+            if rc is not None:
+                return rc
+            # The findings name the export's paths, so say whose tree they are; under
+            # --quiet only when there are findings, as the pre-commit example runs it.
+            return _validate_and_render(
+                Path(export) / "tasks", args,
+                header=f"Validating git's staged tasks/ tree, exported to {export}/tasks")
+        finally:
+            shutil.rmtree(export, ignore_errors=True)
+
     base_dir = Path(args.path).resolve() if args.path else _default_tasks_dir()
+    return _validate_and_render(base_dir, args)
+
+
+def _export_staged(export: Path) -> "int | None":
+    """Write the staged tasks/ tree under `export`, with the real locks linked beside it.
+
+    `/review-close` Step 4a's conflict recipe gates a resolution on what the merge or rebase
+    will commit, which is git's index: the working tree can also hold another writer's
+    uncommitted edit, such as a claim's Step 4a flip made before its lock exists, which is not
+    the resolution's to answer for (`Q-804`). Returns an exit code to stop with, or None."""
+    def git(*a: str, **kw):
+        return subprocess.run(["git", *a], capture_output=True, **kw)
+    top = git("rev-parse", "--show-toplevel", text=True)
+    common = git("rev-parse", "--path-format=absolute", "--git-common-dir", text=True)
+    if top.returncode != 0 or common.returncode != 0:
+        print("ERROR: --staged runs inside a git checkout; git rev-parse failed here")
+        return 2
+    root = top.stdout.strip()
+    ls = git("ls-files", "-s", "-z", "--", "tasks/", cwd=root)
+    if ls.returncode != 0:
+        print("ERROR: git ls-files failed, so the staged tree could not be read")
+        return 2
+    merged, unmerged, links = [], [], []
+    for rec in ls.stdout.split(b"\0"):
+        if not rec:
+            continue
+        meta, _, path = rec.partition(b"\t")
+        (merged if meta.split()[2:3] == [b"0"] else unmerged).append(path)
+        if meta.split()[:1] == [b"120000"]:
+            links.append(path)
+    if unmerged:
+        for path in sorted(set(unmerged)):
+            print(f"ERROR: {_sanitize_log(path.decode('utf-8', 'replace'))} is unmerged in "
+                  "git's index: resolve it and stage it first")
+        return 1
+    # A symlinked tasks file (a layout claim_task.sh supports) exports as its link, which
+    # dangles in the export unless its staged target inside the repo is exported beside it.
+    # A relative target outside the repo, or not in git's index, stays dangling and fails as
+    # missing. An absolute target is left as it is, so its export reads the disk file.
+    staged = set(merged)
+    for path in links:
+        link = git("cat-file", "blob", ":" + path.decode("utf-8", "surrogateescape"), cwd=root)
+        if link.returncode != 0 or link.stdout.startswith(b"/"):
+            continue
+        target = os.path.normpath(os.path.join(os.path.dirname(path), link.stdout))
+        if target.startswith(b"..") or target in staged:
+            continue
+        hit = git("ls-files", "-s", "-z", "--",
+                  ":(literal)" + target.decode("utf-8", "surrogateescape"), cwd=root).stdout
+        if any(rec.partition(b"\t")[2] == target and rec.split()[2:3] == [b"0"]
+               for rec in hit.split(b"\0") if rec):
+            merged.append(target)
+            staged.add(target)
+    out = git("checkout-index", f"--prefix={export}/", "-z", "--stdin", cwd=root,
+              input=b"\0".join(merged))
+    if out.returncode != 0:
+        print("ERROR: git checkout-index could not export the staged tasks/ tree")
+        return 2
+    if not (export / "tasks").is_dir():
+        print("ERROR: git's index holds no tasks/ tree")
+        return 2
+    locks = Path(common.stdout.strip()).parent / "sysop" / "runtime" / "locks"
+    if locks.is_dir():
+        # A link, not a copy: Invariant 9 only asks whether each lock exists.
+        (export / "sysop" / "runtime").mkdir(parents=True)
+        os.symlink(locks, export / "sysop" / "runtime" / "locks")
+    return None
+
+
+def _validate_and_render(base_dir: Path, args, header=None) -> int:
     if not base_dir.is_dir():
         if args.skip_lock_checks:
             print(LOCK_SKIP_NOTICE)
@@ -1919,9 +2018,10 @@ def main(argv: list[str] | None = None) -> int:
     #   * outside every repo, `<project_root>/sysop/runtime/locks/` — beside the
     #     tree, where a bare export has none, so every in_progress task fails.
     #
-    # Sysop's pre-commit example (`git-hooks/examples/pre-commit-tasks-validate.example`)
-    # handles the second case by copying the real locks in beside its export, and
-    # passes no skip flag: a local commit has real locks to check.
+    # `--staged` handles the second case by linking the real locks in beside its
+    # export, and Sysop's pre-commit example
+    # (`git-hooks/examples/pre-commit-tasks-validate.example`) runs `--staged` with
+    # no skip flag: a local commit has real locks to check.
     # A caller with no lock state at all (CI, where the locks are gitignored
     # runtime) passes --skip-lock-checks, which turns off Invariant 9 alone and
     # prints LOCK_SKIP_NOTICE on every run, so the gate never reads as having
@@ -1937,9 +2037,13 @@ def main(argv: list[str] | None = None) -> int:
             print(LOCK_SKIP_NOTICE)
         # Sanitize before printing in case the exception message embeds paths
         # or other untrusted strings.
+        if header:
+            print(header)
         print(f"ERROR: validator crashed: {_sanitize_log(str(e)[:500])}")
         return 2
 
+    if header and (not args.quiet or not report.ok):
+        print(header)
     render(report, quiet=args.quiet)
     return 0 if report.ok else 1
 

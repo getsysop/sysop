@@ -93,25 +93,27 @@ Read `.claude/settings.json` (and `.claude/settings.local.json` if present) and 
 - `Bash(bash sysop/scripts/close_batch.sh:*)`
 - `Bash(bash sysop/scripts/run_checks.sh)`
 - `Bash(bash sysop/scripts/run_checks.sh:*)`
-- `Bash(python3 sysop/scripts/validate_tasks.py)` — Step 4c's final-guard validator run (bare `python3`; the script self-resolves venv PyYAML via its own `sys.path` bootstrap, so this one form serves both venv-only and non-venv consumers)
+- `Bash(python3 sysop/scripts/validate_tasks.py)` — the validator runs of Step 4a's conflict recipe (bare `python3`; the script self-resolves venv PyYAML via its own `sys.path` bootstrap, so this one form serves both venv-only and non-venv consumers)
 - `Bash(python3 sysop/scripts/validate_tasks.py:*)` — same with `--quiet` / `--path`
 - `Bash(python3 sysop/scripts/review_index.py:*)` — Step 4b's batch-set derivation (`--list --merged`), and Step 6's release (`--list`). Bare `python3`, for the same reason as the validator above: the script self-resolves venv PyYAML, so one form serves venv and non-venv consumers. **The command word is load-bearing** — this step once prescribed `bash …review_index.py --list`, which binds no rule *and* cannot run: bash lexes the module's docstring as one quoted word and exits 2 with an empty stdout, indistinguishable from a batch-free cycle.
-- `Bash(python3 sysop/scripts/pending_doc_hold.py:*)` — Step 4c 1b's and 1c's hold test (`check`, `check --stamp`).
+- `Bash(python3 sysop/scripts/pending_doc_hold.py:*)` — Step 4c 1b's and 1c's hold test (`check`, `check --stamp`), and the `2a-ignored-refs` and `2b-fix` arms' `restamp`.
 - `Bash(python3 sysop/scripts/ignored_refs.py:*)` — Step 2a step 3a's and Step 3b step 0b's ignored-file check.
 - `Bash(python3 sysop/scripts/clone_sync.py:*)` — Step 1-pre.
 - `Bash(python3 sysop/scripts/smoke_detect.py:*)` — Step 3c's smoke-gate detection.
 - `Bash(python3 sysop/scripts/pending_doc_collect.py:*)` — Step 3b's pending-docs collect and its rollback.
-- `Bash(python3 sysop/scripts/close_index.py:*)` — Step 4c item 4's status flip, `git mv` and the `git add` of the index it rewrote. Those git calls run *inside* the script via `subprocess`, so they bind no Bash rule of their own.
-- `Bash(python3 sysop/scripts/feature_branch.py:*)` — Step 2a's landed check (step 0b) and its gitignored-file answers (step 3a).
+- `Bash(python3 sysop/scripts/close_index.py:*)` — Step 4c item 4's status flip, `git mv`, and the commit of the index and the body moves; and with `--file`, the filing commits of 4a-fix item 6 and Step 3c's Stop filing. Those git calls run *inside* the script via `subprocess`, so they bind no Bash rule of their own.
+- `Bash(python3 sysop/scripts/feature_branch.py:*)` — Step 2a's landed check (step 0b) and its gitignored-file answers (step 3a), and the `2b-fix` arm's `fix-commit`.
 - `Bash(python3 sysop/scripts/convention_size.py:*)` — Step 2b's convention-section measurement.
 - `Bash(python3 sysop/scripts/gate_verdict.py:*)` — Step 2b's verdict lookup and record, both fleets.
 - `Bash(python3 sysop/scripts/security_map_filter.py:*)` — Step 2b's security gate and the twin's map copy.
-- `Bash(python3 sysop/scripts/convention_map.py:*)` — Step 2b's convention-map copy, when `CLAUDE.md` declares a program.
+- `Bash(python3 sysop/scripts/convention_map.py:*)` — Step 2b's convention-map copy: a declared program's, or its own.
 - `Bash(python3 sysop/scripts/claim_artifacts.py:*)` — Step 2e's claim-artifact report.
 - `Bash(python3 sysop/scripts/workspace_locate.py:*)` — Step 3b step 0's workspace lookup.
 - `Bash(python3 sysop/scripts/smoke_record.py:*)` — Step 3c's smoke-answer recorder.
 - `Bash(python3 sysop/scripts/pr_head_check.py:*)` — Step 4a item 1's recorded-head check.
-- `Bash(python3 sysop/scripts/close_check.py)` — Step 4c item 5's check of the shared-doc writes. Exact, because it takes no arguments.
+- `Bash(python3 sysop/scripts/published_merge.py:*)` — Step 4a's published arm: `flatten`, and `drop` on skip or stop.
+- `Bash(python3 sysop/scripts/reverted_heads.py:*)` — Step 1-pre's check of the recorded PR heads.
+- `Bash(python3 sysop/scripts/close_check.py:*)` — Step 4c item 5's check of the shared-doc writes.
 - `Bash(python3 sysop/scripts/close_arms.py:*)` — the arm receipt: `begin` before the flag sections, 4-pre's `policy`, 4a's `conflicts`, 4a-fix's `notes`, 1b's `exited`, 2a's `exited`, 2b's `exited`, 3b's `exited`, 4a's and 4a-post's `exited`, 4b's and 4c's `exited`, 3c's `exited`, 4d's `arm`, Step 6's `arm`, a step file's `loaded` and Step 8's `check`.
 
 - `Bash(git -c core.editor=true merge --continue)` — exact match: the published arm's twin of the `rebase --continue` rule above.
@@ -155,10 +157,10 @@ If `$ARGUMENTS` contains `--skip-permission-guard`, print a one-line warning and
 Write `<flags>` below as the flags this invocation was given, each followed by its value, space-separated, or as an empty string when there are none: `--dry-run`, `--prepare`, `--resume <run-id>`, `--request-review`, `--land <run-id>`, `--agent <name>`, `--unattended`, `--headless`, `--skip-permission-guard`. Never paste the raw argument string: it is substituted into this file as text before bash parses it, so a `"` in it would rewrite the command. Then run, from the main checkout's top level, naming every arm this skill marks:
 
 ```bash
-python3 sysop/scripts/close_arms.py begin "<flags>" 1b-dirty-primary 2a-ignored-refs 2b-leak 2b-map 2b-no-conventions 2b-twin-spawn 3b-collect-exit 3b-rollback 3c-signals 4-pre-pr 4a-append 4a-fix 4a-moved 4a-post-failure 4a-post-prescan 4a-published 4b-batches 4c-check-exit 4c-unmerged 4d-direct 4d-pr 6-direct 6-pr-cleanup 6-pr-gate prepare-resume request-review-land
+python3 sysop/scripts/close_arms.py begin "<flags>" scripts=d7cd7d3135e55961 1b-dirty-primary 2a-ignored-refs 2b-fix 2b-leak 2b-map 2b-no-conventions 2b-twin-spawn 3b-collect-exit 3b-rollback 3c-signals 4-pre-pr 4a-append 4a-fix 4a-moved 4a-post-failure 4a-post-prescan 4a-published 4b-batches 4c-check-exit 4c-unmerged 4d-direct 4d-pr 6-direct 6-pr-cleanup 6-pr-gate prepare-resume request-review-land
 ```
 
-It prints `CLOSE: <close-id>`, then `ARM: prepare-resume` when the flags hold `--prepare` or `--resume`, `ARM: request-review-land` when they hold `--request-review` or `--land`, `ARM: 4d-pr` as well under `--land`, or `ARM: none`. **Load every arm it printed before you act on any of them:** read each file its stub below names and run that file's first command, then follow them; a combined mode's steps are split across the files, and the `--request-review` and `--land` file changes the resume's. Write the close id out as a literal, inside the quotes, in Steps 1b, 2a, 2b, 3b, 3c, 4-pre, 4a, 4a-fix, 4a-post, 4b, 4c, 4d, 6 and 8 and in a step file's first command: nothing carries between fenced blocks. **Exit 2**: stop and show its stderr. It names a word that is not one of those flags, a flag given twice or without its value, a flag combination this skill does not run, `--request-review`, `--land` or `--agent` without `## Merge policy` `pr`, a version mismatch to update, or a `## Merge policy` to fix.
+It prints `CLOSE: <close-id>`, then `ARM: prepare-resume` when the flags hold `--prepare` or `--resume`, `ARM: request-review-land` when they hold `--request-review` or `--land`, `ARM: 4d-pr` as well under `--land`, or `ARM: none`. A `KEPT:` line after them names a script an update kept with the consumer's edits while upstream's copy differs from their base: show it to the user and go on. **Load every arm it printed before you act on any of them:** read each file its stub below names and run that file's first command, then follow them; a combined mode's steps are split across the files, and the `--request-review` and `--land` file changes the resume's. Write the close id out as a literal, inside the quotes, in Steps 1b, 2a, 2b, 3b, 3c, 4-pre, 4a, 4a-fix, 4a-post, 4b, 4c, 4d, 6 and 8 and in a step file's first command: nothing carries between fenced blocks. **Exit 2**: stop and show its stderr. It names a word that is not one of those flags, a flag given twice or without its value, a flag combination this skill does not run, `--request-review`, `--land` or `--agent` without `## Merge policy` `pr`, a version mismatch to update, or a `## Merge policy` to fix.
 
 ## `--prepare` and `--resume <run-id>`
 
@@ -192,6 +194,18 @@ Carry every line it prints, and its `CLONE SYNC:` summary, to Step 8's `Clone sy
 It reads only clones a lock records; a `--clone` claim made without `--lock` is not seen.
 
 **Exit 3**: a placeholder, or not run from the main checkout's top level; fix it and re-run. **Any other non-zero exit**: stop and report the error; each line printed before it stands.
+
+Then check that each recorded PR head a local branch shares commits with is still in effect, from the main checkout's top level, without `--fetch` under `--dry-run`:
+
+```bash
+python3 sysop/scripts/reverted_heads.py "<default branch>" --fetch
+```
+
+Pass `timeout: 600000` to the Bash tool call.
+
+- **Exit 0**: go on. Report any `BLIND:`, `LOCAL:` or `FETCH FAILED:` line to the user.
+- **Exit 4**, a `REVERTED:` line: stop the close and show the output. Its `fix:` and `restore:` commands are the person's to run: `fix:` deletes the record, and `restore:` undoes a `fix:` run by mistake.
+- **Exit 3, or any other non-zero exit**: stop and show the output.
 
 Then run these in parallel:
 - `git branch -a` — all local and remote branches
@@ -240,9 +254,9 @@ It prints `REVIEW_TASKS: clean` (nothing to do), `REVIEW_TASKS: save (+<a> -<d>)
 
 **Branch on the result:**
 
-- **Archive-rotation commit (atomic two-file):** on `REVIEW_TASKS: rotation` (the sibling is dirty and review_tasks.md has net deletions — sections were rotated out, not added), `git add` both files together and commit with `docs: archive <round-or-batch-list> to <archive-file>`. The two files are halves of one atomic rotation and MUST land in one commit. The deletion-direction check distinguishes a rotation (net deletions in review_tasks.md, content moved to the archive) from a same-cycle scenario where new tasks were added AND the archive file was independently touched — that second case is rare and warrants manual judgment, not the atomic-rotation message shape.
+- **Archive-rotation commit (atomic two-file):** on `REVIEW_TASKS: rotation` (the sibling is dirty and review_tasks.md has net deletions — sections were rotated out, not added), `git add` both files together and commit with `docs: archive <round-or-batch-list> to <archive-file>`, naming both files after `--`, in one call after `python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" &&`. The two files are halves of one atomic rotation and MUST land in one commit. The deletion-direction check distinguishes a rotation (net deletions in review_tasks.md, content moved to the archive) from a same-cycle scenario where new tasks were added AND the archive file was independently touched — that second case is rare and warrants manual judgment, not the atomic-rotation message shape.
 
-- **Single-file commit (default):** on `REVIEW_TASKS: save`, run `git add review_tasks.md && git commit -m "docs: save pending review tasks"`. This covers the canonical `/codebase-review` / `/security-audit` flow.
+- **Single-file commit (default):** on `REVIEW_TASKS: save`, run `python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git add review_tasks.md && git commit -m "docs: save pending review tasks" -- review_tasks.md`. This covers the canonical `/codebase-review` / `/security-audit` flow. In either, a `STOP:` from the check is another writer's staged index edit, as at Step 4c item 7: stop the close and report it.
 
 - **In-place rotations** (projects whose archive script moves sections within `review_tasks.md` rather than to a sibling file — e.g., to a `## Archive` heading at the bottom): no sibling file is dirty, so the script prints `save` and the single-file path runs, which is correct for that shape. The commit message will say "save pending review tasks" rather than "archive ..."; if the consumer wants the rotation message, they can either configure their archive script to write a sibling file (matching the canonical shape) or manually amend the message after Step 1b.
 
@@ -276,7 +290,7 @@ If Step 1b committed an archive rotation on `main`, any feature branch cut from 
 python3 sysop/scripts/close_state.py archive-rotation "<default branch>"
 ```
 
-It prints `--- Step 1c: archive-rotation pre-check`, one `checked: <branch>` line per local branch but `<default branch>` and the review sub-agents' `worktree-agent-*` checkouts (Step 2b), and three `WARN:` lines for each branch cut before `review_tasks_archive.md` changed on `<default branch>`. The archive is `review_tasks_archive.md` anywhere in the tree; if `<project>/CLAUDE.md` § Key Files names another path, check `git diff --name-only <merge-base>..<default branch> -- <that path>` for each branch yourself. **Exit 2: stop and show its output.**
+It prints `--- Step 1c: archive-rotation pre-check`, one `checked: <branch>` line per local branch but `<default branch>` and the review sub-agents' `worktree-agent-*` checkouts (Step 2b), and three `WARN:` lines for each branch cut before `review_tasks_archive.md` changed on `<default branch>`. The archive is `review_tasks_archive.md` anywhere in the tree; if `<project>/CLAUDE.md` § Key Files names another path, check `git diff --name-only <merge-base>..refs/heads/<default branch> -- <that path>` for each branch yourself. **Exit 2: stop and show its output.**
 
 **No `checked:` line at all means the enumeration was empty — not that every branch passed.** Read the two apart before moving on; an earlier version left them indistinguishable.
 
@@ -303,10 +317,10 @@ For every non-main local branch — excluding any **agent worktree branch**: a `
    ```bash
    python3 sysop/scripts/feature_branch.py landed "<branch>" "<default branch>"
    ```
-   **`LANDED: PR #<N>`** means every commit on the branch was in PR #<N>, which a previous close squash-merged, and the doc that close held is still here. The verdict is **approve — landed by PR #<N>**: skip steps 1–3, and Step 2b and Step 2d do not target it. Every later step handles it as approved, and Step 3c honours an answer recorded to one of its signals and marks the rest `ALREADY MERGED:`; Step 4a item 1 prints `REPLAY 0`, so it is not merged again. Carry it to Step 8's `Squash provenance:` line. **`LANDED: in <ref>`** means no recorded head contains the branch but its tip is already in `<ref>`, the local default branch, and a doc naming it carries `held_since:`, which Step 4c 1c writes when a close holds a doc whose branch `HEAD` already contains. The verdict is **approve — landed in `<ref>`**, handled as one landed by a PR is, except that Step 4a item 1 prints `RECORDED HEAD: none` for it and its Step 8 line is `Branches:`, not `Squash provenance:`. **`NOT LANDED — <reason>`**: review it as steps 1–4 say. **Exit 3**: a placeholder; write the branch and the default branch out.
+   **`LANDED: PR #<N>`** means every commit on the branch was in PR #<N>, which a previous close squash-merged, and the doc that close held is still here, or the branch's own doc is still in its workspace (a PR merged outside a close). The verdict is **approve — landed by PR #<N>**: skip steps 1–3, and Step 2b and Step 2d do not target it. Every later step handles it as approved, and Step 3c honours an answer recorded to one of its signals and marks the rest `ALREADY MERGED:`; Step 4a item 1 prints `REPLAY 0`, so it is not merged again. Carry it to Step 8's `Squash provenance:` line. **`LANDED: in <ref>`** means no recorded head contains the branch but its tip is already in `<ref>`, the local default branch, and a doc naming it carries `held_since:`, which Step 4c 1c writes when a close holds a doc whose branch `HEAD` already contains, or the line names a `merge record` (Step 4a item 5). The verdict is **approve — landed in `<ref>`**, handled as one landed by a PR is, except that Step 4a item 1 prints `RECORDED HEAD: none` for it and its Step 8 line is `Branches:`, not `Squash provenance:`. On a line naming a `merge record`, Step 2d's `2‑after` reads its tasks. **`UNRECORDED SQUASH: …`**: a close merged it (`held_since:`) and `<default branch>` took its files in the commit the line names, but no recorded head contains it, as a squash from before PR heads were recorded leaves it. **Under `--prepare`, `--headless`, `--unattended` or `--dry-run`, the verdict is SKIP — unrecorded squash**: not reviewed or merged, its lock, branch and doc left as they are, excluded from Steps 3b, 4 and 6. Report the line and the command below, then continue to the next branch. Otherwise, when the line says `<default branch> has changed its files since`, first run `python3 sysop/scripts/feature_branch.py since "<branch>" "<default branch>" "<the commit the line names>"` and show its output: what `<default branch>` changed in the branch's files after that commit, and under `GONE:` the lines the branch added that its tip no longer holds. Lines removed rather than rewritten are a revert, to review. Then show the line and ask (`Record it` / `Review it`); on a line naming no PR, `Record it` needs the person to name it. `Record it`: run `git fetch origin "refs/pull/<N>/head:refs/sysop/merged-pr-heads/<N>"`, then Step 1-pre's `reverted_heads.py` command without `--fetch`, which ran before this head existed: on exit 0 run this step again; on any other exit, act on it as Step 1-pre says. `Review it`: as `NOT LANDED`. **`NOT LANDED — <reason>`**: review it as steps 1–4 say. **Exit 3**: a placeholder; write the branch and the default branch out.
    See `REFERENCE.md` § *A landed branch stays approved*.
 
-1. `python3 sysop/scripts/feature_branch.py base "<branch>" "<default branch>"` prints `BASE: <sha>`, the branch's **base**: write that sha as `<base>` in every Step 2 command for this branch. **Exit 2**: stop and show its stderr. Then `python3 sysop/scripts/close_arms.py reviewed "<close-id>" "<branch>"`, with the close id `begin` printed, records the commit this review reads; Step 4a item 1 compares the branch with it. **Exit 2**: stop and show its stderr. Then `python3 sysop/scripts/git_ro.py . log <base>..refs/heads/<branch> --not --glob='refs/sysop/merged-pr-heads/*' --oneline` — what commits are on it (through the read-only wrapper, because Claude Code's own read-only set refuses `--glob`), without the claim flips a recorded PR head already landed
+1. `python3 sysop/scripts/feature_branch.py base "<branch>" "<default branch>"` prints `BASE: <sha>`, the branch's **base**: write that sha as `<base>` in every Step 2 command for this branch, and in Step 4a item 1's. **Exit 2**: stop and show its stderr. Then `python3 sysop/scripts/close_arms.py reviewed "<close-id>" "<branch>"`, with the close id `begin` printed, records the commit this review reads; Step 4a item 1 compares the branch with it. **Exit 2**: stop and show its stderr. Then `python3 sysop/scripts/git_ro.py . log <base>..refs/heads/<branch> --not --glob='refs/sysop/merged-pr-heads/*' --oneline` — what commits are on it (through the read-only wrapper, because Claude Code's own read-only set refuses `--glob`), without the claim flips a recorded PR head already landed. **When `git rev-list --count <base>..refs/heads/<branch>` prints `0`**, nothing is left to merge: the verdict is **reject — no commits**, and steps 2–3a do not run. When, under `direct`, step 0b also printed `NOT LANDED — <default branch> contains it, but no doc naming it carries held_since:`, a doc in the main checkout's `sysop/runtime/pending-docs/` names the branch and Step 1a listed no worktree on it, a close merged it and stopped before Step 4b: put `4a-post`'s `direct` batch recovery in the reason, written out for this branch, with each section Step 2d's `2‑after` would read from its tasks' bodies, verbatim.
 2. `git diff <base> refs/heads/<branch> --stat` — scope of changes
 3. Read the diff. Check for correctness, security issues, and alignment with the task body — path from `tasks/index.yml`'s `body:` field for each task ID the branch claims (a claim does **not** move the body, and there is no `tasks/in_progress/` directory in any shipped layout, so it stays where it was written — normally the file `tasks/open/<TASK_ID>.md`, which `body:` records canonically as `open/<TASK_ID>.md`, relative to `tasks/` — until Step 4c's archive move). Read it **at the branch tip**, per Step 2d's revision note: a branch edits its own body, and the working tree is still `main`.
 
@@ -329,11 +343,11 @@ For every non-main local branch — excluding any **agent worktree branch**: a `
 <!-- sysop:arm=2a-ignored-refs -->
 4. Verdict: **approve** (merge to main) or **reject** (report reason, leave branch)
 
-> **Every `git diff` of a branch in Step 2 — 2a, 2b and 2d — starts at its `<base>` (internal tracker #241).** `git diff <default branch>..refs/heads/<branch>` compares the two *tips*, so everything `main` gained after the branch was cut renders as though the branch **deleted** it. That is not a rare condition: `/review-close` manufactures it, because Step 1b commits `review_tasks.md` to `main` before any branch is inspected. `git diff <base> refs/heads/<branch>` diffs against the merge-base and shows exactly what the branch contributed. Not `<default branch>...refs/heads/<branch>`: a local `<default branch>` behind `origin` makes that merge-base older, and upstream work reads as the branch's own. A false BLOCK costs a human round-trip; a **false APPROVE** — real hunks buried under phantom deletions — is the worse direction and gets likelier the staler the branch is. **`git log <base>..refs/heads/<branch>` keeps two dots**: for `log`, two-dot already means "commits on the branch since it left `main`," which is what step 1 wants. The rule is per-command, not a blanket search-and-replace. Where step 1 did not run for a branch this session (a landed branch, or a resume's `RERUN 2b` or `RERUN 3`), run its `base` command before the branch's first diff.
+> **Every `git diff` of a branch in Step 2 — 2a, 2b and 2d — starts at its `<base>` (internal tracker #241).** `git diff refs/heads/<default branch>..refs/heads/<branch>` compares the two *tips*, so everything `main` gained after the branch was cut renders as though the branch **deleted** it. That is not a rare condition: `/review-close` manufactures it, because Step 1b commits `review_tasks.md` to `main` before any branch is inspected. `git diff <base> refs/heads/<branch>` diffs from the base and shows exactly what the branch contributes. Not `refs/heads/<default branch>...refs/heads/<branch>`: a local `<default branch>` behind `origin` makes that merge-base older, and upstream work reads as the branch's own. A false BLOCK costs a human round-trip; a **false APPROVE** — real hunks buried under phantom deletions — is the worse direction and gets likelier the staler the branch is. **`git log <base>..refs/heads/<branch>` keeps two dots**: for `log`, two-dot already means "commits on the branch since it left `main`," which is what step 1 wants. The rule is per-command, not a blanket search-and-replace. Where step 1 did not run for a branch this session (a landed branch, or a resume's `RERUN 2b` or `RERUN 3`), run its `base` command before the branch's first diff, for those diffs only: Step 4a item 1 still takes a resume's `BASE:`.
 
 ### 2b. Prevention Convention Check
 
-**Targets.** One agent per **approved-or-rejected** feature branch, plus **one for the unpushed-main commits as a group** if there are any. A branch Step 2a classified **SKIP** (paused work present, clone not brought across, an ignored file unanswered, or in an agent worktree) is *not* a target: it is not merging this run, and a `VERDICT: BLOCKED` on it would halt the close over work already declared out of scope. Nor is a branch Step 2a approved as landed (step 0b: **landed by PR #N** or **landed in `<ref>`**). These calls can be parallelized — launch one agent per target simultaneously.
+**Targets.** One agent per **approved-or-rejected** feature branch, plus **one for the unpushed-main commits as a group** if there are any. A branch Step 2a classified **SKIP** (paused work present, clone not brought across, an ignored file unanswered, or in an agent worktree) is *not* a target: it is not merging this run, and a `VERDICT: BLOCKED` on it would ask about work already declared out of scope. Nor is a branch Step 2a approved as landed (step 0b: **landed by PR #N** or **landed in `<ref>`**). These calls can be parallelized — launch one agent per target simultaneously.
 
 Each target has a **diff basis**, used identically by step 0's predicate and step 1's retrieval:
 
@@ -405,7 +419,7 @@ What the key covers: `REFERENCE.md` § *Step 2b — verdict reuse*.
    python3 sysop/scripts/review_pins.py clear-conventions
    ```
 
-   then have the script write the set to `sysop/runtime/2b-conventions.md` in the **primary** worktree, from its top level; never retype it. It copies every section verbatim, every subsection, unfiltered, each under its own original `## <name>` heading, in the file's order, and prints `WROTE` with the copy's length, which equals the `TOTAL`:
+   then have the script write the set to `sysop/runtime/2b-conventions.md` in the **primary** worktree, from its top level; never retype it. It copies every section verbatim, every subsection, unfiltered, each under its own original `## <name>` heading, in the file's order, and prints `WROTE` with the sections' length, the `TOTAL`:
 
    ```bash
    python3 sysop/scripts/convention_size.py --write sysop/runtime/2b-conventions.md
@@ -650,6 +664,10 @@ What the key covers: `REFERENCE.md` § *Step 2b — verdict reuse*.
      command reports `command not found`, say so in your output and stop — do not
      return a verdict over a partial scan.
 
+     Brace a variable that sits before a colon: `"${sha}:${entry}"`, never `"$sha:…"`.
+     zsh applies modifiers such as `:c` and `:t` inside double quotes, so
+     `"$sha:core/…"` mangles the revision and git reads nothing.
+
      Do NOT create new files either — no scratch scripts, no notes, no probe files,
      not even untracked ones, anywhere in the repository but your scratch directory.
      Compute from a heredoc, or
@@ -703,7 +721,7 @@ What the key covers: `REFERENCE.md` § *Step 2b — verdict reuse*.
 
    **Under `--prepare`, a `VERDICT: BLOCKED` in item 4 below stops only its branch, and on the unpushed-main group halts the prepare** (*`--prepare` and `--resume <run-id>`* (`steps/prepare-resume.md`), item 3).
 
-4. Collect all verdicts **and every `NOTES:` line**, **from both fleets**, and **record the worktree each agent's completion notice names** (Claude Code: its `worktreePath` field, never a path from the agent's reply): `python3 sysop/scripts/review_pins.py own "<path>"`. Only a recorded worktree's uncommitted files are removed later; exit 2 records nothing, so report it and continue. Keep the notes with their target: Step 4 `4a-fix` acts on them once the approved branches have merged, and a note on a target that does not merge this run is reported, not acted on. If **any** subagent returns `VERDICT: BLOCKED`, first check receipts and record the approvals as the two paragraphs below say, then list every violation with its file:line citation and **stop** — do not proceed to Step 3 until violations are fixed or explicitly waived by the user. A target skipped at step 0 has **no verdict** — report it as `skipped (doc-only)`, never as `APPROVED`; an agent that was never spawned has approved nothing. **The same rule binds step 3b's gate**: a target with no security-map glob match has no security verdict, and reporting it as approved would claim a review that never ran. A `REUSE` verdict is not that case: an agent reviewed the same key in the run its line dates.
+4. Collect all verdicts **and every `NOTES:` line**, **from both fleets**, and **record the worktree each agent's completion notice names** (Claude Code: its `worktreePath` field, never a path from the agent's reply): `python3 sysop/scripts/review_pins.py own "<path>"`. Only a recorded worktree's uncommitted files are removed later; exit 2 records nothing, so report it and continue. Keep the notes with their target: Step 4 `4a-fix` acts on them once the approved branches have merged, and a note on a target that does not merge this run is reported, not acted on. If **any** subagent returns `VERDICT: BLOCKED`, first check receipts and record the approvals as the two paragraphs below say, then list every violation with its file:line citation and go on through item 5 and the HARD RULE below: the `2b-fix` stub after it settles each such target, and nothing goes on to Step 2c before it does. A target skipped at step 0 has **no verdict** — report it as `skipped (doc-only)`, never as `APPROVED`; an agent that was never spawned has approved nothing. **The same rule binds step 3b's gate**: a target with no security-map glob match has no security verdict, and reporting it as approved would claim a review that never ran. A `REUSE` verdict is not that case: an agent reviewed the same key in the run its line dates.
 
    **Check each receipt before you record anything.** For every agent that returned a `VERDICT:` line and was handed a copy by path (step 1's conventions file, or the twin's `ARM: file` `COPY:`), run, from the main checkout's top level, the copy's path and the agent's `READ:` lines written out (an empty body when it gave none; the check finds the one that matches the copy):
 
@@ -713,7 +731,7 @@ What the key covers: `REFERENCE.md` § *Step 2b — verdict reuse*.
    SYSOP_RECEIPT_EOF
    ```
 
-   `RECEIPT OK` keeps the verdict. **Exit 1 (`MISMATCH:`): the verdict is void.** A void verdict is no verdict: record nothing for it, report `VOID: <target> — <the printed line>` followed by any violations it listed, and stop as a `VERDICT: BLOCKED` stops, under the same `--prepare` rule. **Exit 2: stop and show its output, recording nothing** — the check could not run; a `STOP: usage:` line means `sysop/scripts/` is older than this skill (run `install.sh --update`). A pasted copy takes no receipt. No line of the body may read `SYSOP_RECEIPT_EOF`.
+   `RECEIPT OK` keeps the verdict. **Exit 1 (`MISMATCH:`): the verdict is void.** A void verdict is no verdict: record nothing for it, report `VOID: <target> — <the printed line>` followed by any violations it listed, and handle it as a `VERDICT: BLOCKED` is, under the same `--prepare` rule. **Exit 2: stop and show its output, recording nothing** — the check could not run; a `STOP: usage:` line means `sysop/scripts/` is older than this skill (run `install.sh --update`). A pasted copy takes no receipt. No line of the body may read `SYSOP_RECEIPT_EOF`.
 
    **Record each `VERDICT: APPROVED` whose `NOTES:` is `none`**, from both fleets, unless it was reused or void, with the SHA its agent echoed first, and the 64 characters its lookup printed after `KEY:`. A target whose lookup printed no `KEY:` is not recorded. Under `--dry-run` too: the verdict is a real one.
 
@@ -773,6 +791,18 @@ It prints `ARM: 2b-leak`. **Exit 2**: stop and show its stderr.
 > **If your harness offers no `isolation` parameter, the first two checks do not apply — but the third one matters MORE, not less.** With no isolation the agents run directly in this checkout, so the prompt's do-not-mutate rule is the only thing standing between a stray edit and the close, and it has now been measured failing twice. Run the baseline and the delta. (An honest limit, stated so the check is not over-trusted: a tight window still cannot distinguish an agent's edit from a human's edit made while the agents ran.)
 > See `REFERENCE.md` § *Step 2b — provenance*.
 
+**Then settle each target step 4 found `VERDICT: BLOCKED` or void, if there is one.** Under `--prepare` or `--unattended`, the flag's own step file settles it (`steps/prepare-resume.md` item 3; `steps/request-review-land.md`'s `--unattended` item 2). Otherwise run, from the main checkout's top level, with the close id `begin` printed:
+
+```bash
+python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-fix 1
+```
+
+It prints `ARM: 2b-fix`. **Exit 2**: stop and show its stderr.
+
+**Load this arm when the `exited` command above printed `ARM: 2b-fix`**, once per close: a later target follows the arm already loaded. Read `${CLAUDE_SKILL_DIR}/steps/2b-fix.md`, the `steps/` directory beside this `SKILL.md`, with your file tool and follow it in full. Where its first command says `<skill directory>`, write `${CLAUDE_SKILL_DIR}`.
+
+<!-- sysop:arm=2b-fix -->
+
 ### 2c. Unpushed Main Commits
 
 If main is ahead of origin:
@@ -791,7 +821,7 @@ See `REFERENCE.md` § *Step 2d — provenance*.
 
 This is the sibling of Step 3c's manual-smoke gate — a per-task body convention, enforced here and nowhere else — and reuses the same shape: a deterministic classification (like Step 1a's worktree verdict) plus an `AskUserQuestion` halt on mismatch (like Step 3c).
 
-For each **approved** feature branch (Step 2a verdict) except one approved as landed (Step 2a step 0b), for each task ID it claims (path resolved exactly as in Step 2a step 3 — `tasks/index.yml`'s `body:` per claimed ID):
+For each **approved** feature branch (Step 2a verdict) except one approved as landed (Step 2a step 0b; `2‑after` names its one exception), for each task ID it claims (path resolved exactly as in Step 2a step 3 — `tasks/index.yml`'s `body:` per claimed ID):
 
 > **Read the record at the branch tip — not out of the working tree.** Both writing paths *decide* the test decision at plan time, and on both the **executor writes it into the body during implementation, inside the worktree** — `/claim-task` at Step 7e Sequence item 3, `/auto-build` at Step 7c Sequence item 3‑record — so the section is committed on the feature branch and nowhere else. Step 2d runs at Step 2; nothing merges until Step 3b/4a. `HEAD` is still `main`, so the working tree's copy of the body is whatever `main` has — and for a task claimed this cycle that copy carries **no test-decision heading at all**, because every shipped body-author is told not to write one (`intake/SKILL.md:121`, `add-task/SKILL.md:64`, `onboard/SKILL.md:103`; the schema's placeholder is a template, not something a real body normally holds). Reading *that* copy therefore classifies the record `missing` for every task on every branch on every run, and each `missing` fires the halt below. **Nothing spares one** — step 0's doc-only skip does not, because a `missing` classification is not the `no-test` its second conjunct requires, so a doc-only branch halts here too. A gate that only ever reports the state of a revision it is not gating. Resolve the *path* from `main`'s `tasks/index.yml` — correct, because a claim does not move the body and Step 4c's archive move runs after this step — and read the *content* from the revision under review:
 >
@@ -803,6 +833,8 @@ For each **approved** feature branch (Step 2a verdict) except one approved as la
 > # `tasks/` unless the recorded value already starts with it. Quote the operand —
 > # unquoted, `<…>` is a redirection to bash, not a placeholder (Step 6 states the same
 > # rule for `git branch -D`), and an unquoted path containing a space truncates at it.
+> # Quoting does not stop zsh's modifiers: brace each variable before the colon,
+> # `"refs/heads/${branch}:tasks/${entry}"`. zsh reads `"$branch:tasks/…"` as `:t`.
 > #
 > # This step ships NO LOOP and the lines below are one-shot templates, so you will
 > # write the iteration yourself. **Name the loop variable `entry`, never `path`.**
@@ -829,11 +861,11 @@ For each **approved** feature branch (Step 2a verdict) except one approved as la
 - **`missing`** — no test-decision heading **at the branch tip**, or the section still holds the schema template placeholder (`<recorded at /claim-task plan time …>`). **Reachable only from output you know you read.** Empty output is not evidence of an absent heading: **two** `unreadable` outcomes below produce exactly it — the fifth under capture, and outcome 4's quiet sub-case, which exits **0** and so passes any "did it run?" check. Confirm you read file content from a revision, not an empty result. This is the only classification on this list a failed read can counterfeit.
 - **`unreadable`** — `git show` did not hand you the file at the branch tip. **Five distinct outcomes land here, and the definition used to name only the first, so the others routed nowhere at all** — the first four verified by execution against git 2.50.1, the fifth against zsh 5.9:
   - `fatal: path '…' does not exist in '…'` — the rev resolved, the path did not. **Before believing it, re-check the `tasks/` prefix rule above — a mis-resolved path produces this identical fatal, and that is the likelier cause.** Genuinely reachable when the claim reused a pre-existing branch cut before the body file was written, since `claim_task.sh` reuses an existing branch rather than refusing.
-  - `fatal: ambiguous argument '…': unknown revision or path not in the working tree.` — the **operand itself** was mangled, so neither half resolved. The `tasks/` prefix rule **cannot** produce this signature, so re-checking the prefix here is a dead end; check what mangled the operand instead. The known cause is a zsh history-modifier expansion: unbraced `"$b:tasks/…"` under zsh applies `:t` and eats the leading `t`, turning the path into `asks/…` — measured, and the shipped placeholders are braced/quoted literals precisely so this cannot arise from the skill's own text.
+  - `fatal: ambiguous argument '…': unknown revision or path not in the working tree.` — the **operand itself** was mangled, so neither half resolved. The `tasks/` prefix rule **cannot** produce this signature, so re-checking the prefix here is a dead end; check what mangled the operand instead. The known cause is a zsh modifier: unbraced `"$b:tasks/…"` applies `:t` to `$b`, so git reads `<branch tail>asks/…`. The braces the block above prescribes prevent it.
   - `fatal: invalid object name '…'.` — the **path** resolved but the rev did not exist. A stale or misspelled branch name, not a missing body.
   - **Exit `0` with a commit diff instead of a file — the one that is not a fatal, and the only one that can fabricate a verdict.** An operand that lost its `<rev>:` makes `git show <path>` mean `git show HEAD -- <path>`: it does **not** walk history — that correction is the round's — it shows **`HEAD`**, and exits **0** either way. Two sub-cases, and the quiet one is likelier: if `HEAD` happens to touch that path you get a commit diff whose `+` lines can contain `## Test decision` and the prose beneath it; if it does not, you get **exit 0 and no output at all**, which reads as an empty body rather than as a failed read. A reader scanning that output for the record finds one — **from the wrong revision, on `main`, not on the branch.** So do not treat exit 0 as proof you read the body: **confirm the operand you sent contained a literal `:`, and that the output is file content rather than a diff** (a `commit <sha>` header line, or lines beginning `+`/`-`/`@@`, means you read a commit). This is the fabricated-finding case the paragraph below forbids, arriving through the one door that looks like success.
 
-  - **`zsh: command not found: git` — the loop variable took `$PATH` with it.** The command block above now ships this rule as a comment, so this should be unreachable; it is listed because a reader who wrote their own loop before reaching that block still lands here. In zsh — the default macOS shell — `path` is tied to `$PATH`, and `path=…` **replaces** the command search path with the loop value (it does not empty it; if that value names a real bin directory the command may even still resolve). `git` is then not found. Whether you *see* that depends on how you ran it: bare, as the block above prescribes, the error reaches you; captured — `out=$(git show "$rev:$entry" 2>/dev/null)` — you get empty stdout and the evidence goes to the stderr you discarded. Exit **127**. Treat it as `unreadable`, and check the loop variable before the branch.
+  - **`zsh: command not found: git` — the loop variable took `$PATH` with it.** The command block above now ships this rule as a comment, so this should be unreachable; it is listed because a reader who wrote their own loop before reaching that block still lands here. In zsh — the default macOS shell — `path` is tied to `$PATH`, and `path=…` **replaces** the command search path with the loop value (it does not empty it; if that value names a real bin directory the command may even still resolve). `git` is then not found. Whether you *see* that depends on how you ran it: bare, as the block above prescribes, the error reaches you; captured — `out=$(git show "${rev}:${entry}" 2>/dev/null)` — you get empty stdout and the evidence goes to the stderr you discarded. Exit **127**. Treat it as `unreadable`, and check the loop variable before the branch.
 
   **None of the five is `missing`:** nothing has been asserted about the record either way, and reporting it as `missing` would put a fabricated finding in front of the human. Surface the branch, the path you resolved, the revision you read, and **which of the five outcomes you got** — they have different causes and the disposition used to collapse them.
 
@@ -841,7 +873,7 @@ For each **approved** feature branch (Step 2a verdict) except one approved as la
 
 **2. Verify the record against the branch diff:**
 
-- **`test-proves` → "plan said test X — is it here?"** X is here when **either** holds. **(a)** The diff adds or modifies a test matching X — a changed file on the project's test path (`tests/`, `*_test.py`, `*.test.ts`, `*.spec.ts`, or the project's documented test location) and, when X names a specific test/function, that name appearing in the diff. **(b)** X names an existing test the branch leaves unchanged (`tasks/schema.md` § Test decision: *"existing or new"*), and every test file X names is at the branch tip: read each with `git show "refs/heads/<branch>:<path>"`, quoted as in step 1, and when X names a specific test/function, find that name in the file you read. Note a (b) pass in one line (`2d: <branch>/<task id> — test-proves met by an unchanged test at the tip`). A path absent from the tip (step 1's first fatal, or `fatal: path '…' exists on disk, but not in '…'` when the main checkout still has it) does not meet (b); any other failed read is `unreadable`. If neither holds — including an X that names a test by name alone, with no file, that the diff does not touch — the record claims a test that wasn't delivered → **discrepancy**. (Record-vs-reality only: whether X passes, or is weak, is out of scope here for an existing test as for a new one — that's the verification gate's and the reviewer's coverage judgment, not this gate's.)
+- **`test-proves` → "plan said test X — is it here?"** X is here when **either** holds. **(a)** The diff adds or modifies a test matching X — a changed file on the project's test path (`tests/`, `*_test.py`, `*.test.ts`, `*.spec.ts`, or the project's documented test location) and, when X names a specific test/function, that name appearing in the diff. **(b)** X names an existing test the branch leaves unchanged (`tasks/schema.md` § Test decision: *"existing or new"*), and every test file X names is at the branch tip: read each with `git show "refs/heads/<branch>:<path>"`, braced and quoted as in step 1, and when X names a specific test/function, find that name in the file you read. Note a (b) pass in one line (`2d: <branch>/<task id> — test-proves met by an unchanged test at the tip`). A path absent from the tip (step 1's first fatal, or `fatal: path '…' exists on disk, but not in '…'` when the main checkout still has it) does not meet (b); any other failed read is `unreadable`. If neither holds — including an X that names a test by name alone, with no file, that the diff does not touch — the record claims a test that wasn't delivered → **discrepancy**. (Record-vs-reality only: whether X passes, or is weak, is out of scope here for an existing test as for a new one — that's the verification gate's and the reviewer's coverage judgment, not this gate's.)
 - **`no-test` → "plan said no-test-because-Z — does Z still hold?"** Re-read `Z` against the diff. `Z` **holds** when the diff's character still matches the stated rationale (pure rename/move, config-only, docs-only, covered by an existing named test, `manual_smoke:`-only) — **with the caveat that "config-only" and "docs-only" name a file's extension, not its consequence.** A semgrep rule, a `checks.yml` entry, a CI workflow, a lockfile pin and a lint config are all config, and each is behaviour a project checks; where the diff changes one of those, `Z` holds only if the rationale anticipated *that*, not merely that no `.py` file moved. `Z` is **stale** when the diff now carries behavior changes the rationale didn't anticipate (e.g. `Z` said "pure rename" but the diff edits logic) → **discrepancy**. This carries inherent judgment residue — acknowledged and bounded: you are matching the recorded rationale to the diff, **not** forming a fresh opinion that a test ought to exist.
 - **`missing` → record absent.** This is the **first** notice, not a second one: nothing upstream warns on it any more (an earlier build retired the validator's warn-only test-decision check, which could not see this record at all from `main`). Treat as a discrepancy to surface.
 
@@ -871,7 +903,7 @@ See `REFERENCE.md` § *Step 2d — provenance*.
 
 **This arm runs for every claimed task on every approved branch, including a task item 0 skipped.** It is inside Step 2d's loop, so its reach is that loop's: a branch claiming no roadmap task id — a review-batch branch, which holds a `BATCH-<N>.lock` rather than a `tasks/index.yml` claim, or a hand-cut branch — never enters it and is not covered here. Said plainly rather than left implied, because an earlier draft of this sentence claimed *every branch* and Step 2d cannot deliver that. Item 0's doc-only skip is scoped to *test-decision verification* — it exists because a docs branch carrying a `no test because Z` needs no test hunt. Carrying that skip across to this arm would silence it on precisely the branches most likely to trip it: a doc correction is the archetypal in-branch fix, so doc-only branches are where `## Also fixed` is *most* expected, not least. If item 0 skipped this branch, read the body anyway for this arm alone.
 
-Once the body is in hand, this arm re-reads nothing. Find **every** section under a heading matching `also\s+fixed` (case-insensitive) — a **search, not an equality test**: `## Also fixed (PR 1)` is a real heading in a live consumer corpus and must match. **Two sections in one body is a reachable shape, so do not stop at the first match.** Each section ends at the next heading of the **same or shallower** depth, so a `#### ` sub-heading inside one belongs to it rather than terminating it. **Count three things as headings, because two of them are easy to miss and both fail in the over-counting direction**: an ATX heading indented by up to three spaces is still a heading (four or more is a code block), and a **setext** heading — a line of text underlined by `===` (depth 1) or `---` (depth 2) — is one too. A terminator model anchored to a column-0 `#` sees neither, so the section over-runs into the next one and the tally reports its entries as well. The error a first-match reader makes is an **undercount**, and that is the damaging direction. **Skip fenced content when you look** — a plan that discusses this very rule will quote the heading, and a fence-blind reader then reports check-1 findings against paths the branch legitimately never touched, a fabricated finding, which is the worst outcome this skill has. A fence opens on ``` or `~~~` and closes on a marker using the **same character**, **at least as long** as the opener, **and carrying no info string** — take only headings outside one. **Stated here in full rather than by reference to another skill**, because a rule held only by pointing at another skill's code moves when that code does. All of `/claim-task`'s walkers, the Step 7f script among them, now delegate the closer decision to one `fence_closes` predicate per block, cited at two lines that cannot be swapped for one another — `claim_record.py:93` and `claim-task/SKILL.md:1683`; an opener may carry an info string, a closer may not.
+Once the body is in hand, this arm re-reads nothing. Find **every** section under a heading matching `also\s+fixed` (case-insensitive) — a **search, not an equality test**: `## Also fixed (PR 1)` is a real heading in a live consumer corpus and must match. **Two sections in one body is a reachable shape, so do not stop at the first match.** Each section ends at the next heading of the **same or shallower** depth, so a `#### ` sub-heading inside one belongs to it rather than terminating it. **Count three things as headings, because two of them are easy to miss and both fail in the over-counting direction**: an ATX heading indented by up to three spaces is still a heading (four or more is a code block), and a **setext** heading — a line of text underlined by `===` (depth 1) or `---` (depth 2) — is one too. A terminator model anchored to a column-0 `#` sees neither, so the section over-runs into the next one and the tally reports its entries as well. The error a first-match reader makes is an **undercount**, and that is the damaging direction. **Skip fenced content when you look** — a plan that discusses this very rule will quote the heading, and a fence-blind reader then reports check-1 findings against paths the branch legitimately never touched, a fabricated finding, which is the worst outcome this skill has. A fence opens on ``` or `~~~` and closes on a marker using the **same character**, **at least as long** as the opener, **and carrying no info string** — take only headings outside one. **Stated here in full rather than by reference to another skill**, because a rule held only by pointing at another skill's code moves when that code does. All of `/claim-task`'s walkers, the Step 7f script among them, now delegate the closer decision to one `fence_closes` predicate per block, cited at two lines that cannot be swapped for one another — `claim_record.py:93` and `claim-task/SKILL.md:1692`; an opener may carry an info string, a closer may not.
 See `REFERENCE.md` § *Step 2d — provenance*.
 
 **Why the info-string clause is load-bearing.** A ```` ```json ```` line *inside* a ```` ``` ```` fence is content, not a closer — a reader that accepts it as one believes it has left the fence while it is still inside, and then reads the fence's remaining lines as real sections, the fabricated-finding outcome this paragraph exists to prevent.
@@ -889,7 +921,7 @@ See `REFERENCE.md` § *Step 2d — provenance*.
 
 A finding on any of the three joins item 3's halt with the reason `also-fixed record — <detail>`, and takes the same four dispositions. **Prefer "Hold for fix" over "Waive" on check 1 specifically**: a false line in the record is cheap to delete and expensive to leave, because every later reader treats it as evidence the fix was reviewed.
 
-**2‑after. The `## After merge` read.** From the same body, take every section whose heading text **begins** with `(?:after|post)[\s-]+merg(?:e|ing)` (case-insensitive), so `## After merge`, `## After-merge steps` and `## Post-merge steps` all match and `## Rollback if staging breaks after merging` does not. Find and bound each section exactly as the `2‑also` arm finds its sections, fences skipped. It has the same reach: claimed tasks on approved branches, including a task item 0 skipped. Check nothing and halt on nothing. Absence is the normal case. Carry each section verbatim, with its task ID and branch, to Step 8's `After merge:` line. A branch Step 2a approved as landed is not read.
+**2‑after. The `## After merge` read.** From the same body, take every section whose heading text **begins** with `(?:after|post)[\s-]+merg(?:e|ing)` (case-insensitive), so `## After merge`, `## After-merge steps` and `## Post-merge steps` all match and `## Rollback if staging breaks after merging` does not. Find and bound each section exactly as the `2‑also` arm finds its sections, fences skipped. It has the same reach: claimed tasks on approved branches, including a task item 0 skipped. Check nothing and halt on nothing. Absence is the normal case. Carry each section verbatim, with its task ID and branch, to Step 8's `After merge:` line. A branch Step 2a approved as landed is not read, unless step 0b's line named a `merge record`: then run this arm alone for each task it claims, reading each body from `<default branch>`, which the merge gave it.
 
 **3. On a clean match, pass silently** (carry a `verified` note for Step 8; a leg (b) pass prints its line too). **On any discrepancy, missing record, or unreadable body, halt and ask** (an unreadable named test file counts as an unreadable body) via `AskUserQuestion` (one task at a time, mirroring Step 3c). Present the recorded decision text verbatim, the task ID, **the revision you read it from**, what the diff shows, **the ownership-probe verdict**, and on an `OWED` missing record the `claim_artifacts.py` block 2‑pre printed — in the question you ask or, under `--prepare`, the one you record. Options (single-select) — three always, plus a fourth only when the ownership probe said `CANNOT TELL`:
 
@@ -948,9 +980,10 @@ python3 sysop/scripts/claim_artifacts.py "<branch 1>" "<branch 2>" "<...one argu
 ```bash
 # The changed-file list for THIS pass, read off stdout. Three dots, always — two would
 # render everything the base gained since a branch was cut as though the branch deleted
-# it (the Step 2a note). Run from the repo root.
+# it (the Step 2a note). --no-renames lists a rename under both names, so a code file
+# renamed to a doc name still reads as code. Run from the repo root.
 git rev-parse --verify origin/<default branch> >/dev/null 2>&1 \
-  && git diff --name-only origin/<default branch>...HEAD \
+  && git diff --name-only --no-renames origin/<default branch>...HEAD \
   || echo "NO_ORIGIN_MAIN"
 ```
 
@@ -982,7 +1015,7 @@ Now discover the project's verification commands. Resolve in this order — stop
    **It also never cancels a command item 3 armed.** Item 3 gates each auto-detected command on its own surface appearing in this list, and three of its four bullets can fire on a diff this test calls doc-only: a path under `frontend/` (`package.json`, `tsconfig.json`, a stylesheet), a `Cargo.toml` — which item 3 names *by name* while `.toml` is absent from the code set above — or any other surface's non-code manifest (`go.mod`, `pubspec.yaml`). Where item 3 armed a command, run it. Item 4 decides only what item 3 left unarmed, plus a consumer-declared list under items 1–2. `### Ratchet` needs no decision either way: its snippets filter the changed-file list themselves and short-circuit when the filter comes back empty, which is project-side logic rather than a Sysop skip.
 5. **If none of the above fire and the diff touches code**: stop and ask the user what to run. Do not invent commands. Do not run `pip install` or any state-mutating command during verification — verification is read-only.
 
-**The item-5 stop is about the run, not about this pass — resolve before you skip.** Item 4 decides whether to *run* the list; it does not decide whether the list had to exist. Taken in bare sequence the two collide on the dominant path: this pass's diff is doc-only, item 4 fires, and item 5 is never reached — so a consumer with no `## Pre-merge verification`, no `scripts.verify` and no detectable surface sails through Step 3 and hits "stop and ask the user what to run" at `4a-post`, **after every branch has been merged**, which is the one outcome this step exists to prevent. So run item 5 against the *run*: if no source produced a command list and **any** part of this cycle touches code — this pass's changed-file list, or `git diff --name-only <base> refs/heads/<branch>` (Step 2a's `<base>`) for any approved branch — stop and ask **here**, whether or not item 4 skipped the run. **A detected surface produces a command only for the files it claims:** with no declared list, if item 3's gate over those lists together would arm no command while one of them holds a code file, no source produced one, so ask here. A code file left unclaimed beside an armed command goes on `Unverified surfaces:` and is not this stop.
+**The item-5 stop is about the run, not about this pass — resolve before you skip.** Item 4 decides whether to *run* the list; it does not decide whether the list had to exist. Taken in bare sequence the two collide on the dominant path: this pass's diff is doc-only, item 4 fires, and item 5 is never reached — so a consumer with no `## Pre-merge verification`, no `scripts.verify` and no detectable surface sails through Step 3 and hits "stop and ask the user what to run" at `4a-post`, **after every branch has been merged**, which is the one outcome this step exists to prevent. So run item 5 against the *run*: if no source produced a command list and **any** part of this cycle touches code — this pass's changed-file list, or `git diff --name-only --no-renames <base> refs/heads/<branch>` (Step 2a's `<base>`) for any approved branch — stop and ask **here**, whether or not item 4 skipped the run. **A detected surface produces a command only for the files it claims:** with no declared list, if item 3's gate over those lists together would arm no command while one of them holds a code file, no source produced one, so ask here. A code file left unclaimed beside an armed command goes on `Unverified surfaces:` and is not this stop.
 
 If any command fails, report the failure and **stop**. **A command fails by its own exit status:** run each one bare, never piped into `tail`, `head` or `grep`, whose exit status replaces the command's, and let the tool truncate a long output. Run it as written: never append a command of your own (`; echo "$?"`), whose status would then be the one reported. **Pass `timeout: 600000` to each Bash tool call (10 min)**: the 120 s default kills a full suite. A command killed before it answered, in the foreground or as a background job, answers nothing: report `TIMEOUT: <command>` on Step 8's pre-merge slot when the timeout killed it, `KILLED: <command> — <cause>` when anything else did (low memory, a cancellation), not as a failure. Leave it not run, and continue: `4a-post` runs it again on the merged tree, where a killed test command can be split. Do not push with failing checks. Stopping *here* is free — nothing has been merged, no worktree has been removed, no lock has been dropped — so fix the failure and re-run `/review-close` from the top. (`4a-post` has a stop of its own, and it is not free in the same way; its recovery is stated there per policy.)
 
@@ -1159,7 +1192,7 @@ python3 sysop/scripts/close_arms.py policy "<close-id>"
 
 It reads `<project>/CLAUDE.md § Merge policy` (the same "consumer declares its shape" pattern as Step 3's `§ Pre-merge verification`), records the policy for Step 4d, and prints `POLICY:` and `SOURCE:`, then `ARM: 4-pre-pr` under `pr` and `ARM: none` under `direct`. Use the `POLICY:` it prints. **Exit 2**: stop and show its stderr; a word other than the two below, or a heading other than `## Merge policy`, is one. Two values; **default `direct`** when the section is absent:
 
-- **`direct`** (default) — feature merges, batch close, and doc consolidation land on `main` locally, then `git push origin <default branch>`. Correct for any project whose `main` accepts a direct push (no required status check, no `enforce_admins`). This is the historical flow; a consumer who never configured a merge policy keeps it with zero change.
+- **`direct`** (default) — feature merges, batch close, and doc consolidation land on `main` locally, then `git push origin refs/heads/<default branch>`. Correct for any project whose `main` accepts a direct push (no required status check, no `enforce_admins`). This is the historical flow; a consumer who never configured a merge policy keeps it with zero change.
 - **`pr`** — `main` is never written directly; it is written only through a squash PR. Usually that means assembling everything on a throwaway **integration branch** cut from local `<default branch>` and merged onto the current `origin/<default branch>`, pushing it, and merging it into `main` through a PR — but when a single approved branch already *has* an open PR against `main`, the close lands on that branch instead (see the reuse probe below). Required when `main` is push-protected (a required CI check and/or `enforce_admins`) — a direct push would be rejected. GitHub becomes the sole serialized writer of `main`, which also removes the race against a concurrent auto-merge (e.g. Dependabot) landing on `main` mid-close.
 
 Determine the **merge target** for the rest of Step 4 from the policy, and hold it as a value you write out at each later use — not as a shell variable. Every later reader is in a different fenced block, and nothing survives across one (`WORKFLOW.md` § 8.2a *Persistence boundary*); Step 4a's two merge commands are the readers that matter, and an empty operand there is a `fatal:` at best.
@@ -1196,9 +1229,9 @@ For each approved feature branch (oldest first), merge it into the **merge targe
    **Exit 0** prints the remote branch's SHA: published. **Exit 1** prints `(local-only)`. **Exit 3**: the name is still a placeholder; write it out and re-run, never read it as local-only, which takes the in-place rebase that damages a published branch. **Exit 2**: stop and show its line.
    A stale remote-tracking ref (pushed once, since deleted on the remote) also prints a SHA and so takes the published arm. That is the safe direction: the published arm's only cost is a merge commit in place of a linear replay.
 
-   **Then ask whether a recorded PR head contains any of its commits**, under either policy (Step 4d records each `pr` close's PR head). Write the branch and the merge target out:
+   **Then ask whether a recorded PR head contains any of its commits**, under either policy (Step 4d records each `pr` close's PR head). Write the branch, the merge target, the default branch and the branch's `<base>` out; a resume writes `close_run.py reviewed`'s `BASE:`; a branch with neither (step 0b found it landed, or the prepare recorded none) runs Step 2a step 1's `base` command for it before the first branch's item 1:
    ```bash
-   python3 sysop/scripts/pr_head_check.py "<branch>" "<merge target>"
+   python3 sysop/scripts/pr_head_check.py "<branch>" "<merge target>" "<default branch>" "<base>"
    ```
    - **A branch Step 2a approved as landed in `<ref>`** (step 0b) — its tip is already in `<ref>`, and item 1 prints `RECORDED HEAD: none` for it. Merge it under neither arm of item 2. Record it `merged — already in <ref>` for Steps 4c, 6 and 8.
    - **`RECORDED HEAD: none`** — take item 2's arm as written.
@@ -1206,6 +1239,7 @@ For each approved feature branch (oldest first), merge it into the **merge targe
    - **`RECORDED HEAD: <ref>` and `REPLAY 0 commit(s)`**, on a branch Step 2a approved as **landed by PR #<N>** — every commit on it is already in that PR's squash. Merge it under neither arm of item 2; record it `merged — PR #<N>` for Steps 4c, 6 and 8.
    - **`REPLAY 0 commit(s)` on a branch Step 2a reviewed** (step 0b printed `NOT LANDED`) — its local ref holds nothing new, and step 0b found a reason not to call it landed. Merge it under neither arm and record it **4a-SKIP**, with step 0b's reason, per *When a branch really is skipped* below.
    - **`RECORDED HEAD: not usable`** — the head holding the most of the branch's commits lacks commits the branch carries and the target already has (the branch merged `<default branch>`, or a branch cut after that squash). Take item 2's arm as written, and put the line on Step 8.
+   - **`UNREVIEWED:`**, on a branch item 2 will merge — the merge would bring in commits Step 2's diff did not show. 4a-SKIP it, per *When a branch really is skipped* below, and carry the line to Step 8. See `REFERENCE.md` § *Step 2's base past a recorded head*.
    - **Exit 3** — a placeholder or a `git` failure. Nothing has moved; fix it and re-run.
    - **Any `CLOSED TASK EDITED:` or `RE-ADDED:` line**, on a branch item 2 will merge — the merge target closed or removed a task body the branch edited, or closed one it adds, or holds it in the other of `open/` and `deferred/`. **Under `--headless`, STOP.** Otherwise show the person each `show:` diff. On a `moved it to` line, ask: merge it, and list it on Step 8's `Closed-task edits:`; or 4a-SKIP the branch. On a `deleted it` or `RE-ADDED:` line, 4a-SKIP it. A skipped branch's line returns at every close until a person merges it or reverts the edit on the branch.
    See `REFERENCE.md` § *Squash provenance: why each `pr` close records its PR head*.
@@ -1222,11 +1256,11 @@ For each approved feature branch (oldest first), merge it into the **merge targe
 
 2. **Merge — rebase-then-ff when the branch is local-only, `--no-ff` when it is published.** **If either path below conflicts, go to item 4 before running anything else** — item 4 routes the conflict and nothing between here and there knows one happened. Stated at the command rather than only at item 4: in written order an operator meets the merge first, which is the shape an earlier round caught one step over, where the rule sat 81 lines past the command it governed.
    - **Local-only** (the common case: `/claim-task` branches are usually never pushed under `pr` policy) — rebase, then fast-forward, exactly as before:
-     `git checkout <branch> && git rebase "<merge target>"`, then
+     `git checkout <branch> && git rebase "refs/heads/<merge target>"`, then
      `git checkout "<merge target>" && git merge --ff-only refs/heads/<branch>`
 
      **When item 1 printed `RECORDED HEAD: <ref>`, rebase with `--onto` instead**, which replays only the commits that head does not contain:
-     `git rebase --onto "<merge target>" "<ref>" <branch>`, then the same `git checkout "<merge target>" && git merge --ff-only refs/heads/<branch>`.
+     `git rebase --onto "refs/heads/<merge target>" "<ref>" <branch>`, then the same `git checkout "<merge target>" && git merge --ff-only refs/heads/<branch>`.
      A `status:` conflict that still appears is two actors: STOP, per item 4.
 
    - **Published** (item 1's `git_check.py published` exited 0) — **do not rebase it**, in place or through a throwaway ref. Record the arm, from the main checkout's top level, with the close id `begin` printed written out:
@@ -1237,7 +1271,7 @@ For each approved feature branch (oldest first), merge it into the **merge targe
 
      It prints `ARM: 4a-published`. **Exit 2**: stop and show its stderr.
 
-     **Load this arm when the `exited` command above printed `ARM: 4a-published`**, once per close: a later published branch follows the arm already loaded. Read `${CLAUDE_SKILL_DIR}/steps/4a-published.md`, the `steps/` directory beside this `SKILL.md`, with your file tool and follow it in full. Where its first command says `<skill directory>`, write `${CLAUDE_SKILL_DIR}`. It holds the `--no-ff` merge, its trailers, the recorded-head conflict test and item 3.
+     **Load this arm when the `exited` command above printed `ARM: 4a-published`**, once per close: a later published branch follows the arm already loaded. Read `${CLAUDE_SKILL_DIR}/steps/4a-published.md`, the `steps/` directory beside this `SKILL.md`, with your file tool and follow it in full. Where its first command says `<skill directory>`, write `${CLAUDE_SKILL_DIR}`. It holds the `--no-ff` merge, a recorded head's `-s ours` merge and `flatten`, the trailers and item 3.
 
 <!-- sysop:arm=4a-published -->
 
@@ -1248,7 +1282,12 @@ For each approved feature branch (oldest first), merge it into the **merge targe
    ```
    It prints a `CONFLICTED:` line for each path git left unmerged (`CONFLICTED: none` when there is none), then `ARM: 4a-append` when a Sysop-written shared append file is among them and `ARM: none` when none is. `CONFLICTED: none` while a merge or rebase has stopped means git's list was not read where the merge is: stop and report it. **Exit 2**: stop and show its stderr.
 
-   A conflict in one of the **Sysop-written shared append files** below is the expected multi-branch shape, not a reason to skip: resolve it per the next section — and for `tasks/index.yml`, its `validate_tasks.py` gate must pass before you continue, with the command the gate names for your arm. Abort-and-skip (`git rebase --abort`, report the conflict, downgrade the branch to **4a-SKIP** per *When a branch really is skipped* below) is for conflicts you cannot resolve confidently — genuine code overlap you are not equipped to adjudicate, or a shared-file resolution the validator rejects. **A conflict in the friction log (`sysop/SYSOP_ISSUES.md`) is abort-and-skip**, unless the branch's side only adds entries the merge target already holds word for word: then keep the target's side. Otherwise it is usually two entries given one number, which a person renumbers. **The two arms abort differently, and the published one is the gentler.** Local-only: `git rebase --abort` returns the branch to its pre-rebase tip. Published: there is no rebase to abort — `git merge --abort` restores the *merge target*, and `<branch>` was never touched at any point, so nothing about it needs undoing. Either way the branch and its lock stay intact for the next cycle.
+   A conflict in one of the **Sysop-written shared append files** below is the expected multi-branch shape, not a reason to skip: resolve it per the next section — and for `tasks/index.yml`, its `validate_tasks.py` gate must pass before you continue, with the command the gate names for your arm. Abort-and-skip (`git rebase --abort`, report the conflict, downgrade the branch to **4a-SKIP** per *When a branch really is skipped* below) is for conflicts you cannot resolve confidently — genuine code overlap you are not equipped to adjudicate, or a shared-file resolution the validator rejects. **A conflict in the friction log (`sysop/SYSOP_ISSUES.md`) is abort-and-skip**, unless the branch's side only adds entries the merge target already holds word for word: then keep the target's side. Otherwise it is usually two entries given one number, which a person renumbers. **The two arms abort differently, and the published one is the gentler.** Local-only: `git rebase --abort` returns the branch to its pre-rebase tip. Published: there is no rebase to abort — `git merge --abort` restores the *merge target* (with a recorded head, after the arm's `drop`); `<branch>` was never touched at any point, so nothing about it needs undoing. Either way the branch and its lock stay intact for the next cycle.
+5. **Record the merge, once item 2 merged the branch** (either arm, after any conflict item 4 resolved; never for a branch item 1 recorded `merged — …`), from the main checkout's top level, with the branch, the merge target and the default branch written out:
+   ```bash
+   python3 sysop/scripts/feature_branch.py merged "<branch>" "<merge target>" "<default branch>"
+   ```
+   `RECORDED:`, or under `pr` `NOT RECORDED: the merge target …`: go on. **Exit 1, 2 or 3**: stop and show its line.
 
 #### Sysop-written shared append files — the conflicts this skill causes itself
 
@@ -1279,14 +1318,13 @@ It prints `ARM: 4a-fix` when the count is above 0, and `ARM: none` at 0, which i
 
 <!-- sysop:arm=4a-fix -->
 
-6. **File the notes routed to a task at the start of Step 4d, in one further commit.** Follow `/add-task` Steps 2, 3 and 5.1–5.3: extend a matching open task before opening a new one, `status: open`, and `surfaced_by:` the task ids the note's branch claimed (`[]` for a review-batch branch or the unpushed-main group).
+6. **File the notes routed to a task at the start of Step 4d, in one further commit.** Follow `/add-task` Steps 2, 3, 5.1 and 5.2: extend a matching open task before opening a new one, `status: open`, and `surfaced_by:` the task ids the note's branch claimed (`[]` for a review-batch branch or the unpushed-main group). Then commit them, one argument per id you added and per other file those steps wrote, leaving out `--with` when there is none:
 
    ```bash
-   python3 sysop/scripts/validate_tasks.py
-   python3 sysop/scripts/git_check.py head-is "<merge target>" && git add -- tasks/index.yml <each other file those steps wrote> && git commit -m "docs: review-close file close notes — <N> task(s)"
+   python3 sysop/scripts/close_index.py --merge-target "<merge target>" --file notes "<filed id>" --with "<other file>"
    ```
 
-   Never commit on a red validator: fix the data and re-run. The close commits what `/add-task` leaves uncommitted. Without `tasks/index.yml`, put the notes on Step 8's `Close notes:` line for the human to file.
+   Pass `timeout: 300000` to the Bash tool call; it can wait 120 s for the tracker lock. It commits `HEAD`'s index plus only those entries, their bodies and the `--with` files; a difference left in `tasks/index.yml` afterwards is another writer's, so leave it. **Exit 0** prints `FILE_COMMIT:`. On `ERROR: <merge target> is not at a commit …` a commit may have landed: reconcile as it says before going on. Any other non-zero exit committed nothing: show its stderr, fix what it names in what you filed, never another writer's entry, and re-run it. Without `tasks/index.yml`, put the notes on Step 8's `Close notes:` line for the human to file.
 
 7. **Record for Step 8** the counts, `<fix-sha>`, the verdict and the filed ids.
 
@@ -1302,7 +1340,7 @@ It prints `ARM: 4a-fix` when the count is above 0, and `ARM: none` at 0, which i
 
    ```bash
    git rev-parse --verify origin/<default branch> >/dev/null 2>&1 \
-     && git diff --name-only origin/<default branch>...HEAD \
+     && git diff --name-only --no-renames origin/<default branch>...HEAD \
      || echo "NO_ORIGIN_MAIN"
    ```
 
@@ -1374,7 +1412,7 @@ It prints `ARM: 4a-fix` when the count is above 0, and `ARM: none` at 0, which i
 
    **On every other failure, stop.** Nothing has been pushed, `close_batch.sh` has not run, and no pending-doc has been consumed. Report the failing command with its output. Recovery is per merge policy:
    - **`pr`** — the merges are on the merge target, unpushed. Fix the failure, then re-run `/review-close`: a `pr` run cuts a fresh integration branch every time, so the abandoned one costs a `git branch -D` and nothing else. Under the PR-reuse shape there is no branch to abandon — the extra commits simply stay local until a later run pushes them.
-   - **`direct`** — the merges are on local `main`, unpushed. **Do not `git reset --hard`**: that discards the claim flips and the merges together, and neither is recoverable from `origin`. Leave `main` as it stands. Those commits are now exactly the *unpushed main commits* category Step 1 already enumerates, so once the failure is fixed the next `/review-close` picks them up — and that run's Step 3 verifies them for real, because by then they are on its own tree.
+   - **`direct`** — the merges are on local `main`, unpushed. **Do not `git reset --hard`**: that discards the claim flips and the merges together, and neither is recoverable from `origin`. Leave `main` as it stands. Those commits are now exactly the *unpushed main commits* category Step 1 already enumerates, so once the failure is fixed the next `/review-close` picks them up — and that run's Step 3 verifies them for real, because by then they are on its own tree. That run's Step 2a lands each branch merged here by the record Step 4a item 5 wrote, and closes its batch at Step 4b. A branch item 5 did not record, merged by older scripts, has no commits left, so that run rejects it and closes no batch: for those, once the failure is fixed, from the main checkout, list the batches with `python3 sysop/scripts/review_index.py --list --merged <branch>…`, each branch Step 4a merged written out, and close each one not `Merged` with `bash sysop/scripts/close_batch.sh --merge-target "<default branch>" <N>…`, before that run if it has not run. Pass `timeout: 300000` to the Bash tool call; it can wait 120 s for the tracker lock. That run also keeps each such branch, so once its batch is closed and a close has routed its doc, delete it with `git branch -d <branch>`.
 
 5. **Confirm the gate left the tree clean**, before Step 4b asserts it:
 
@@ -1394,7 +1432,7 @@ It prints `ARM: 4a-fix` when the count is above 0, and `ARM: none` at 0, which i
 
 After all branches are merged and `4a-post` reported green, or continued under item 4's `INHERITED:` or `PRE-EXISTING:`, but **before** doc consolidation.
 
-**Determine the batch set first — this step never said where `<N1> <N2> <N3>` come from.** The set is the review batches whose branches Step 4a actually merged this run, and **the source is `review_tasks.md`**, read through `python3 sysop/scripts/review_index.py --list` with `--merged`, which prints the intersection, tab-separated: each batch whose branch is one of its operands, with its status and its branch. Write every branch Step 4a merged as its own operand, and under the PR-reuse shape, which skips Step 4a, the one approved branch. With no branch merged, run it with no operand: it prints the measured empty.
+**Determine the batch set first — this step never said where `<N1> <N2> <N3>` come from.** The set is the review batches whose branches Step 4a actually merged this run or step 0b landed by a `merge record`, and **the source is `review_tasks.md`**, read through `python3 sysop/scripts/review_index.py --list` with `--merged`, which prints the intersection, tab-separated: each batch whose branch is one of its operands, with its status and its branch. Write every branch Step 4a merged, and each one step 0b's line landed by a `merge record`, as its own operand, and under the PR-reuse shape, which skips Step 4a, the one approved branch. With no branch merged, run it with no operand: it prints the measured empty.
 
 ```bash
 python3 sysop/scripts/review_index.py --list --merged <branch> <branch>
@@ -1549,7 +1587,7 @@ After all branches are merged but **before** pushing:
 
    **PROJECT_STATUS.md §6**: Generate a one-line entry: `<date>: <ID(s)> Complete: <summary>`, or `<date>: <summary>` when the doc names no task ids; these templates write no square brackets. Copy `summary` as the doc has it, here and in any changelog bullet this close writes for the same entry. Pull IDs from `roadmap_ids` AND/OR `review_task_ids` — both kinds belong in the PROJECT_STATUS entry as provenance. **If `PROJECT_STATUS.md` is absent, create it first** — `# Project status`, a blank line, then `## 6. Recent Major Updates` (the one heading item 5's check keys on) — and say `S6: created PROJECT_STATUS.md` on Step 8; a missing file is not a reason to skip the write. Insert at the TOP of Section 6 "Recent Major Updates" (below the section header, above existing entries). Newest branch first.
 
-   **Consolidation clause — a wide close writes ONE §6 entry, not one per branch.** Count the pending-docs this run is routing (the merged-only set from step 1b, the same `<N>` the commit subject carries). **If `<N>` is more than 4**, do not write the per-branch entries above. Write a single one-line entry instead — `<date>: <N> branches merged in one close: <batch or branch list> — per-branch detail in CHANGELOG.md` — and route **every** entry's detail to `CHANGELOG.md` (see § *The changelog contract* below) as a bullet under `## [Unreleased]`, classed by `type` (feature → `### Added`, bugfix → `### Fixed`, everything else → `### Changed`) with ` (<date>)` appended, whatever its `type`. Then §6 reads as one update, which is what a close of many branches is; a squash PR is one update however many branches it consolidated.
+   **Consolidation clause — a wide close writes ONE §6 entry, not one per branch.** Count the pending-docs this run is routing (the merged-only set from step 1b, by doc: a branch may have none). **If `<N>` is more than 4**, do not write the per-branch entries above. Write a single one-line entry instead — `<date>: <N> branches merged in one close: <batch or branch list> — per-branch detail in CHANGELOG.md` — and route **every** entry's detail to `CHANGELOG.md` (see § *The changelog contract* below) as a bullet under `## [Unreleased]`, classed by `type` (feature → `### Added`, bugfix → `### Fixed`, everything else → `### Changed`) with ` (<date>)` appended, whatever its `type`. Then §6 reads as one update, which is what a close of many branches is; a squash PR is one update however many branches it consolidated.
 
    > **Why the cap is on the writer and not on the rotation.** The write above scales with branch count and the rotation below is a **constant**, so without this clause the two invert on exactly the shape `/auto-fix` and `/auto-judge` produce (internal tracker #364): with 6 pre-existing entries and 8 pending-docs, 6 + 8 = 14 rotates down to 6 — discarding all 6 pre-existing entries **and 2 of the 8 just written**, in the commit that wrote them.
    >
@@ -1571,38 +1609,32 @@ After all branches are merged but **before** pushing:
 
    > **Why the second condition.** The Consolidation clause above routes **every** entry's detail to `CHANGELOG.md` on a close of more than 4 pending-docs — *including* the `bugfix` ones. Running this write as well would put **two bullets for one entry under the same class heading, in the same close**: the clause suppresses only the per-branch §6 writes "above", not this one. That is the `/auto-fix` and `/auto-judge` shape, so it is the automated path rather than an edge case. One clause fires or the other does; never both for the same entry.
 
-   **tasks/index.yml**: For each ID in `roadmap_ids` (NOT `review_task_ids` — those are documentary, see the note above), round-trip the index through `yaml.safe_load` to set `status: done` + `completed_date: <today's ISO date>` on the entry, then `git mv` the body file from its current location under `open/` or `deferred/` to the corresponding location under `archive/` and update the entry's `body:` field. The script below is prefix-agnostic — it handles both canonical (`body: open/<TASK_ID>.md`) and `tasks/`-prefixed (`body: tasks/open/<TASK_ID>.md`) shapes by locating the `open` / `deferred` path segment and swapping it for `archive`. It also tolerates pending-docs authored before `roadmap_ids` existed (compat shim — see the **`task_ids` compat shim** block in step 3 above). After all IDs are processed, run the validator (`python3 sysop/scripts/validate_tasks.py` — a single command matching `Bash(python3 sysop/scripts/validate_tasks.py:*)`; an earlier build dropped the shared `PATH` prefix this line used to ride on and gave `validate_tasks.py` its own `sys.path` PyYAML bootstrap, so bare `python3` resolves `yaml` for both venv-only and non-venv consumers — BeanRider ISSUE-0049) — if it exits non-zero, abort the close. The schema invariants for `done` status require: a valid `completed_date`, either a `body:` or an `archive_summary:`, and (ISSUE-0009) the body path must NOT contain an `open/` or `deferred/` segment (a half-migrated state where the status flip wrote but the rename silently no-op'd). Fix any failure before pushing.
+   **tasks/index.yml**: For each ID in `roadmap_ids` (NOT `review_task_ids` — those are documentary, see the note above), round-trip the index through `yaml.safe_load` to set `status: done` + `completed_date: <today's ISO date>` on the entry, then `git mv` the body file from its current location under `open/` or `deferred/` to the corresponding location under `archive/` and update the entry's `body:` field. The script below is prefix-agnostic — it handles both canonical (`body: open/<TASK_ID>.md`) and `tasks/`-prefixed (`body: tasks/open/<TASK_ID>.md`) shapes by locating the `open` / `deferred` path segment and swapping it for `archive`. It also tolerates pending-docs authored before `roadmap_ids` existed (compat shim — see the **`task_ids` compat shim** block in step 3 above). After all IDs are processed, the script runs the validator (`validate_tasks.py`) over the tree it is about to commit, and commits nothing if it fails. The schema invariants for `done` status require: a valid `completed_date`, either a `body:` or an `archive_summary:`, and (ISSUE-0009) the body path must NOT contain an `open/` or `deferred/` segment (a half-migrated state where the status flip wrote but the rename silently no-op'd). Fix any failure before pushing.
 
-   Under `--request-review`, put `--keep-locks` before the ids: `python3 sysop/scripts/close_index.py --keep-locks "<roadmap id>" …`.
+   Under `--request-review`, put `--keep-locks` before the ids: `python3 sysop/scripts/close_index.py --keep-locks --merge-target "<merge target>" "<roadmap id>" …`.
 
    ```bash
    # Run it as written: a PATH prefix, an `&&` compound or `.venv/bin/python3` binds no rule.
    # One quoted argument per roadmap id from step 1c's ROUTE: docs, never a HELD: doc's,
    # and none when they name none. An argument that is not an id (holding `<` or `>`,
    # starting with `-`, or empty) is refused before anything is written.
-   python3 sysop/scripts/close_index.py "<roadmap id>" "<roadmap id>"
+   python3 sysop/scripts/close_index.py --merge-target "<merge target>" "<roadmap id>" "<roadmap id>"
    ```
 
-   Pass `timeout: 300000` to the Bash tool call; it can wait 120 s for the tracker lock. **Its exit must be 0**: anything else means the rows above are incomplete, and the validator below cannot see it, so stop. Then, as its own call:
-
-   ```bash
-   python3 sysop/scripts/validate_tasks.py
-   ```
-
-   **A non-zero exit**: the validator rejected the index; stop the close.
+   Pass `timeout: 300000` to the Bash tool call; it can wait 120 s for the tracker lock. `<merge target>` is the branch Step 4-pre recorded, written out as its bare branch name, not a `refs/heads/` ref. The script commits the flips and the body moves itself, on that branch, as `docs: close <ids>`, and validates the tree it commits first. It prints `INDEX_COMMIT:` with the commit, or `(none: …)` when nothing closed or the branch already holds every flip. The commit takes only this close's flips: another task's uncommitted edit to `tasks/index.yml` stays on disk, unstaged; leave it, it is not this close's. **Its exit must be 0**: anything else means the rows above are incomplete, or that nothing was committed, so stop and show its stderr. A re-run with the same arguments commits what the branch does not yet hold. Do not run the validator on the working tree after it: a claim's uncommitted flip there is not this close's, and the script has validated what it committed.
 
    **UI_Iterations.md** (ui-iteration type only): Generate table row `| <name> | <date> | <summary> | <commit-hash> |`. Append to the markdown table.
 
 
 
-5. **Check what the writes above did, before the pending-docs are deleted.** Run this once every write in item 4 is done. Item 4's script has already staged the index flip and the body renames and reaped the claim artifacts; the shared docs are not staged yet. The check compares `PROJECT_STATUS.md` and the tracked changelog on disk with `HEAD`, which does not yet carry these writes, and it resolves the repository root itself. It checks four things: every line of `PROJECT_STATUS.md` outside §6's entries is unchanged; §6 holds the entries the Rotation check leaves, the new ones above the newest old ones, in order; no line of §6's furniture reached the changelog; and the changelog lost no line and gained no second copy of a class heading, or of `## [Unreleased]`, under `[Unreleased]`. It does not check that a rotated entry reached the changelog, because the dedupe may drop it; that stays yours.
+5. **Check what the writes above did, before the pending-docs are deleted.** Run this once every write in item 4 is done, with one quoted argument per routed doc, the names item 6 deletes. With none routed, skip this item. It compares `PROJECT_STATUS.md` and the tracked changelog on disk with `HEAD`, which lacks these writes. It checks five things: §6 gained the entries those docs owe, and the changelog a bullet per doc when there are more than 4; every line of `PROJECT_STATUS.md` outside §6's entries is unchanged; §6 holds the entries the Rotation check leaves, the new ones above the newest old ones, in order; no line of §6's furniture reached the changelog; and the changelog lost no line and gained no second copy of a class heading, or of `## [Unreleased]`, under `[Unreleased]`. It does not check that a rotated entry reached the changelog, because the dedupe may drop it; that stays yours.
 
    ```bash
-   python3 sysop/scripts/close_check.py
+   python3 sysop/scripts/close_check.py "<routed doc>.md" "<routed doc>.md"
    ```
 
    - **Exit 0:** continue. Carry `ROTATED:` and any `WARN:` line into the Step 8 summary.
-   - **Any other exit:** follow its arm before item 6. A check that did not run (a denied command has no exit code) is not exit 0: stop the close here, before item 6. Load the arm on the exit code, never on a printed line; the arm's rows then read the lines. Every exit the check means prints a `RESULT:` line; an exit with none (a traceback, or a shell's 126 or 127) is the check failing to run: stop, as the pre-flight says. Run, from the main checkout's top level, with the close id `begin` printed and that exit code written out:
+   - **Any other exit:** follow its arm before item 6. A check that did not run (a denied command has no exit code) is not exit 0: stop the close here, before item 6. Load the arm on the exit code, never on a printed line; the arm's rows then read the lines. Every exit the check means prints a `RESULT:` line; an exit with none (a traceback, an `ERROR:`, or a shell's 126 or 127) is the check failing to run. Run, from the main checkout's top level, with the close id `begin` printed and that exit code written out:
 
      ```bash
      python3 sysop/scripts/close_arms.py exited "<close-id>" 4c-check-exit <code>
@@ -1626,7 +1658,7 @@ After all branches are merged but **before** pushing:
 
 7. **Stage, then commit**: `docs: consolidate documentation for <N> merged branches`
 
-   **Stage the shared docs one `git add` per file** — item 4's script already staged `tasks/index.yml` and both halves of each body rename, but the shared-doc edits above were made with the editor and are still unstaged. Add **only** the docs the routing table actually sent this run's entries to:
+   **Stage the shared docs one `git add` per file** — item 4's script already committed `tasks/index.yml` and both halves of each body rename, but the shared-doc edits above were made with the editor and are still unstaged. Add **only** the docs the routing table actually sent this run's entries to:
 
    ```bash
    git add PROJECT_STATUS.md                 # every type
@@ -1635,8 +1667,10 @@ After all branches are merged but **before** pushing:
                                              # (use the project's tracked case — see § The
                                              # changelog contract)
    git add UI_Iterations.md                  # only if a ui-iteration entry was routed there
-   python3 sysop/scripts/git_check.py head-is "<merge target>" && git commit -m "docs: consolidate documentation for <N> merged branches"
+   python3 sysop/scripts/git_check.py head-is "<merge target>" && python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git commit -m "docs: consolidate documentation for <N> merged branches"
    ```
+
+   `STOP: tasks/index.yml has staged changes` means another writer staged an edit there, such as a person's `git add`, and nothing was committed: stop the close and report it. It is not this close's to commit or to unstage; once that writer has committed it, or a person has unstaged it, re-run the command.
 
    > **One `git add` per file, never one command listing them all.** `git add` is **all-or-nothing across its pathspecs**: if any pathspec matches nothing, the whole invocation aborts with `fatal: pathspec '<path>' did not match any files` and stages **none** of the others (verified). `UI_Iterations.md` is consumer-authored and frequently absent — Sysop never creates it — and `CHANGELOG.md` is absent on any close that routed nothing to it (this step creates it only when a write lands there), so a combined `git add PROJECT_STATUS.md CHANGELOG.md UI_Iterations.md` aborts on the majority of close-outs. `-A` does **not** change this: `git add -A <missing-path>` aborts identically. Separate commands mean a missing optional doc costs only its own line.
    >
@@ -1648,25 +1682,19 @@ After all branches are merged but **before** pushing:
    **Then verify the commit carried everything** — a rename-only commit is what this gate is for:
 
    ```bash
-   git log -1 --pretty=%s | grep -q '^docs: consolidate documentation' && git diff --quiet && git diff --cached --quiet
+   git log -1 --pretty=%s | grep -q '^docs: consolidate documentation' && git diff --quiet -- . ':(exclude)tasks/index.yml' && git diff --cached --quiet
    ```
 
-   If that fails, the tree still has unstaged or staged-but-uncommitted consolidation edits: stage the missing file(s) and commit them with the same chained command and message before proceeding (no `--amend`: no rule admits it under `dontAsk`).
+   It leaves `tasks/index.yml` on disk out: item 4 committed this close's flips, so a difference there is another writer's uncommitted edit, such as a claim's flip, and never this close's to commit. If that fails, the tree still has unstaged or staged-but-uncommitted consolidation edits: stage the missing file(s) and commit them with the same chained command and message before proceeding (no `--amend`: no rule admits it under `dontAsk`).
 
-   > **Read the diff before that commit — this is the step that launders a foreign edit in.** `git add` the *named* files the routing table sent this run's entries to, never `-A` and never a bare `git add .`; then `git diff --cached` and confirm every hunk is this close's own work. A stray edit from a Step 2b agent reaches here as an ordinary unstaged modification, and an unread follow-up commit folds it into a commit whose message says "consolidate documentation for N merged branches" — attributed to this close, under a subject that describes something else. If a hunk is not yours, stop and resolve it rather than committing; Step 2b's delta assertion exists to catch it four steps earlier. **Additionally, if this run closed at least one `roadmap_ids` entry** (`close_index.py`'s `CLOSED_IDS:` row was not `(none)`), confirm the index flip is actually in the commit:
-
-   ```bash
-   git show --stat HEAD | grep -q 'tasks/index.yml'
-   ```
-
-   Skip that second check when no pending-doc carried `roadmap_ids` — `tasks/index.yml` is then legitimately untouched and its absence from the commit is correct, not a failure.
+   > **Read the diff before that commit — this is the step that launders a foreign edit in.** `git add` the *named* files the routing table sent this run's entries to, never `-A` and never a bare `git add .`; then `git diff --cached` and confirm every hunk is this close's own work. A stray edit from a Step 2b agent reaches here as an ordinary unstaged modification, and an unread follow-up commit folds it into a commit whose message says "consolidate documentation for N merged branches" — attributed to this close, under a subject that describes something else. If a hunk is not yours, stop and resolve it rather than committing; Step 2b's delta assertion exists to catch it four steps earlier. **If this run closed at least one `roadmap_ids` entry** (`CLOSED_IDS:` was not `(none)`), the index flip is in item 4's commit, not this one: its `INDEX_COMMIT:` row named a commit or `(none: … already holds every flip)`.
 
    **If the commit is silently denied** (auto-mode classifier rejects `git commit` on `main` — a `direct`-policy concern; under `pr` policy this commit lands on the integration branch, not `main`, so it does not hit this wall), the `PermissionDenied` hook surfaces the `!`-escape command and the multi-`-m`-flag rewrite recipe — follow its guidance and relay to the user.
    See `REFERENCE.md` § *Step 4c — provenance*.
 
 ### 4d. Land on `main`
 
-**First, file the notes `4a-fix` routed to a task**, with its item 6, in their own commit. Step 3c's "Unrunnable as specified" defects and waived FAILs go in the same commit, by the same route. With no notes, commit those on their own with item 6's command, its message `docs: review-close file smoke tasks — <N> task(s)`. Every close that lands reaches this line, including one whose Step 4c made no commit. A close that stops earlier lists the notes on Step 8's `Close notes:` line and the defects on its `Manual smoke:` line, unfiled.
+**First, file the notes `4a-fix` routed to a task**, with its item 6, in their own commit. Step 3c's "Unrunnable as specified" defects and waived FAILs go in the same commit, by the same route. With no notes, commit those on their own with item 6's command, `--file smoke` in place of `--file notes`. Every close that lands reaches this line, including one whose Step 4c made no commit. A close that stops earlier lists the notes on Step 8's `Close notes:` line and the defects on its `Manual smoke:` line, unfiled.
 
 How the assembled work reaches `main` depends on the merge policy from Step 4-pre. Run, from the main checkout's top level, with the close id `begin` printed written out:
 
@@ -1694,7 +1722,7 @@ If the project has a deploy-on-push pipeline (Firebase App Hosting, Vercel, Fly.
 
 1. **If a deploy pipeline is configured**, list the deploy builds for the merge commit, list them again after the time the platform usually takes to start one, wait for every build listed to finish, and capture each status. Use whatever CLI fits the platform (`gcloud builds list --filter='substitutions.COMMIT_SHA=<SHA>'`, `firebase apphosting:builds:list`, `vercel ls`, etc.) or the platform's web console. **A failed build makes staging `broken` whatever items 2 and 3 answer, and so does no build on the second listing, unless the skip below applies:** a deploy that did not happen leaves the previous revision serving, and it answers both.
 2. **Run any project-defined post-deploy smoke command**, once every build in item 1 succeeded. Configure this in `<project>/CLAUDE.md` under a § "Post-deploy verification" section — typical shapes are a Playwright smoke test against the staging URL (`BASE_URL=<staging URL> npx playwright test ...`), a curl on a health endpoint, or a synthetic monitor check.
-3. **Manually verify** the app loads and a healthcheck URL responds (`<staging URL>/<healthcheck-path>`), once every build in item 1 succeeded. **Then, for each service those builds deployed, read the revision it is serving, where the platform shows one.** A commit it shows decides: the merge commit, or a later one that contains it (`git merge-base --is-ancestor <SHA> <commit>` exits 0, after `git fetch origin <default branch>`), is the merged one. Where it shows no commit, its image digest must be one a build of the merge commit, or of a commit containing it, produced; where it shows only a creation time, the revision must be created after the merge commit's build started, and the row marks it `(by time)`. A revision that fails the read it gets makes staging `broken`. A service shown with no revision is `not shown` on Step 8's `Staging:` row, and its build is the evidence.
+3. **Manually verify** the app loads and a healthcheck URL responds (`<staging URL>/<healthcheck-path>`), once every build in item 1 succeeded. **Then, for each service those builds deployed, read the revision it is serving, where the platform shows one.** A commit it shows decides: the merge commit, or a later one that contains it (`git merge-base --is-ancestor <SHA> <commit>` exits 0, after `git fetch origin refs/heads/<default branch>`), is the merged one. Where it shows no commit, its image digest must be one a build of the merge commit, or of a commit containing it, produced; where it shows only a creation time, the revision must be created after the merge commit's build started, and the row marks it `(by time)`. A revision that fails the read it gets makes staging `broken`. A service shown with no revision is `not shown` on Step 8's `Staging:` row, and its build is the evidence.
 
 **If staging is broken:** do NOT proceed to cleanup. Open a `fix/` branch immediately. Step 8's `Staging:` row gives the reason, such as `broken — <build> for <SHA> failed`.
 
@@ -1723,6 +1751,12 @@ It prints `ARM: 6-direct` under the `direct` policy, and `ARM: 6-pr-gate` and `A
 **HARD RULE — do not delete a branch whose pending-doc Step 4c step 1c held back.** This applies under **both** policies below and is checked before either list is built. A 1c hold (`hold:` or `user_action`) keeps the doc so a later run can consolidate it; that doc carries a `branch:` field, and step 1b resolves it with `git rev-list --count "refs/heads/<branch>" "^HEAD"`. **Delete the branch and the next close does not resume — it halts**, on step 1b's *"If `refs/heads/<branch>` does not resolve, stop and ask — do not guess in either direction"*, which is the same self-inflicted stop the cherry-pick blockquote above step 1c already describes. The carrier is the doc **and** the branch; holding one without the other converts a deliberate hold into a hard stop on every subsequent close.
 
 So: before cleaning up, list the docs still there with `find sysop/runtime/pending-docs/ -maxdepth 1 -type f -name '*.md'` (no output, or no such directory, is none), read each one's `branch:`, and **exclude those branches from both lists below**. Report them in Step 8's `Remaining:` as retained-for-a-held-doc, with the task id waiting on them. They are deleted by the close that finally consolidates the doc, one run later.
+
+**Then forget the merge records**, under both policies, for every branch Step 4a merged and every branch whose step 0b line named a `merge record`, a branch retained for a held doc included, from the main checkout's top level with each branch written out. Under `--land`, they are the branches on `report.md`'s `Merged:` and `Held-doc branches:` lines. With no such branch, skip it:
+```bash
+python3 sysop/scripts/feature_branch.py forget "<branch>" "<branch>"
+```
+It prints a `FORGOTTEN:` line for each record it removed, then `FORGET: <n> record(s) removed`. **Exit 2 or 3**: stop and show its line.
 
 **`direct` policy — per-branch cleanup** is an arm. **Load this arm when Step 6's `arm` command printed `ARM: 6-direct`.** Read `${CLAUDE_SKILL_DIR}/steps/6-direct.md`, the `steps/` directory beside this `SKILL.md`, with your file tool and follow it in full. Where its first command says `<skill directory>`, write `${CLAUDE_SKILL_DIR}`.
 
@@ -1889,7 +1923,8 @@ Also fixed:     <N branches carrying a section, N lines total across ALL its sec
 After merge:   <for each branch this close merged, each `## After merge` section Step 2d's
                `2‑after` read carried, verbatim, under `<TASK-ID> (<branch>):`> (or "none").
                Nothing for a branch that did not merge, whose PR this close did not see
-               merge, or that Step 2a approved as landed.
+               merge, or that Step 2a approved as landed unless step 0b's line named a
+               `merge record`.
                Steps a human runs now that the work has landed. Nothing checked them, and
                this close did not run them.
 Close notes:   <N collected: N fixed at close (<fix-sha>), N filed (<ids>), N dropped,
@@ -1913,13 +1948,14 @@ Superseded PRs: <branch #PR, …> (or "none") — published branches whose own P
 Closed-task edits: <each `<branch>: <path>` a person chose to merge at Step 4a item 1, and each
                `Rule B: <path>` at Step 4d's push> (or "none")
 Left by 2b:    <each `LOCKED:`, `PREDATES:`, `FOREIGN:`, `KEPT:` and `DISCARDING:` line Step 2b printed> (or "none")
+2b BLOCKED:    <each target the `2b-fix` arm settled: fixed at <sha> and approved, held out, waived, or stopped, with any line it carried> (or "none")
 Merged after review: <each branch a person chose to merge at Step 4a's `4a-moved` ask, with
                `tip`'s line and the commits it listed> (or "none")
 Squash provenance: <`pr` only: "recorded PR #N" | "not recorded — <error>"; each branch
                Step 2a approved as landed (`<branch> — PR #N`); each branch Step 4a
                printed `SKIP` lines for, rebased with `--onto` or merged on the published
-               arm, and those lines; each line the published arm resolved to the
-               target's side; each `not usable` line; each record made by hand>
+               arm after its head's `-s ours` merge, and those lines; each `not usable`
+               line; each record made by hand>
                (or "none")
 Locks cleaned: <the `LOCKS_REMOVED` ids Step 4c printed, and each `BATCH-<N>` Step 6 released>
                (or "none")
@@ -1963,7 +1999,7 @@ Stale pending-docs: <N> (or "none")
   - <filename> (<branch>) — <N> commit(s) landed after `branch_tip: <short SHA>`; the
      collect exited 6, so NOTHING was collected, main is untouched and the branch is
      SKIP'd with its worktree, lock and branch intact. Re-run /document-work on that
-     branch to re-stamp it, then re-run the close.
+     branch to rewrite it, then re-run the close.
      <one line per drifting commit, as the collect printed them>
   - <filename> (<branch>) — `PENDING-DOC COVERED:` by <newer doc>; not stale, not in <N>.
 
@@ -1983,7 +2019,7 @@ Arms:          <close_arms.py check's lines: ARMS:, each ARM NOT LOADED:, CORE:,
 
 Ignored references: <N> (or "none")
   - <branch> — <path> (<file>:<line>), and the answer: committed to the branch at Step 2a
-     step 3a (when its doc carries `branch_tip:`, re-run /document-work on it, then the
+     step 3a (a stale doc: re-run /document-work on it, then the
      close), kept ignored (copied to the main
      checkout), merged without it, the branch rejected, or unanswered (SKIP'd). A check that
      did not run: its error, and whether the human held the branch or merged without it.
@@ -2063,7 +2099,7 @@ Remaining:
      own: name what `hold: <reason>` says is unfinished. The task closes on a later
      `/review-close` after the human finishes it and runs
      `python3 sysop/scripts/pending_doc_hold.py clear <TASK_ID>`. A doc held for both reasons
-     needs both clears.
+     needs both clears, the flag's first.
      **The invariant to check is the ordinary arm's:** every hold must show a
      `Held-back docs:` row AND a retained branch. A hold with neither is a stranded task —
      its carrier is gone and no later run can close it. Do NOT report these under

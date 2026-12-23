@@ -254,9 +254,7 @@ def test_the_collect_still_refuses_a_foreign_branch_doc_from_a_clone(repo: Path)
 
 # ── the caller, not just the block ──
 
-def _flat(text: str) -> str:
-    import re as _re
-    return _re.sub(r"\s+", " ", text)
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 def test_step_3b_states_the_collect_is_not_conditional_on_a_worktree():

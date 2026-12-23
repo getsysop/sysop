@@ -349,11 +349,19 @@ def _extract_atomic_write() -> str:
     the script keeps a plain `cat >`, which is exactly the defect. If the block
     is reshaped, this extraction fails loudly rather than testing a copy nobody
     ships.
+
+    The slice runs from the content heredoc through the create, the write and the
+    trap restore, and stops at the outcome test, which the probe replaces with its
+    own: `RACE_LOST <outcome>` and exit 9, or `WROTE`. The restore helper lives in
+    `_git_lib.sh`, so the probe sources it first, as the script does.
     """
     body = CLAIM_TASK.read_text()
-    start = _find(body, 'LOCK_CONTENT=$(cat <<EOF', "claim_task.sh lock-content heredoc")
-    end = _find(body[start:], '2>/dev/null; then', "the noclobber write's test") + start
-    return body[start:end] + "2>/dev/null; then\n  echo RACE_LOST\n  exit 9\nfi\necho WROTE\n"
+    start = _find(body, "LOCK_CONTENT=$(printf '%s\\n'", "claim_task.sh lock-content printf")
+    end = _find(body[start:], 'if [[ "$LOCK_WRITE" != taken ]]; then',
+                "the lock write's outcome test") + start
+    return (f'source "{CLAIM_TASK.parent / "_git_lib.sh"}" || exit 99\n' + body[start:end]
+            + 'if [[ "$LOCK_WRITE" != taken ]]; then\n  echo "RACE_LOST $LOCK_WRITE"\n'
+              '  exit 9\nfi\necho WROTE\n')
 
 
 class TestAtomicLockCreate:
@@ -402,7 +410,7 @@ class TestAtomicLockCreate:
         r = subprocess.run(["bash", str(script)], cwd=str(tmp_path),
                            capture_output=True, text=True)
         assert r.returncode == 9, (r.returncode, r.stdout, r.stderr)
-        assert "RACE_LOST" in r.stdout
+        assert "RACE_LOST create-failed" in r.stdout, r.stdout
         assert (tmp_path / "t.lock").read_text() == rival, "the rival's lock was clobbered"
 
     def test_the_loser_is_not_told_to_run_release(self):

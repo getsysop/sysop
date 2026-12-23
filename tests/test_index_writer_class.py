@@ -99,6 +99,9 @@ INDEX_READERS = {
     "core/companion/scripts/backfill_completed_dates.py",
     "core/companion/scripts/claim_task.sh",
     "core/companion/scripts/clear_user_action.py",
+    # Phase 526 (`Q-804`): names a staged `tasks/index.yml` as the usual foreign path its
+    # refusal stops on; reads and writes only `review_tasks.md`.
+    "core/companion/scripts/close_batch.sh",
     # Phase 461 (`Q-404`): names the index as what its mutex guards; reads nothing.
     "core/companion/scripts/_tracker_lock.py",
     # Phase 366: the unattended land reads a task's flags and blast_radius at a commit
@@ -132,6 +135,9 @@ INDEX_READERS = {
     "core/skills/_shared/permission-guard.md",
     "core/skills/auto-build/SKILL.md",
     "core/skills/claim-task/SKILL.md",
+    # Phase 526 (`Q-804`): its section on the claim and release commits explains why they are
+    # built from HEAD's index; it asks no one to compose an entry.
+    "core/skills/claim-task/REFERENCE.md",
     "core/skills/codebase-review/SKILL.md",
     "core/skills/daily-summary/SKILL.md",
     "core/skills/release/SKILL.md",
@@ -145,6 +151,9 @@ INDEX_READERS = {
     "core/skills/roadmap/SKILL.md",
     "core/skills/security-audit/SKILL.md",
     "core/skills/sitrep/SKILL.md",
+    # Phase 526 (`Q-804`): Step 1d's note names another session's claim flip as what its
+    # pathspec commit keeps out; /triage never reads or writes the index.
+    "core/skills/triage/SKILL.md",
     "install.sh",
     "packs/python/companion/checks.yml.fragment",
     "packs/python/companion/convention_map.md",
@@ -1416,13 +1425,19 @@ def test_step4c_joins_the_mkstemp_roster_rather_than_standing_apart():
         # Step 7f's body writer, a shipped script since Phase 386 (`Q-409` P3).
         "claim_record.py (Step 7f)": (REPO_ROOT / "core/companion/scripts/claim_record.py", 1),
         "auto-build Step 5.1": (REPO_ROOT / "core/skills/auto-build/SKILL.md", 1),
+        # Three since Phase 526 (`Q-804`): the two index writers, and the temporary GIT index
+        # `index_status_commit` builds the claim and release commits in, which is not a
+        # tasks/index.yml writer but is counted because the count is per file.
         "claim_task.sh --commit-claim + --release":
-            (REPO_ROOT / "core/companion/scripts/claim_task.sh", 2),
+            (REPO_ROOT / "core/companion/scripts/claim_task.sh", 3),
         # Step 3c's answer recorder (Phase 330), which writes a pending doc's frontmatter,
         # not the index: `smoke_record.py` since Phase 387 (`Q-409` P3). Step 4c's index
         # writer left review-close for `close_index.py` in Phase 386.
         "smoke_record.py (Step 3c recorder)": (REPO_ROOT / "core/companion/scripts/smoke_record.py", 1),
-        "close_index.py (Step 4c)": (REPO_ROOT / "core/companion/scripts/close_index.py", 1),
+        # Two since Phase 524 (`Q-767`): the index write, and the temporary GIT index the
+        # `--merge-target` commit is built in, which is not a tasks/index.yml writer but is
+        # counted because the count is per file.
+        "close_index.py (Step 4c)": (REPO_ROOT / "core/companion/scripts/close_index.py", 2),
         "clear_user_action.py":
             (REPO_ROOT / "core/companion/scripts/clear_user_action.py", 1),
         # `Q-442`, Phase 271 — moved here out of `STILL_FIXED_NAME`.
@@ -2017,7 +2032,9 @@ ASSESSED_NOT_THE_CLASS = {
     ("core/companion/scripts/close_batch.sh", "TMP_FILE"): 2,  # :1439 and :1517
     # `local tmp_file="${TASKS_FILE%.md}.$$.md.tmp"` — invisible to the first
     # predicate because of the `local` prefix, so it was in neither list.
-    ("core/companion/scripts/batch_work.sh", "tmp_file"): 1,
+    # And `write_batch_lock`'s `tmp_file="${locks_dir}/.BATCH-${batch_num}.lock.$$.tmp"`
+    # (`Q-802`, Phase 519): the lock is written whole, then renamed into place.
+    ("core/companion/scripts/batch_work.sh", "tmp_file"): 2,
     # `TMP="${DST}.$$.tmp"` — Phase 272 (`Q-448`); previously declared debt.
     # Not `mktemp`: it creates 0600, and `chmod +x` on that is 0711, not 0755.
     ("core/companion/scripts/install_hooks.sh", "TMP"): 1,

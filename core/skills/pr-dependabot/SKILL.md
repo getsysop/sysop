@@ -1,7 +1,7 @@
 ---
 name: pr-dependabot
-description: Sweep open Dependabot PRs on the GitHub repo — classify each by ecosystem + semver, then merge the safe ones (patch/minor, green CI), hold majors, and close pip + superseded. Dry-run by default. GitHub/Dependabot-specific by design.
-argument-hint: "[--execute] [--json] [--repo owner/name]"
+description: Sweep open Dependabot PRs on the GitHub repo — classify each by ecosystem + semver, then merge the safe ones (patch/minor, green CI), hold majors, and close superseded PRs, plus pip PRs when asked with --close-pip. Dry-run by default. GitHub/Dependabot-specific by design.
+argument-hint: "[--execute] [--close-pip] [--json] [--repo owner/name]"
 model: opus
 ---
 <!-- sysop:model-roles frontmatter=reasoning -->
@@ -19,9 +19,8 @@ repo's auto-merge setting and prints the reading as one line of the plan —
 `allowed`, `not allowed`, or `unknown` with a reason. Step 2 and § *Replacing
 a server-side auto-merge workflow* route on it.
 
-**This is the first Sysop skill that talks to GitHub.** Every other skill is
-local git only. It shells out to `gh` (the GitHub CLI) and therefore requires
-`gh` installed + authenticated. It is **GitHub/Dependabot-specific by design** —
+It shells out to `gh` (the GitHub CLI) and therefore requires `gh` installed +
+authenticated. It is **GitHub/Dependabot-specific by design** —
 if a project uses Renovate or GitLab, that is a sibling skill (`pr-renovate`,
 …), not a rename. It is the first of an intended `pr-*` family (a later
 `pr-review` would cover human PRs); `pr-dependabot` is scoped narrowly on
@@ -43,7 +42,7 @@ Read `.claude/settings.json` (and `.claude/settings.local.json` if present — a
 - `Bash(gh pr list:*)` — enumerate open Dependabot PRs
 - `Bash(gh pr view:*)` — resolve `mergeable` + CI status per PR
 - `Bash(gh pr merge:*)` — merge safe updates (only reached under `--execute`)
-- `Bash(gh pr close:*)` — close pip + superseded PRs (only under `--execute`)
+- `Bash(gh pr close:*)` — close superseded PRs, and pip PRs under `--close-pip` (only under `--execute`)
 
 If any are unsatisfied, stop with the `_shared/permission-guard.md` § Algorithm
 step 5 message (one-line reason: "client-side Dependabot PR sweep; shells `gh`
@@ -58,6 +57,9 @@ Parse `$ARGUMENTS`:
 
 - **`--execute`** — actually merge/close per the plan. **Without it, the skill
   is read-only** (lists + classifies + prints, changes nothing).
+- **`--close-pip`** — plan every pip PR as `close-pip`, for a repo whose Python deps
+  another workflow owns (pip-compile, say). Without it, pip PRs are left for the human.
+  Pass it only when the human did: never infer it from the repo.
 - **`--json`** — emit the structured plan as JSON (for orchestrator consumption,
   consistent with `/sitrep --json`): an object whose `native_auto_merge` holds
   the reading (`state`, `reason`) and whose `plans` holds one entry per PR.
@@ -78,7 +80,7 @@ Run the planner read-only, regardless of whether the human asked for
 `--execute`:
 
 ```bash
-python3 sysop/scripts/pr_dependabot.py [--repo owner/name]
+python3 sysop/scripts/pr_dependabot.py [--close-pip] [--repo owner/name]
 ```
 
 Print the plan verbatim. Its `native auto-merge:` line is the reading —
@@ -87,8 +89,13 @@ plan has no such line, the installed `pr_dependabot.py` predates the probe:
 treat the reading as `unknown`. The plan then lists each open Dependabot PR
 with its classified action (`merge` / `hold` / `surface` / `close-pip` /
 `close-superseded`), the CI + mergeable gate for merge candidates, and a
-one-line reason. If the output ends "No open Dependabot PRs. Nothing to
-sweep.", stop here — nothing to do.
+one-line reason. If the output ends "No open Dependabot PRs. Nothing to sweep.",
+stop here — nothing to do.
+
+A `close-pip` row when `--close-pip` was not passed, or an `unrecognized arguments:
+--close-pip` error, comes from an older `pr_dependabot.py`, which closes pip PRs
+unasked and reads any `chore(deps)` title as pip: do not run `--execute`; tell the
+human to run `install.sh --update` first.
 
 ## Step 2: Gate on human confirmation before executing
 
@@ -106,23 +113,22 @@ the plan looks right before running it — merges are hard to walk back.
 Only after that answer:
 
 ```bash
-python3 sysop/scripts/pr_dependabot.py --execute [--repo owner/name]
+python3 sysop/scripts/pr_dependabot.py --execute [--close-pip] [--repo owner/name]
 ```
 
 The executor re-checks each merge candidate at merge time: it polls `gh pr view`
 until `mergeable` resolves out of `UNKNOWN` (GitHub computes it lazily), and
 **skips any PR whose CI is not green or whose `mergeable` is not `MERGEABLE`** —
-a red or conflicted PR is left open, never force-merged. pip and superseded PRs
-are closed with an explanatory comment. Print the executor's result lines
+a red or conflicted PR is left open, never force-merged. `close-pip` and
+`close-superseded` PRs are closed with an explanatory comment. Print the executor's result lines
 verbatim, including the repeated second-merge-actor line when the reading is
 `allowed`.
 
 ## Step 3: Report what's left for the human
 
 After a sweep, the `hold` and `surface` PRs remain open by design — they need
-human judgment (majors, untrusted-publisher Action bumps, grouped/security
-updates that don't parse to a single semver). Briefly list them so the human
-knows what to look at next. Do not merge them.
+human judgment (majors, untrusted-publisher Action bumps, pip bumps, grouped/security
+updates that don't parse to a single semver). Briefly list them so the human knows what to look at next. Do not merge them.
 
 ## Classification policy (reference)
 
@@ -134,16 +140,22 @@ rules live in `sysop/scripts/pr_dependabot.py`; this table is the human-readable
 | npm / docker **patch** or **minor** | **merge** | auto-merge if CI green + `MERGEABLE` |
 | github-actions **patch**/**minor**, trusted publisher | **merge** | same gate; publisher must be on the allowlist |
 | github-actions **patch**/**minor**, *untrusted* publisher | **surface** | supply-chain risk — Actions run in CI with secrets |
-| **any** ecosystem **major** | **hold** | human review (even trusted publishers) |
-| pip / `chore(deps)` | **close-pip** | Python deps owned by the pip-compile workflow |
-| superseded duplicate | **close-superseded** | older open PR for same package+dir, lower target |
+| any other **major** | **hold** | human review (even trusted publishers) |
+| pip **patch**/**minor** | **surface** | human decides |
+| pip, any bump, under `--close-pip` | **close-pip** | the human said another workflow owns Python deps |
+| superseded duplicate | **close-superseded** | older open PR for same package, dir and base branch, lower target |
 | grouped / unparseable version | **surface** | no single semver to decide on |
+
+The ecosystem comes from the PR's branch (`dependabot/<ecosystem>/…`), and from the
+title's scope only when the branch names none. `chore(deps)` and `chore(deps-dev)`
+name no ecosystem. When the branch and the scope name different ones, or the title
+does not parse, the PR is surfaced.
 
 Two rules are deliberate improvements over a naive auto-merge:
 
 1. **Majors are held even from trusted publishers.** The real history had a
    trusted-publisher allowlist that merged a *major* Action bump (`gitleaks
-   2→3`) because it ignored semver. Here, semver wins: any major is held.
+   2→3`) because it ignored semver. Here, semver wins: a major is never merged.
 2. **github-actions auto-merge requires a trusted publisher.** A malicious
    Action update runs in CI with repository secrets — a higher-stakes
    supply-chain surface than an npm devDependency. The allowlist
@@ -152,10 +164,12 @@ Two rules are deliberate improvements over a naive auto-merge:
 ### Supersession is scoped to the currently-open set
 
 `close-superseded` only fires when **two or more PRs are open *right now*** for
-the same package + directory; it keeps the highest target version and closes the
-rest. It is **never** computed over history — the same package is bumped
-repeatedly over weeks, each PR merging before the next opens, and a
-history-scoped check would false-flag every earlier bump. Dependabot also
+the same package, directory and base branch; it keeps the highest target version and
+closes the rest. A held major is compared only with other majors. A PR whose ecosystem
+is unknown or disputed is never part of a duplicate set. It is **never** computed over
+history — the same package is bumped repeatedly over weeks, each PR merging before
+the next opens, and a history-scoped check would false-flag every earlier bump.
+Dependabot also
 auto-closes its own superseded PRs ("Looks like X is up-to-date now"), so this
 handler is a safety net for the race window, not a primary job. A PR whose title
 gives no target version (unparseable or grouped) is never part of a duplicate

@@ -307,7 +307,8 @@ def test_the_core_names_the_reuse_operand_and_the_empty_run():
     from skill_runner_text import text_of
     text = " ".join(text_of(Path(__file__).resolve().parents[1]
                             / "core/skills/review-close/SKILL.md").split())
-    assert ("Write every branch Step 4a merged as its own operand, and under the PR-reuse shape, "
+    assert ("Write every branch Step 4a merged, and each one step 0b's line landed by a "
+            "`merge record`, as its own operand, and under the PR-reuse shape, "
             "which skips Step 4a, the one approved branch. With no branch merged, run it with no "
             "operand: it prints the measured empty.") in text
 

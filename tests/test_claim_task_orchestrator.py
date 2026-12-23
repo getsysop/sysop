@@ -600,7 +600,7 @@ CONDITIONAL_ALLOWLIST = (
     "the halt-on-blocker gate were all bypassed",                 # narrating #220
     "a consumer that has not run the installer",                  # gitignore note
     "do not run from the project root",                           # executor prompt
-    "If both are absent, skip",                                   # executor: no verification section
+    "If the section is absent, skip",                             # executor: no verification section
     "skip cleanly with an explicit note if the dev server",       # executor: UI verify
     "Skip the chain when the executor returned",                  # Step 8 auto-mode chaining
     # Phase 323, fix-by-default (`Q-591`). A condition on FILING, the step the rule makes
@@ -1400,8 +1400,13 @@ def orchestrator_problems(text=None, record=None) -> list[str]:
     # QUOTES the anti-pattern ("the tempting recovery is \"continue to the
     # executor anyway\""), and firing on it is the module's named failure mode:
     # the sentence forbidding the thing tripping the guard for it.
+    # Local, not a parity count over everything before the match: Phase 526 deleted a rule
+    # bullet holding one unmatched `"` (a permission-rule prefix), and the whole-file parity
+    # flipped, reading the quoted anti-pattern as an instruction. Nor any quote: its round
+    # (lens B) found `"proceed to 7e"` quoted as an instruction passing. Only a quote the
+    # sentence names as the tempting recovery is exempt.
     for m in re.finditer(r"(?i)proceed to 7e|continue to the executor", flat):
-        if flat[:m.start()].count('"') % 2 == 1:
+        if re.search(r'(?i)tempting recovery[^.]{0,40}\*?"$', flat[max(0, m.start() - 80):m.start()]):
             continue
         if not negated(flat, m.start()):
             p.append(f"something instructs the run to reach the executor regardless: "
@@ -1613,7 +1618,7 @@ def orchestrator_problems(text=None, record=None) -> list[str]:
             p.append("Step 7f's release no longer passes --delete-branch -- claim_task.sh "
                      "defaults DELETE_BRANCH=false, so the branch survives and the next "
                      "claim reuses it from a stale fork point")
-        if "git rev-list --count <default branch>..refs/heads/<BRANCH_NAME>" not in s7f:
+        if "git rev-list --count refs/heads/<default branch>..refs/heads/<BRANCH_NAME>" not in s7f:
             p.append("Step 7f deletes the branch without first establishing it is empty -- "
                      "claim_task.sh uses `git branch -D`, and a force delete of a branch "
                      "carrying work is data loss")
@@ -1626,10 +1631,16 @@ def orchestrator_problems(text=None, record=None) -> list[str]:
         # `head-is-not`), the resolved `<default branch>` placeholder (Phase 254,
         # `Q-377`: never the literal `main`), and `&&` -- a `;` or `||` there is the
         # warn-and-continue arm -- through to this step's own `git commit`.
+        # Since Phase 526 (`Q-804`) the plan commit names its one path, and the release
+        # commit runs inside `claim_task.sh --commit-release`, which applies Rule A itself
+        # (`tests/test_claim_commit_from_head.py` pins that refusal), so step 4's guard is
+        # that command as its own fenced line.
         chained = re.compile(
             r'^python3 sysop/scripts/git_check\.py head-is "<default branch>"'
-            r'(?: && git add [^\n;|&]+)? && git commit -m "[^"\n]+"$', re.M)
-        rule_a = len(chained.findall(s7f))
+            r'(?: && git add [^\n;|&]+)? && git commit -m "[^"\n]+"'
+            r'(?: -- "<BODY_PATH_AS_RESOLVED>")?$', re.M)
+        release = re.compile(r'^bash sysop/scripts/claim_task\.sh --commit-release <CLAIM_ID>$', re.M)
+        rule_a = len(chained.findall(s7f)) + len(release.findall(s7f))
         if rule_a < 2:
             p.append(f"Step 7f carries {rule_a} INTACT main-push-guard Rule A assert(s), "
                      f"not 2 -- both the plan commit and the release commit run in the "
@@ -1643,6 +1654,14 @@ def orchestrator_problems(text=None, record=None) -> list[str]:
         if all(i >= 0 for i in at):
             for _n in (1, 3):  # steps 2 and 4, zero-indexed
                 seg = body_of.get(_n, "")
+                if _n == 3:
+                    if not release.search(seg):
+                        p.append("Step 7f step 4 no longer commits the release with "
+                                 "`claim_task.sh --commit-release <CLAIM_ID>`")
+                    elif re.search(r"git commit ", seg):
+                        p.append("Step 7f step 4 commits outside `--commit-release`, which "
+                                 "is the commit's Rule A")
+                    continue
                 commits = re.findall(r"git commit ", seg)
                 if not commits:
                     p.append(f"Step 7f step {_n + 1} no longer commits")
@@ -2432,9 +2451,13 @@ SKILL_MUTATIONS = {
     # Anchor re-pinned in Phase 254: the bullet gained the `<default branch>`
     # resolution instruction (`Q-377`), which made the old anchor a no-op — the
     # stale-anchor bucket caught it, which is the whole reason that bucket exists.
+    # Phase 526's round (lens B, S12): a quoted instruction is not the quoted anti-pattern.
+    "quoted proceed instruction": (
+        "- **abandon** → release the claim, **and commit the release**:",
+        '- **approve** → "proceed to 7e" regardless of the review.\n- **abandon** → release the claim, **and commit the release**:'),
     "prose delete of the artifact dir": (
-        "- **abandon** → release the claim, **and commit the release** (resolve `<default branch>`",
-        "- **abandon** → remove the artifact directory, then release the claim (resolve `<default branch>`"),
+        "- **abandon** → release the claim, **and commit the release**:",
+        "- **abandon** → remove the artifact directory, then release the claim:"),
     # -- optional-ising outside the previously-scanned slices (13/13) -----
     "7a declared optional": ("### Step 7a: Spawn the planner",
                              "### Step 7a: Spawn the planner\n\n> **This step is OPTIONAL and may be skipped.**"),

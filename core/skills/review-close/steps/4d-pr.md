@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 4d-pr 8f6e6c795caa6155 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 4d-pr b3d438c9dfded191 "<skill directory>"
 ```
 
 It prints `LOADED: 4d-pr`. **Exit 2**: stop and show its stderr.
@@ -20,7 +20,7 @@ Write the integration branch, `merge/review-close-<close-id>` from Step 4-pre, o
 #    `Bash(git push origin:*)` allow-rule, and `gh pr create --head` works off the pushed ref.
 python3 sysop/scripts/git_check.py head-is "<integration branch>" && git push origin "refs/heads/<integration branch>"
 # 2b. print local <default branch>'s SHA; carry it to Step 6 as PUSHED FROM.
-git rev-parse "<default branch>"
+git rev-parse "refs/heads/<default branch>"
 # 3. open the PR against main. Run it BARE — `gh pr create` prints the new PR's URL to
 #    stdout and its last path segment is the number Step 2 needs. Do NOT capture it: an
 #    allow-rule does not match past an assignment, so `PR_REF="$(gh pr create …)"` routes
@@ -42,7 +42,7 @@ gh pr create --base <default branch> --head "<integration branch>" \
 #    (fast-forward; NEVER --force, per Rule C). A non-zero check pushed nothing: STOP.
 python3 sysop/scripts/git_check.py head-is "<approved branch name>" && git push origin "refs/heads/<approved branch name>"
 # 2b. print local <default branch>'s SHA; carry it to Step 6 as PUSHED FROM.
-git rev-parse "<default branch>"
+git rev-parse "refs/heads/<default branch>"
 # 3. no `gh pr create` — Step 2 below merges the PR number the Step 4-pre probe printed.
 ```
 
@@ -115,7 +115,7 @@ gh pr view "<PR>" --json state,mergedAt --jq '{state, mergedAt}'
 >
 > preceded by a block of `hint: git merge --no-ff` / `hint: git rebase` noise. That is **expected, benign, post-merge local housekeeping**, not a merge failure — `gh` swallows the error and the local branch is deleted anyway. It fires for every `pr` consumer that used `/claim-task` (its `open → in_progress` flip commits to local `main`) or whose Step 1b saved `review_tasks.md`, which is nearly all of them.
 >
-> **In the PR-reuse shape it does *not* fire** — reuse condition 3 requires local `main` to hold nothing the approved branch does not already carry (**not** that `origin/<default branch>..<default branch>` is empty — the widened form admits a branch that was brought up to date with `git merge <default branch>`, and such a branch leaves real local-only commits on `main`), so local `main` is an ancestor of `origin/<default branch>` and `gh`'s fast-forward succeeds. Expect the message in one shape and not the other; in neither shape is it the verdict.
+> **In the PR-reuse shape it does *not* fire** — reuse condition 3 requires local `main` to hold nothing the approved branch does not already carry (**not** that `origin/<default branch>..<default branch>` is empty — the widened form admits a branch that was brought up to date with `git merge refs/heads/<default branch>`, and such a branch leaves real local-only commits on `main`), so local `main` is an ancestor of `origin/<default branch>` and `gh`'s fast-forward succeeds. Expect the message in one shape and not the other; in neither shape is it the verdict.
 >
 > **Run command 6 regardless of what command 5 exited with** — that is the entire point. If your shell aborts the block early, re-run the state probe on its own; the verdict is unchanged either way. Do **not** write `gh pr merge … || true`: `gh` reports genuine failures through that exit status too, and masking it buys nothing when the next command already decides the outcome.
 
@@ -133,7 +133,7 @@ gh pr view "<PR>" --json state,mergedAt --jq '{state, mergedAt}'
   gh api "repos/{owner}/{repo}/check-runs/<job id>/annotations" --jq '.[].message'
   ```
   **`NEVER STARTED`** is *could not measure*, like command 4b's `0`: **change no code for it.** Report the check as never started, with its annotation, and give the remedy: the human clears the cause the annotation names (only the account owner can raise an Actions budget), types `! gh run rerun <run id> --failed` (no seeded rule matches it), and resumes at command 4 when the re-run finishes. Do not re-run `/review-close` before the cause clears; its checks meet the same refusal. **`RAN`**, a probe that errors, and a failing check with any other link (a Status API context, a third-party app) are reported as failing checks, as below. When both kinds fail, report both: the re-run clears only the never-started ones, and the rest are fixed as below before command 4 is resumed. See `REFERENCE.md` § *A check that never started*.
-- **Report** the PR URL and the failing check name(s), and each `## After merge` section Step 2d carried, under `<TASK-ID> (<branch>, after PR #<N> merges):`, then **STOP** — do not force-merge, do not fall back to a direct `git push origin <default branch>`, do not loop. Authority to merge belongs to the PR's required checks, not this skill. **Put the close id `begin` printed in this report, and do not run Step 8's `check` at this stop:** a recovery that resumes at command 4 continues this close, and its Step 6 `arm` and Step 8 `check` take that id.
+- **Report** the PR URL and the failing check name(s), and each `## After merge` section Step 2d carried, under `<TASK-ID> (<branch>, after PR #<N> merges):`, then **STOP** — do not force-merge, do not fall back to a direct `git push origin refs/heads/<default branch>`, do not loop. Authority to merge belongs to the PR's required checks, not this skill. **Put the close id `begin` printed in this report, and do not run Step 8's `check` at this stop:** a recovery that resumes at command 4 continues this close, and its Step 6 `arm` and Step 8 `check` take that id.
 - Leave the integration branch, the feature branches and every remaining worktree and lock **in place**. Step 3b has already removed the approved branches' worktrees, and Step 4c the locks and pending docs it consolidated. **Skip Step 6 entirely** this run — its cleanup is gated on a confirmed merge (see Step 6's merge-policy gate).
 - **In the integration-branch shape, recover on the stuck branch; do not re-run `/review-close`**: a re-run merges the same branches without Step 4c's work. Check out the integration branch. To fix a check, commit the fix there, run `4a-post`'s resolved command list on it, and only when that passes push it with `git push origin "refs/heads/<integration branch>"`; for a check that only needs re-running, re-run it. Then resume at command 4. Put the `PUSHED FROM` SHA in this stop's report: Step 6 needs it.
 - **In the PR-reuse shape the recovery is different, and the sentence above does not apply.** There is no integration branch to orphan and no new one to cut: the stuck PR is the consumer's own, still open, now carrying the Step 4b/4c commits, and a re-run's probe finds that same PR again and lands on it again. That re-run is still safe — `close_batch.sh` is idempotent (its `sed` substitutions no-op on already-`Merged` batches) and Step 4c finds no pending-docs the second time because the first run deleted them, so it skips consolidation rather than double-applying it. What it is *not* is self-healing: re-running cannot clear a red required check. Fix the check, then re-run; or if the branch has become unmergeable (`BEHIND`/`DIRTY`), rebase it onto `origin/<default branch>` and push, which makes reuse condition 5 hold again. If you would rather stop reusing it, delete nothing — just let the next run fail condition 5 or close the PR by hand, and the integration-branch shape takes over.

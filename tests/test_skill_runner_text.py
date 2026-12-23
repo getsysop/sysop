@@ -201,12 +201,12 @@ def test_today_every_skill_is_its_core_but_review_closes_arms():
     two, and Phase 406 (P5) Step 2b's four, and Phase 411 (P5) Step 3c's signal arm, and Phase 415
     (P5) Step 4-pre's `pr` shapes, and Phase 416 (P5) Step 6's three policy runs, and Phase 429
     (P5) Step 4a's published arm, and Phase 430 (P5) Step 2a step 3a's answers and 4a-post 3a's
-    pre-scan outcomes, so the widened guards read every skill's core plus those files. When another step moves, this is the line that
+    pre-scan outcomes, and Phase 534 added Step 2b's `2b-fix`, so the widened guards read every skill's core plus those files. When another step moves, this is the line that
     changes."""
     cores = sorted(SKILLS.glob("*/SKILL.md"))
     at = cores.index(SKILLS / "review-close" / "SKILL.md") + 1
     steps = [SKILLS / "review-close" / "steps" / f"{a}.md"
-             for a in ("1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map", "2b-no-conventions", "2b-twin-spawn",
+             for a in ("1b-dirty-primary", "2a-ignored-refs", "2b-fix", "2b-leak", "2b-map", "2b-no-conventions", "2b-twin-spawn",
                        "3b-collect-exit", "3b-rollback", "3c-signals", "4-pre-pr", "4a-append", "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan", "4a-published", "4b-batches", "4c-check-exit", "4c-unmerged", "4d-direct", "4d-pr", "6-direct", "6-pr-cleanup", "6-pr-gate", "prepare-resume",
                        "request-review-land")]
     assert RT.runner_files(SKILLS) == cores[:at] + steps + cores[at:]
