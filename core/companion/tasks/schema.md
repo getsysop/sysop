@@ -270,7 +270,7 @@ that reason, which also released the close-path hold. So the pending doc carries
 does not finish a task the doc names, and Step 1c holds the doc on `hold:` **or** a truthy
 `user_action`. Clearing `user_action` does not release a doc that carries `hold:`; removing the
 `hold:` does, with `python3 sysop/scripts/pending_doc_hold.py clear <TASK_ID>`, once no task it names
-still has `user_action` set. That is not the `user_action_done:`
+still has `user_action` set; it first asks whether the doc's `summary:` still describes the task. That is not the `user_action_done:`
 companion refused above: `hold:` is a different fact, kept on the pending doc rather than the task.
 
 **Why the WHOLE doc waits rather than just the status flip, because the narrower design is the one you
@@ -326,7 +326,10 @@ and Step 8's report prints it, verbatim, under the task's ID, for each branch th
 checks nothing and halts on nothing: by then the merge has happened and there is nothing left to
 stop. The report is the reminder. Only a task an approved branch claims is read, so a hand-cut
 branch, a review batch or a pending doc's own body is not. It is printed once, by the close
-that merges the branch, or in a stuck close's report when its PR did not merge.
+that merges the branch, or in a stuck close's report when its PR did not merge, or in a `direct`
+close's report when it stops after consolidating its docs, or by the next close for a branch a
+stopped `direct` close had merged before that (by its merge record, or in the reason for rejecting
+it when older scripts wrote none).
 
 **Not `manual_smoke:`, and not `## User ops (do these first)`.** `manual_smoke:` halts the close
 *before* the merge, and `## User ops` steps usually come first (a convention, not a guarantee — see

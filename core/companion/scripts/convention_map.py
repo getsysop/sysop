@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""convention_map.py — `/review-close` Step 2b: run the consumer's convention-map program.
+"""convention_map.py — `/review-close` Step 2b: run the consumer's convention-map program, or cut the map.
 
 A consumer that keeps its path-routed rules in its convention map can name a program that cuts,
 for one review target, the map sections that govern the paths the target changed. It is declared
@@ -15,8 +15,10 @@ main checkout's top level:
     python3 sysop/scripts/convention_map.py check
     python3 sysop/scripts/convention_map.py run "<target>" "<default branch>"
 
-`check`, once per close. Exit 0 with `MAP: none` when nothing is declared. Exit 3 with
-`MAP: <the declaration>` when a program is declared and may run. Exit 2 with `STOP:` when the
+`check`, once per close. Exit 0 with `MAP: none` when nothing is declared and the project has no
+convention map. Exit 3 with `MAP: <the declaration>` when a program is declared and may run, or
+with `MAP: built-in (<the maps>)` when none is declared and `.claude/convention_map.project.md` or
+`.claude/convention_map.md` exists: `run` then cuts the copy itself. Exit 2 with `STOP:` when the
 declaration cannot be used: the block is malformed, the path is not a plain repository-relative
 `.py` file inside the checkout (a symlink included), a word is not plain, or the project's
 `## Unattended close class` admits the program's path. An unattended merge could then rewrite
@@ -29,14 +31,32 @@ committed copy, removes this target's earlier copy, then runs
     python3 -I <program> <words> <target> <default branch>
 
 from the top level, with a time limit and without the script's own directory on the import path
-(`-I`). The contract the program meets: it writes
+(`-I`). `<target>` and `<default branch>` are names, not refs: the program reads them as
+`refs/heads/<name>` in a git revision (`unpushed-main` names no branch: its commits are
+`refs/remotes/origin/<default branch>..refs/heads/<default branch>`), since git resolves a bare name to a same-named tag
+first. The contract the program meets: it writes
 `sysop/runtime/2b-conventions-map-<the first 12 hex of sha256(target)>.md` in this checkout and
 prints `COPY: <that path> (<n> characters)`; on failure it exits non-zero. This script prints
 the program's other output lines, then, once the copy exists, is non-empty and is exactly `n`
-characters, `COPY: <absolute path> (<n> characters)`, and exits 0. Anything else (a non-zero
+characters, ends the copy on a blank line and its `END OF COPY <12 hex>` line (the short last
+line a reviewer's receipt quotes; `n` still counts the program's text alone), prints
+`COPY: <absolute path> (<n> characters)`, and exits 0. Anything else (a non-zero
 exit, the time limit, no `COPY:` line, another path, a missing, empty or mis-sized copy) is
 `STOP:` with exit 2, and the close stops: a review with no map would be a weaker gate that
 reports nothing.
+
+**The built-in cut**, when no program is declared: `run` reads the overlay and the shipped map
+beneath it, as `security_map_filter.py` reads the security maps, and keeps every section the
+target's diff may reach by that script's strict rule. A `##` section is dropped only when its
+heading parses as `## <globs> — <Name>` with nothing but backticked globs, commas and spaces in
+the glob field, every glob concrete, and none matches the diff; a
+placeholder glob (`<api module>`) or a heading it cannot parse keeps its section, and so does the
+text above a map's first section. The diff basis is `gate_verdict.py`'s, the security twin's. It
+writes the same copy path a program writes, prints a `MATCHED:`, `OMITTED:`, `PLACEHOLDER:` or
+`UNMATCHABLE:` line for each section the rule named, then the `COPY:` line, and exits 0. A copy
+that keeps no `##` section (only the text above each map's first one) closes its text with a line
+saying so. Every copy then ends on a blank line and its `END OF COPY` line, and `COPY:` counts the
+text before it.
 
 `path <target>`, for a step that hands a copy cut earlier (`4a-fix`'s re-check, a resume): exit 0
 with `COPY: <path>` when this target's copy exists and is non-empty, else exit 3 with `ABSENT:`.
@@ -54,8 +74,13 @@ from typing import NoReturn
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _key_value import CLASS_KEYS, CLASS_TITLE, section_pairs_in  # noqa: E402
 from convention_size import CONFIG_TITLE, Malformed, Unreadable, config, load  # noqa: E402
+import security_map_filter as smf  # noqa: E402  (convention_size imports it too)
+from gate_verdict import Refuse  # noqa: E402
 
 TIMEOUT = 300
+# The convention maps the built-in cut reads: the consumer overlay, then the shipped map beneath it.
+MAPS = (".claude/convention_map.project.md", ".claude/convention_map.md")
+NOTHING_KEPT = "No `##` section of the convention map reaches this target's diff.\n"
 # Segments may start with a dot (`.claude/tools/cut.py`, a governing home no unattended merge can
 # change); `.` and `..` are refused separately.
 PROGRAM = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.][A-Za-z0-9_.-]*)*\.py")
@@ -135,11 +160,21 @@ def declaration(top: Path) -> tuple[str, list[str]] | None:
     return program, words
 
 
+def present_maps(top: Path) -> list[str]:
+    """The convention maps the built-in cut would read, as `security_map_filter.cut` finds them."""
+    return [rel for rel in MAPS if (top / rel).is_file()]
+
+
 def cmd_check() -> int:
-    found = declaration(top_level())
+    top = top_level()
+    found = declaration(top)
     if found is None:
-        print("MAP: none")
-        return 0
+        maps = present_maps(top)
+        if not maps:
+            print("MAP: none")
+            return 0
+        print(f"MAP: built-in ({', '.join(maps)})")
+        return 3
     print("MAP: " + " ".join([found[0], *found[1]]))
     return 3
 
@@ -155,7 +190,10 @@ def cmd_run(target: str, default: str) -> int:
     top = top_level()
     found = declaration(top)
     if found is None:
-        stop(f"no `map:` in `## {CONFIG_TITLE}`; run `check` first, and `run` only on its exit 3")
+        if not present_maps(top):
+            stop(f"no `map:` in `## {CONFIG_TITLE}` and no convention map; run `check` first, "
+                 "and `run` only on its exit 3")
+        return builtin_run(top, target, default)
     program, words = found
     # Compared as git objects, not bytes: a checkout conversion (`core.autocrlf`, an `eol` or
     # `ident` attribute) changes the bytes of a file git itself calls unmodified.
@@ -204,10 +242,47 @@ def cmd_run(target: str, default: str) -> int:
         stop(f"{copy} is empty")
     if len(body) != n:
         stop(f"{copy} holds {len(body)} characters; {program} said {n}")
+    try:
+        smf.write(copy, smf.end_copy(body, copy.name), prefix=".2b-conventions-map-")
+    except Refuse as e:
+        stop(str(e))
     for line in lines:
         if not COPY.fullmatch(line):
             print(line)
     print(f"COPY: {copy} ({n} characters)")
+    return 0
+
+
+def builtin_run(top: Path, target: str, default: str) -> int:
+    """The built-in cut: `security_map_filter.cut` over the convention maps, into this target's
+    copy, the path a declared program writes."""
+    copy = copy_path(top, target)
+    try:
+        copy.unlink()
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        stop(f"cannot remove the earlier copy {copy}: {e}")
+    c = smf.Cut()
+    try:
+        tip, base = smf.ends(target, default)
+        smf.cut(top, MAPS, base, tip, c)
+        kept = c.kept
+        if not c.sections_kept:
+            kept = kept + [NOTHING_KEPT]
+        text = "".join(kept)
+        smf.write(copy, smf.end_copy(text, copy.name), prefix=".2b-conventions-map-")
+    except Refuse as e:
+        for line in c.whole:
+            print(line)
+        stop(f"the built-in cut failed for {target}: {e}")
+    for line in c.whole:
+        print(line)
+    for label, items in (("MATCHED", c.matched), ("OMITTED", c.omitted),
+                         ("PLACEHOLDER", c.placeholder), ("UNMATCHABLE", c.unmatchable)):
+        for item in items:
+            print(f"{label}: {item}")
+    print(f"COPY: {copy} ({len(text)} characters)")
     return 0
 
 

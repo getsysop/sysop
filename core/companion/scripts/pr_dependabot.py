@@ -15,14 +15,26 @@ can merge these PRs itself, so this sweep would be a second merge actor),
 unreadable response). `unknown` never stops the run; the plan proceeds as if the
 setting were off.
 
+A PR's ecosystem is read from its branch (`dependabot/<ecosystem>/…`), and from the
+title's scope when the branch names none. The scope is the consumer's commit prefix,
+and Dependabot's `include: scope` writes `deps` or `deps-dev` there, a dependency
+type that names no ecosystem. When the two name different ones, a person decides.
+
+A pip PR is left for a person unless the run has `--close-pip`, which closes every
+pip PR: for a repo whose Python deps another workflow owns (pip-compile, say). Nothing
+in a repo's files says that reliably, so the script does not guess it.
+
 Merge policy (validated against ~50 real PRs on the project this was extracted from):
 
     npm / docker  patch|minor   -> merge   (gated on green CI + MERGEABLE)
     github-actions patch|minor   -> merge   (ONLY if publisher is trusted)
+    pip           patch|minor     -> surface (human decides)
+    pip, with --close-pip         -> close   (whatever the bump)
     *              major          -> hold    (human review)
-    pip / chore(deps)             -> close   (Python deps owned by pip-compile)
-    superseded duplicate          -> close   (older PR for same pkg+dir, lower
-                                              target version, both open NOW)
+    superseded duplicate          -> close   (older PR for same pkg+dir+base
+                                              branch, lower target version, both
+                                              open NOW; a held major supersedes
+                                              only another major)
     grouped / unparseable version -> surface (human decides; never superseded,
                                               since there is no target version
                                               to keep the highest of)
@@ -36,6 +48,7 @@ handler is a safety net for the race window, not a primary job.
 Usage:
     python3 sysop/scripts/pr_dependabot.py                 # dry-run plan (open PRs)
     python3 sysop/scripts/pr_dependabot.py --execute       # act on the plan
+    python3 sysop/scripts/pr_dependabot.py --close-pip     # plan pip PRs as closes
     python3 sysop/scripts/pr_dependabot.py --json          # structured plan to stdout
     python3 sysop/scripts/pr_dependabot.py --repo owner/n  # override repo autodetect
     python3 sysop/scripts/pr_dependabot.py --validate      # replay vs closed history
@@ -62,13 +75,32 @@ from _log import _sanitize_log
 
 DEPENDABOT_AUTHOR = "app/dependabot"
 
-# chore(<scope>): the scope maps to a Dependabot ecosystem. `deps` is this
-# repo's label for pip security bumps (pip itself is excluded from
-# dependabot.yml, but security updates bypass the ecosystem exclusion).
+# Dependabot names its branch `dependabot<sep><ecosystem><sep>[<dir><sep>]<package>…`.
+# `pull-request-branch-name` can set `<sep>` to `/`, `-` or `_`, and can write the
+# underscores inside a name as `-`, so a name is matched against this list, a longer
+# one before its own prefix. A name not listed leaves the PR to the title's scope.
+BRANCH_ECOSYSTEMS = (
+    "npm_and_yarn", "github_actions", "docker_compose", "docker", "pip", "uv", "bun",
+    "bundler", "cargo", "composer", "conda", "deno", "devcontainers", "dotnet_sdk",
+    "elm", "go_modules", "gradle", "helm", "hex", "maven", "nuget", "opentofu",
+    "pub", "submodules", "swift", "terraform",
+)
+BRANCH_RE = re.compile(
+    r"dependabot(?P<sep>[/_-])(?P<eco>"
+    + "|".join(name.replace("_", "[_-]") for name in BRANCH_ECOSYSTEMS)
+    + r")(?P=sep)(?P<rest>.+)", re.I)
+BRANCH_TO_ECOSYSTEM = {
+    "npm_and_yarn": "npm",
+    "github_actions": "github-actions",
+}
+ECOSYSTEMS = {BRANCH_TO_ECOSYSTEM.get(name, name) for name in BRANCH_ECOSYSTEMS}
+
+# chore(<scope>): read only when the branch names no ecosystem. `deps` and
+# `deps-dev` are absent on purpose: they name a dependency type, and a PR known
+# only by one is surfaced.
 SCOPE_TO_ECOSYSTEM = {
     "npm": "npm",
     "actions": "github-actions",
-    "deps": "pip",
     "pip": "pip",
     "docker": "docker",
 }
@@ -102,7 +134,7 @@ TITLE_RE = re.compile(
 
 PR_FIELDS = (
     "number,title,state,mergeable,mergeStateStatus,statusCheckRollup,"
-    "labels,headRefName,url"
+    "labels,headRefName,baseRefName,url"
 )
 
 # The repo setting the `enablePullRequestAutoMerge` mutation refuses on ("Auto
@@ -150,6 +182,7 @@ class Plan:
     state: str = "OPEN"    # terminal state (used by --validate)
     ci: str = "unknown"    # green | failing | pending | none | unknown
     mergeable: str = "UNKNOWN"
+    base: str = ""         # the branch the PR merges into
 
     def to_dict(self) -> dict:
         return {
@@ -312,7 +345,29 @@ def _publisher(pkg: str) -> str:
     return pkg.split("/", 1)[0] if "/" in pkg else pkg
 
 
-def classify(pr: dict) -> Plan:
+def _alnum(text: str) -> str:
+    """Letters and digits only, after Dependabot's own `/.` -> `/dot-` rewrite, which
+    it makes in a branch name for a path such as `.github/workflows/x.yml`."""
+    return re.sub(r"[^a-z0-9]", "", f"/{text}".replace("/.", "/dot-").lower())
+
+
+def branch_ecosystem(branch: str, pkg: str, directory: str) -> str | None:
+    """The ecosystem a Dependabot branch names, or None. A branch template can put a
+    directory or a package where the ecosystem goes, so the rest of the branch must
+    hold the title's directory, and its package or the ten-digit hash that ends a
+    group's branch (`multi-<hash>`, `<group>-<hash>`)."""
+    m = BRANCH_RE.match(branch)
+    if not m:
+        return None
+    rest = _alnum(m["rest"])
+    if _alnum(directory) not in rest or not (
+            _alnum(pkg) in rest or re.search(r"[/_-][0-9a-f]{10}$", m["rest"], re.I)):
+        return None
+    name = m["eco"].lower().replace("-", "_")
+    return BRANCH_TO_ECOSYSTEM.get(name, name)
+
+
+def classify(pr: dict, close_pip: bool = False) -> Plan:
     """Classify a single PR into an action. Supersession is applied later, over
     the full open set (see mark_superseded)."""
     m = TITLE_RE.match(pr["title"])
@@ -321,24 +376,34 @@ def classify(pr: dict) -> Plan:
         state=pr.get("state", "OPEN"),
         ci=ci_state(pr.get("statusCheckRollup")),
         mergeable=pr.get("mergeable", "UNKNOWN"),
+        base=pr.get("baseRefName") or "",
     )
     if not m:
         return Plan(ecosystem="?", pkg="?", bump=None, to_version=None,
                     directory=None, action="surface",
                     reason="unparseable title — human decides", **base)
 
-    eco = SCOPE_TO_ECOSYSTEM.get(m["scope"], m["scope"])
+    from_branch = branch_ecosystem(pr.get("headRefName") or "", m["pkg"], m["dir"] or "")
+    from_scope = SCOPE_TO_ECOSYSTEM.get(m["scope"])
+    eco = from_branch or from_scope or m["scope"]
     bump = semver_bump(m["from"], m["to"])
     plan = Plan(ecosystem=eco, pkg=m["pkg"], bump=bump, to_version=m["to"],
                 directory=m["dir"], action="surface", reason="", **base)
 
-    if eco == "pip":
-        plan.action, plan.reason = "close-pip", "pip owned by pip-compile workflow"
+    if from_branch and from_scope and from_branch != from_scope:
+        plan.ecosystem = "?"
+        plan.reason = (f"the title says {from_scope}, the branch says {from_branch} — "
+                       f"human decides")
+    elif eco == "pip" and close_pip:
+        plan.action, plan.reason = "close-pip", "pip, closed on --close-pip"
     elif bump is None:
         plan.action = "surface"
         plan.reason = "grouped/unparseable version — human decides"
     elif bump == "major":
         plan.action, plan.reason = "hold", f"{eco} major bump — human review"
+    elif eco == "pip":
+        plan.action = "surface"
+        plan.reason = f"pip {bump} — human decides (--close-pip closes every pip PR)"
     elif eco == "github-actions":
         if _publisher(m["pkg"]) in TRUSTED_ACTION_PUBLISHERS:
             plan.action = "merge"
@@ -359,10 +424,14 @@ def classify(pr: dict) -> Plan:
 def mark_superseded(plans: list[Plan]) -> None:
     """Flip older duplicates to close-superseded, IN PLACE.
 
-    Two PRs are duplicates when they share (ecosystem, pkg, directory) and both
-    are still candidates (merge/hold/surface). Keep the highest target version;
-    the rest are superseded. Only fires when ≥2 such PRs coexist in the open set
-    passed in — never across history.
+    Two PRs are duplicates when they share (ecosystem, pkg, directory, base branch)
+    and both are still candidates (merge/hold/surface). Keep the highest target
+    version; the rest are superseded. A held major waits for a person, so it never
+    supersedes the patch or minor a person could take meanwhile. Only fires when ≥2
+    such PRs coexist in the open set passed in — never across history.
+
+    A PR whose ecosystem is unknown or disputed never groups: two packages of one
+    name can sit in two ecosystems.
 
     A PR with no target version, or a grouped title, never groups: an
     unparseable title keys as ('?', '?', None) and a grouped title
@@ -373,12 +442,13 @@ def mark_superseded(plans: list[Plan]) -> None:
     for i, p in enumerate(plans):
         if p.action not in ("merge", "hold", "surface"):
             continue
-        if p.to_version is None:
+        if p.to_version is None or p.ecosystem not in ECOSYSTEMS:
             continue
         m = TITLE_RE.match(p.title)
         if m and m.group("also"):
             continue
-        groups.setdefault((p.ecosystem, p.pkg, p.directory), []).append(i)
+        key = (p.ecosystem, p.pkg, p.directory, p.base, p.action == "hold")
+        groups.setdefault(key, []).append(i)
 
     for idxs in groups.values():
         if len(idxs) < 2:
@@ -396,8 +466,8 @@ def mark_superseded(plans: list[Plan]) -> None:
                                    f"(#{plans[winner].number})")
 
 
-def build_plans(prs: list[dict]) -> list[Plan]:
-    plans = [classify(pr) for pr in prs]
+def build_plans(prs: list[dict], close_pip: bool = False) -> list[Plan]:
+    plans = [classify(pr, close_pip) for pr in prs]
     mark_superseded(plans)
     plans.sort(key=lambda p: -p.number)
     return plans
@@ -441,8 +511,8 @@ def execute(plans: list[Plan], repo: str | None) -> list[str]:
             results.append(f"✅ #{p.number} merged — {p.pkg} {p.to_version}")
         elif p.action == "close-pip":
             _gh(["pr", "close", str(p.number), "--comment",
-                 "Closing: Python dependencies are managed by the pip-compile "
-                 "workflow, not Dependabot. (pr-dependabot)"], repo)
+                 "Closing: this repository does not take pip updates from "
+                 "Dependabot. (pr-dependabot)"], repo)
             results.append(f"❌ #{p.number} closed — pip ({p.pkg})")
         elif p.action == "close-superseded":
             _gh(["pr", "close", str(p.number), "--comment",
@@ -519,6 +589,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Classify & sweep Dependabot PRs.")
     ap.add_argument("--execute", action="store_true",
                     help="act on the plan (merge/close); default is dry-run")
+    ap.add_argument("--close-pip", action="store_true",
+                    help="close every pip PR (another workflow owns Python "
+                         "deps); default leaves them for a person")
     ap.add_argument("--json", action="store_true",
                     help="emit the structured plan as JSON")
     ap.add_argument("--repo", help="owner/name (default: autodetect from cwd)")
@@ -530,12 +603,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.validate:
             prs = _list_prs(args.repo, "all", args.limit)
-            plans = build_plans(prs)
+            plans = build_plans(prs, args.close_pip)
             print(render_validation(plans))
             return 0
 
         prs = _list_prs(args.repo, "open", args.limit)
-        plans = build_plans(prs)
+        plans = build_plans(prs, args.close_pip)
         reading = probe_auto_merge(args.repo, prs)
 
         if args.json:

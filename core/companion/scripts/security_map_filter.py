@@ -10,8 +10,8 @@ cannot disagree about what matched:
 run from the repo root, after the target's `gate_verdict.py lookup security` missed. `<target>`
 is a branch, or `unpushed-main` for the unpushed-main group; the diff basis is the one
 `gate_verdict.py` keys on (the target's commit and its `ends` base: a branch's newest common
-ancestor with `<default branch>` or `origin/<default branch>`, or the group's merge-base with
-`origin/<default branch>`).
+ancestor with `<default branch>` or `origin/<default branch>`, or where a usable recorded PR head
+and the branch meet, or the group's merge-base with `origin/<default branch>`).
 
 The maps are `.claude/security_map.project.md` (the consumer overlay) and
 `.claude/security_map.md` beneath it, read from the top level of the checkout. `install.sh`
@@ -26,7 +26,9 @@ the map's `###` headings route paths too (a consumer's `### \\`migrations/*.sql\
 that names none). The target spawns when one of them, placeholders aside, matches the diff.
 
 **The cut reads strictly.** A `##` section is DROPPED only when its own heading parses as
-`## <globs> — <Name>` with every glob concrete, no heading in the section carries a placeholder,
+`## <globs> — <Name>`, `<globs>` holding backticked globs and nothing but commas and spaces
+between them (`` `ledger.beancount` and any code that opens it `` names more than its glob, so it
+cannot be ruled out), with every glob concrete, no heading in the section carries a placeholder,
 and no glob in any of its headings matches. Every other section is kept: a placeholder glob
 (`<api module>`) cannot rule a path out, and a heading this cannot parse names nothing it could
 rule out. Text before a map's first section, and under a `#` heading, is kept. A map with a fence
@@ -39,9 +41,15 @@ and `--no-renames` says so explicitly. Braces are expanded first (`*.{ts,tsx}`),
 or `./` is dropped. A glob git cannot read is printed as `UNMATCHABLE:` and treated as matching,
 so it keeps its section and spawns the twin rather than skipping it.
 
+`cut` is shared: `convention_map.py` cuts the convention maps by the same strict rule when the
+project declares no convention-map program.
+
 Writes, in the MAIN checkout's `sysop/runtime/`:
     2b-security.md                       both maps, verbatim: the full copy
-    2b-security-<hash of target>.md      the kept sections, verbatim, in the same order
+    2b-security-<hash of target>.md      the kept sections, verbatim, in the same order; above
+                                         10,000 characters, where it is handed by path, then a
+                                         blank line and its `END OF COPY <12 hex>` line
+                                         (the hex digests the file's name and its text)
 
 Prints, then exits:
     0   SPAWN <target> — <n> of <m> map sections matched
@@ -156,9 +164,12 @@ def tokens(text: str) -> list:
 
 
 def strict(text: str) -> list:
-    """The heading's globs when it parses as `## <globs> — <Name>`, else none."""
+    """The heading's globs when it parses as `## <globs> — <Name>` and its glob field holds only
+    backticked globs, commas and spaces, else none."""
     m = SECTION_RE.match("## " + text)
-    return tokens(m.group("globs")) if m else []
+    if not m or re.sub(r"`[^`]+`", "", m.group("globs")).strip(" ,\t"):
+        return []
+    return tokens(m.group("globs"))
 
 
 def reaches(base: str, tip: str, globs: list, unmatchable: list) -> bool:
@@ -200,10 +211,29 @@ def sections(text: str):
     return out, found
 
 
-def write(p: Path, text: str) -> None:
+def end_line(body: str, name: str) -> str:
+    """The line a copy handed by path ends on: `END OF COPY` and the first 12 hex of the sha256 of
+    the copy's file name, a NUL and its text. The receipt quotes a copy's last line, and a long one
+    gets elided; this one is short. One reviewer can be handed two copies and give a `READ:` line
+    for each, and two lines that both match one copy void it, so the line must differ per copy:
+    the name makes it differ even when two targets' copies hold the same text."""
+    raw = name.encode("utf-8", "surrogatepass") + b"\0" + body.encode("utf-8", "surrogatepass")
+    return f"END OF COPY {hashlib.sha256(raw).hexdigest()[:12]}"
+
+
+def end_copy(body: str, name: str) -> str:
+    """`body`, then a blank line and its end line for the copy named `name`. The size a writer
+    reports stays `len(body)`.
+    A text with no non-blank line stays as it is, so the receipt's empty-copy stop still fires."""
+    if not body.strip():
+        return body
+    return body + ("" if body.endswith("\n") else "\n") + "\n" + end_line(body, name) + "\n"
+
+
+def write(p: Path, text: str, prefix: str = ".2b-security-") -> None:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".2b-security-")
+        fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=prefix)
     except OSError as e:
         raise Refuse(f"{p} could not be written ({type(e).__name__}: {e})") from e
     try:
@@ -217,18 +247,31 @@ def write(p: Path, text: str) -> None:
         raise
 
 
-def run(target: str, default: str) -> int:
-    if not target.strip() or not default.strip() or re.search(r"<[^<>]*>", target + default):
-        raise Refuse("substitute the target and the default branch")
-    tip, base = ends(target, default)
-    root = top_level()
-    full, kept, matched, omitted, placeholder, unmatchable, count = [], [], [], [], [], [], 0
-    overlay = read_text(root / MAPS[0]) if (root / MAPS[0]).is_file() else None
-    for rel in MAPS:
+class Cut:
+    """What `cut` read and kept: `full` and `kept` are lists of text to join; `whole` lists the
+    maps read whole, in the `WHOLE:` lines `run` prints; `sections_kept` counts the `##` sections
+    kept, a map read whole counting all of its own."""
+
+    def __init__(self):
+        self.full, self.kept, self.whole = [], [], []
+        self.matched, self.omitted, self.placeholder, self.unmatchable = [], [], [], []
+        self.count = self.sections_kept = 0
+
+
+def cut(root: Path, maps: tuple, base: str, tip: str, c: "Cut | None" = None) -> Cut:
+    """Read `maps` (the overlay, then the shipped map beneath it) at `root`, and keep the sections
+    the diff `base`..`tip` may reach, by the strict rule the module docstring states. Shared with
+    `convention_map.py`, which cuts the convention maps by the same rule when the project declares
+    no program of its own. Pass `c` to keep what was read when a later map refuses."""
+    c = Cut() if c is None else c
+    full, kept, matched, omitted, placeholder, unmatchable = (
+        c.full, c.kept, c.matched, c.omitted, c.placeholder, c.unmatchable)
+    overlay = read_text(root / maps[0]) if (root / maps[0]).is_file() else None
+    for rel in maps:
         if not (root / rel).is_file():
             continue
         text = read_text(root / rel)
-        if rel == MAPS[1] and overlay and text.endswith("\n" + overlay):
+        if rel == maps[1] and overlay and text.endswith("\n" + overlay):
             # `install.sh` appends the overlay to the shipped map (Phase 24a); it is read once,
             # live, above. An overlay edited since the last update does not match and is read
             # twice, which repeats a rule and loses none.
@@ -239,9 +282,10 @@ def run(target: str, default: str) -> int:
         kept.append(f"<!-- {rel} -->\n")
         parts, found = sections(text)
         if parts is None:
-            print(f"WHOLE: {rel} has a fence or comment that never closes, so it is kept whole")
+            c.whole.append(f"WHOLE: {rel} has a fence or comment that never closes, so it is kept whole")
             kept.append(text)
-            count += sum(h[1] == 2 for h in found)
+            c.count += sum(h[1] == 2 for h in found)
+            c.sections_kept += sum(h[1] == 2 for h in found)
             placeholder += [h[2] for h in found if h[1] == 2 and any("<" in g for g in tokens(h[2]))]
             globs = [g for h in found for g in tokens(h[2]) if "<" not in g]
             if globs and reaches(base, tip, globs, unmatchable):
@@ -250,7 +294,7 @@ def run(target: str, default: str) -> int:
         for head, body, inner in parts:
             label = body.splitlines()[0].strip() if head else None
             level = head[1] if head else 0
-            count += level == 2
+            c.count += level == 2
             every = [g for h in inner for g in tokens(h[2])]
             concrete = [g for g in every if "<" not in g]
             if level == 2 and len(concrete) < len(every):
@@ -260,7 +304,23 @@ def run(target: str, default: str) -> int:
             elif level == 2 and head[3] and strict(head[2]) and concrete == every:
                 omitted.append(label)
                 continue
+            c.sections_kept += level == 2
             kept.append(body)
+    return c
+
+
+def run(target: str, default: str) -> int:
+    if not target.strip() or not default.strip() or re.search(r"<[^<>]*>", target + default):
+        raise Refuse("substitute the target and the default branch")
+    tip, base = ends(target, default)
+    c = Cut()
+    try:
+        cut(top_level(), MAPS, base, tip, c)
+    finally:
+        for line in c.whole:
+            print(line)
+    full, kept, matched, omitted, placeholder, unmatchable, count = (
+        c.full, c.kept, c.matched, c.omitted, c.placeholder, c.unmatchable, c.count)
     if not matched:
         why = "no security map exists" if not full else (
             f"{len(placeholder)} of {count} map sections still carry placeholder globs")
@@ -271,7 +331,7 @@ def run(target: str, default: str) -> int:
     copy_path = runtime / f"2b-security-{hashlib.sha256(target.encode()).hexdigest()[:16]}.md"
     copy = "".join(kept)
     write(full_path, "".join(full))
-    write(copy_path, copy)
+    write(copy_path, copy if len(copy) <= INLINE_LIMIT else end_copy(copy, copy_path.name))
     print(f"SPAWN {target} — {len(matched)} of {count} map sections matched")
     for label, items in (("MATCHED", matched), ("OMITTED", omitted), ("PLACEHOLDER", placeholder),
                          ("UNMATCHABLE", unmatchable)):

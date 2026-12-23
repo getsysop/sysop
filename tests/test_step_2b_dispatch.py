@@ -169,9 +169,11 @@ def test_the_security_twin_is_a_second_fleet_with_its_own_gate():
     # removed is guarding the word, not the behaviour.
     assert carries(step, "VERDICT: BLOCKED` authority")
     assert carries(step, "advisory only — was considered and refused")
-    assert carries(step, "Step 4 already treats *any* `BLOCKED` as a stop"), (
-        "the twin's verdict no longer routes into Step 4's stop -- an advisory "
-        "security lens is the filed state with one more line of output"
+    # Phase 534 (`Q-333`): Step 4 no longer stops on a BLOCKED; it settles every one through the
+    # `2b-fix` arm (fix, hold, waive or stop), the twin's included.
+    assert carries(step, "Step 4 already settles *any* `BLOCKED` the same way"), (
+        "the twin's verdict no longer routes into Step 4's handling of a BLOCKED -- an "
+        "advisory security lens is the filed state with one more line of output"
     )
     for inversion in ("advisory only and the close proceeds",
                       "as advisory only", "the close proceeds"):

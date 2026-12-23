@@ -502,7 +502,10 @@ def test_the_mark_is_only_in_step_7_after_its_commit():
     text = SKILL.read_text(encoding="utf-8")
     step7 = text.index("## Step 7:")
     step8 = text.index("## Step 8:")
-    [commit] = [m.start() for m in re.finditer(r"^git commit -m ", text[step7:step8], re.M)]
+    # Since Phase 526 (`Q-804`) the commit is chained after the staged-index check.
+    [commit] = [m.start() for m in re.finditer(
+        r'^(?:python3 sysop/scripts/git_check\.py nothing-staged "tasks/index\.yml" && )?git commit -m ',
+        text[step7:step8], re.M)]
     commit += step7
     hits = [m.start() for m in re.finditer(r"--mark\b", text)]
     assert hits, "the population is empty"

@@ -373,11 +373,11 @@ def test_close_arms_agy_approval_and_unpushed_main_pin_binding(tmp_path):
 
     # Disallowed flag under preview stops before creating a receipt.
     (repo / "CLAUDE.md").write_text("## Merge policy\n\npr\n", encoding="utf-8")
-    bad = _run_py("close_arms.py", "begin", "--request-review", *arms, cwd=repo, env=agy_env)
+    bad = _run_py("close_arms.py", "begin", "--request-review", f"scripts={close_arms.SCRIPTS_DIGEST}", *arms, cwd=repo, env=agy_env)
     assert bad.returncode == 2 and "Antigravity preview" in bad.stderr
 
     (repo / "CLAUDE.md").write_text("## Merge policy\n\ndirect\n", encoding="utf-8")
-    begun = _run_py("close_arms.py", "begin", "", *arms, cwd=repo, env=agy_env)
+    begun = _run_py("close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *arms, cwd=repo, env=agy_env)
     assert begun.returncode == 0, begun.stderr
     cid = begun.stdout.split()[1]
 
@@ -429,7 +429,7 @@ def test_close_run_agy_prepare_resume_and_cross_harness_refusal(tmp_path):
     head = _git(repo, "rev-parse", "HEAD").stdout.strip()
 
     agy_env = {"SYSOP_AGY_LIFECYCLE": "1"}
-    begun = _run_py("close_arms.py", "begin", "--prepare", *sorted(close_arms.ARMS), cwd=repo, env=agy_env)
+    begun = _run_py("close_arms.py", "begin", "--prepare", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo, env=agy_env)
     cid = begun.stdout.split()[1]
     receipt = repo / "sysop/runtime/close-arms" / f"{cid}.tsv"
     close_arms.append(receipt, "agy-review", "unpushed-main", head)
@@ -455,7 +455,7 @@ def test_close_run_agy_prepare_resume_and_cross_harness_refusal(tmp_path):
     assert bad_codex.returncode == 2 and "different harness" in bad_codex.stderr
 
     # Agy resume re-records unpushed main while unchanged, and refuses once moved.
-    cid2 = _run_py("close_arms.py", "begin", f"--resume {run_id}", *sorted(close_arms.ARMS),
+    cid2 = _run_py("close_arms.py", "begin", f"--resume {run_id}", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
                    cwd=repo, env=agy_env).stdout.split()[1]
     rev_ok = _run_py("close_run.py", "reviewed", run_id, cid2, cwd=repo, env=agy_env)
     assert rev_ok.returncode == 0 and f"REVIEWED: main {head}" in rev_ok.stdout
@@ -567,7 +567,7 @@ def test_agy_lifecycle_review_roles_isolation_and_guards(tmp_path):
     assert pin_out.returncode == 0, pin_out.stderr
     pin = pin_out.stdout.split(" PINNED=")[1].split(" SCRATCH=")[0]
 
-    begun = _run_py("close_arms.py", "begin", "", *sorted(close_arms.ARMS),
+    begun = _run_py("close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
                     cwd=repo, env={"SYSOP_AGY_LIFECYCLE": "1"})
     cid = begun.stdout.split()[1]
 
@@ -688,7 +688,7 @@ def test_agy_review_neutralizes_all_customizations_and_isolates_from_pin(tmp_pat
     pin_out = _run_py("review_pins.py", "add", sha, cwd=repo)
     assert pin_out.returncode == 0, pin_out.stderr
     pin = pin_out.stdout.split(" PINNED=")[1].split(" SCRATCH=")[0]
-    cid = _run_py("close_arms.py", "begin", "", *sorted(close_arms.ARMS),
+    cid = _run_py("close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
                   cwd=repo, env={"SYSOP_AGY_LIFECYCLE": "1"}).stdout.split()[1]
 
     snap_log = tmp_path / "snap_inspect.json"
@@ -800,7 +800,7 @@ def test_agy_review_casefold_missing_names_newline_manifest_and_no_gitattributes
     pin = pin_out.stdout.split(" PINNED=")[1].split(" SCRATCH=")[0]
     if sentinel.exists():
         sentinel.unlink()
-    cid = _run_py("close_arms.py", "begin", "", *sorted(close_arms.ARMS),
+    cid = _run_py("close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
                   cwd=repo, env={"SYSOP_AGY_LIFECYCLE": "1"}).stdout.split()[1]
 
     snap_log = tmp_path / "tricky_snap.json"
@@ -1500,6 +1500,146 @@ def test_agy_snapshot_materializes_gitlink_as_readonly_text_and_records_manifest
     } in renames
 
 
+@pytest.mark.parametrize("pair", [
+    ("caf\u00e9", "cafe\u0301"),                    # NFC and NFD
+    ("README", "readme"),                              # case only
+    ("\u03b1\u0345\u0313", "\u03b1\u0313\u0345"),  # one NFD, marks reordered by `casefold`
+])
+def test_agy_snapshot_suffixes_two_spellings_of_one_name(tmp_path, pair):
+    """APFS and HFS+ open these pairs as one file: the snapshot wrote the second over the first's
+    0o444 copy and refused. The second in git's byte order now takes `-2` and the manifest names
+    it. The tree is built with `mktree`, since macOS git's `core.precomposeunicode` folds NFC and
+    NFD spellings into one index entry."""
+    repo = tmp_path / "nf"
+    repo.mkdir()
+
+    def git_b(*args, inp=None):
+        return subprocess.run(["git", "-C", str(repo), *args], input=inp, check=True,
+                              capture_output=True).stdout.strip()
+
+    git_b("init", "-q", "-b", "main")
+    first, second = sorted(pair, key=lambda name: name.encode())
+    assert first != second
+    one = git_b("hash-object", "-w", "--stdin", inp=b"one\n")
+    two = git_b("hash-object", "-w", "--stdin", inp=b"two\n")
+    tree = git_b("mktree", "-z", inp=b"".join(b"100644 blob " + o + b"\t" + n.encode() + b"\0"
+                                             for n, o in ((first, one), (second, two))))
+    sha = git_b("-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", tree.decode(), "-m", "nf").decode()
+    assert git_b("ls-tree", "-z", "--name-only", sha).rstrip(b"\0").split(b"\0") == [first.encode(), second.encode()]
+
+    out_dir = tmp_path / "snap-nf"
+    renames = agy_lifecycle._materialize_neutralized_snapshot(repo, sha, out_dir)
+    assert renames == [{"original": second, "snapshot": f"tree/{second}-2"}]
+    assert (out_dir / first).read_bytes() == b"one\n"
+    assert (out_dir / f"{second}-2").read_bytes() == b"two\n"
+
+
+def test_assert_isolated_workdir_refuses_a_git_directory_above_it(tmp_path):
+    """A reviewer temp dir under any `.git`-bearing ancestor is refused; only `.git` is planted here,
+    so the customization-file check in the same loop cannot be what refuses."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    clean = tmp_path / "clean" / "t"
+    clean.mkdir(parents=True)
+    agy_lifecycle._assert_isolated_workdir(clean, repo)
+    inner = tmp_path / "outer" / "t"
+    inner.mkdir(parents=True)
+    (tmp_path / "outer" / ".git").mkdir()
+    with pytest.raises(agy_lifecycle.Refuse, match="sits inside a Git repository"):
+        agy_lifecycle._assert_isolated_workdir(inner, repo)
+
+
+def _agy_two_commit_review(tmp_path):
+    """An installed repo with `feat/two` two commits past main, pinned at its tip. Returns
+    ``(repo, pin, sha, first)``, `first` being the branch's first commit."""
+    repo = _installed_repo(tmp_path / "repo")
+    _git(repo, "checkout", "-q", "-b", "feat/two")
+    (repo / "a.md").write_text("a\n", encoding="utf-8")
+    _commit_all(repo, "first")
+    first = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / "b.md").write_text("b\n", encoding="utf-8")
+    _commit_all(repo, "second")
+    sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    _git(repo, "checkout", "-q", "main")
+    pin_out = _run_py("review_pins.py", "add", sha, cwd=repo)
+    assert pin_out.returncode == 0, pin_out.stderr
+    pin = pin_out.stdout.split(" PINNED=")[1].split(" SCRATCH=")[0]
+    return repo, pin, sha, first
+
+
+def _agy_rows(repo, cid):
+    text = (repo / "sysop/runtime/close-arms" / f"{cid}.tsv").read_text(encoding="utf-8")
+    return [ln for ln in text.splitlines() if ln.startswith("agy-review\t")]
+
+
+@pytest.mark.parametrize("move", ["base", "pin"])
+def test_agy_review_rechecks_the_diff_and_the_pin_after_the_reviewer_runs(tmp_path, move):
+    """What the reviewer could change while it ran is checked again before its verdict counts:
+    `base` moves main onto the branch's first commit (the diff shrinks, the pin is untouched) and
+    `pin` dirties the pinned checkout (the diff is unchanged). Each refuses with no `agy-review` row,
+    and each is the only check that sees its own move."""
+    repo, pin, sha, first = _agy_two_commit_review(tmp_path)
+    cid = _run_py("close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
+                  cwd=repo, env={"SYSOP_AGY_LIFECYCLE": "1"}).stdout.split()[1]
+    action = (f"subprocess.run(['git', '-C', {str(repo)!r}, 'update-ref', 'refs/heads/main', {first!r}], check=True)"
+              if move == "base" else f"Path({pin!r}, 'stray.txt').write_text('x')")
+    fake_bin = tmp_path / "fakebin"
+    _write_fake_agy(
+        fake_bin,
+        f"""
+import json, subprocess
+from pathlib import Path
+{action}
+print(json.dumps({{"status": "SUCCESS", "response": {sha!r} + "\\nROUTING:\\n- b.md\\nVERDICT: APPROVED\\nNOTES: none\\n"}}))
+""",
+    )
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}", "SYSOP_AGY_LIFECYCLE": "1"}
+    r = _run_py("agy_lifecycle.py", "review", pin, sha, "--close-id", cid, "--target", "feat/two",
+                "--default-branch", "main", "--role", "convention-gate", cwd=repo, env=env, stdin="Review prompt body")
+    expected = "the review diff changed while the reviewer ran" if move == "base" else "pinned reviewer checkout is dirty"
+    assert r.returncode == 2 and expected in r.stderr, r.stderr
+    assert not r.stdout
+    assert _agy_rows(repo, cid) == []
+
+
+@pytest.mark.parametrize("begun_under", [{}, {"SYSOP_CODEX_LIFECYCLE": "1"}])
+def test_agy_review_refuses_a_close_another_harness_began(tmp_path, begun_under):
+    """An agy review on a Claude Code or Codex close's receipt is refused before agy runs, and the
+    receipt gains no `agy-review` row."""
+    repo, pin, sha, _ = _agy_two_commit_review(tmp_path)
+    cid = _run_py("close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
+                  cwd=repo, env=begun_under).stdout.split()[1]
+    ran = tmp_path / "agy_ran"
+    fake_bin = tmp_path / "fakebin"
+    _write_fake_agy(
+        fake_bin,
+        f"""
+import json
+from pathlib import Path
+Path({str(ran)!r}).write_text("ran")
+print(json.dumps({{"status": "SUCCESS", "response": {sha!r} + "\\nROUTING:\\n- b.md\\nVERDICT: APPROVED\\nNOTES: none\\n"}}))
+""",
+    )
+    env = {"PATH": f"{fake_bin}:{os.environ.get('PATH', '')}", "SYSOP_AGY_LIFECYCLE": "1"}
+    r = _run_py("agy_lifecycle.py", "review", pin, sha, "--close-id", cid, "--target", "feat/two",
+                "--default-branch", "main", "--role", "convention-gate", cwd=repo, env=env, stdin="Review prompt body")
+    held = "Codex" if begun_under else "Claude Code"
+    assert r.returncode == 2, r.stderr
+    assert f"close {cid} was begun under {held}, not Antigravity" in r.stderr
+    assert not r.stdout and not ran.exists()
+    assert _agy_rows(repo, cid) == []
+    # The check comes before the pin's: a pin that does not exist still gets the harness refusal.
+    r2 = _run_py("agy_lifecycle.py", "review", str(tmp_path / "no-pin"), sha, "--close-id", cid, "--target", "feat/two",
+                 "--default-branch", "main", "--role", "convention-gate", cwd=repo, env=env, stdin="Review prompt body")
+    assert r2.returncode == 2 and f"close {cid} was begun under {held}, not Antigravity" in r2.stderr, r2.stderr
+
+
+def test_require_receipt_harness_refuses_a_vanished_receipt(tmp_path):
+    """A receipt removed after it was found refuses through `main()`'s handler, not a traceback."""
+    with pytest.raises(close_arms.Refuse, match="was removed"):
+        close_arms.require_receipt_harness(tmp_path / "gone.tsv", "agy")
+
+
 def test_extract_agy_response_checks_all_json_objects_for_denied_actions():
     """Part 2A.3: refuse if ANY JSON object carries denied_actions or malformed denied_actions."""
     # Clean agy 1.5.25 output omits `denied_actions` and succeeds.
@@ -1523,15 +1663,19 @@ def test_extract_agy_response_checks_all_json_objects_for_denied_actions():
 
 
 def test_extract_json_objects_is_bounded_on_unparseable_braces():
-    """Part 2A.7: 200k unparseable `{` and 20k nested `{"a":` must stay fast and never RecursionError."""
-    t0 = time.monotonic()
-    assert agy_lifecycle._extract_json_objects("{" * 200_000) == []
-    assert time.monotonic() - t0 < 1.0
+    """Part 2A.7: 200k unparseable `{` and 20k nested `{"a":` must stay fast and never RecursionError.
 
-    t1 = time.monotonic()
+    CPU time, not wall time: the bound is on the work, and a loaded machine stretched the
+    wall clock of the second case from 0.20s to 1.31s in a full `-n auto` run beside two
+    reviewers, so the wall-clock form went red without any change to the code."""
+    t0 = time.process_time()
+    assert agy_lifecycle._extract_json_objects("{" * 200_000) == []
+    assert time.process_time() - t0 < 1.0
+
+    t1 = time.process_time()
     with pytest.raises(agy_lifecycle.Refuse, match="too many unparseable JSON fragments"):
         agy_lifecycle._extract_json_objects('{"a":' * 20_000)
-    assert time.monotonic() - t1 < 1.0
+    assert time.process_time() - t1 < 1.0
 
 
 def test_agy_stop_hook_atomic_consume_under_concurrent_processes(tmp_path):
@@ -1981,7 +2125,7 @@ def test_agy_unknown_model_passes_syntax_and_surfaces_agy_error_as_refusal(tmp_p
     pin_out = _run_py("review_pins.py", "add", sha, cwd=repo)
     assert pin_out.returncode == 0, pin_out.stderr
     pin = pin_out.stdout.split(" PINNED=")[1].split(" SCRATCH=")[0]
-    cid = _run_py("close_arms.py", "begin", "", *sorted(close_arms.ARMS),
+    cid = _run_py("close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
                   cwd=repo, env={"SYSOP_AGY_LIFECYCLE": "1"}).stdout.split()[1]
 
     # 1. Invalid syntactic `--model` (`--sandbox`) refuses BEFORE spawning agy.
@@ -2256,7 +2400,7 @@ def test_shipped_agy_roles_bad_keys_refuse_and_model_fallback_behaves(tmp_path):
     assert pin_out2.returncode == 0, pin_out2.stderr
     pin2 = pin_out2.stdout.split(" PINNED=")[1].split(" SCRATCH=")[0]
     cid2 = _run_py(
-        "close_arms.py", "begin", "", *sorted(close_arms.ARMS),
+        "close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
         cwd=repo2, env={"SYSOP_AGY_LIFECYCLE": "1"},
     ).stdout.split()[1]
 
@@ -2309,7 +2453,7 @@ def test_known_agy_roles_reads_shipped_block_when_role_missing(tmp_path):
     assert pin_out.returncode == 0, pin_out.stderr
     pin = pin_out.stdout.split(" PINNED=")[1].split(" SCRATCH=")[0]
     cid = _run_py(
-        "close_arms.py", "begin", "", *sorted(close_arms.ARMS),
+        "close_arms.py", "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
         cwd=repo, env={"SYSOP_AGY_LIFECYCLE": "1"},
     ).stdout.split()[1]
 

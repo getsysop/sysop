@@ -413,13 +413,14 @@ def held(t):
     others = [origin_tasks or {}] + [tip_tasks(b) for b in sorted(approved)]
     return all(bool(ix[t].get("user_action")) for ix in others if t in ix)
 approved = set(b.strip() for b in (sys.argv[2] if len(sys.argv) > 2 else "").splitlines() if b.strip())
-rc, out, _ = git("rev-parse", "--abbrev-ref", "HEAD")
 rc2, out2, _ = git("rev-parse", "--short=12", "HEAD")
-# `--show-current`, not the `--abbrev-ref` above: that prints `heads/<name>` when a tag shares
-# the name (`Q-686`), and this is compared to docs' `branch:` values.
+# `--show-current`, not `rev-parse --abbrev-ref HEAD`: that prints `heads/<name>` when a tag
+# shares the name (`Q-686`, `Q-703`), and this is compared to docs' `branch:` values. It
+# prints nothing on a detached HEAD, which the label names `HEAD`, as `--abbrev-ref` did.
 rc3, cur, _ = git("branch", "--show-current")
 head_branch = cur.strip() if rc3 == 0 else ""
-worktree_rev = f"{out.strip()}@{out2.strip()}" if rc == 0 and rc2 == 0 else "HEAD unresolved"
+worktree_rev = (f"{head_branch or 'HEAD'}@{out2.strip()}" if rc3 == 0 and rc2 == 0
+                else "HEAD unresolved")
 
 # A branch Step 2a step 0b approved as landed has every commit in a merged PR's head or in the
 # default branch. A signal on it honours an answer recorded to it at any close, and is otherwise
@@ -442,7 +443,8 @@ for _b in sorted(approved):
     _m = re.match(r"LANDED: (PR #\d+|in \S+) — ", _out)
     if not _why and _m:
         landed[_b] = _m.group(1)
-    elif _why or not _out.startswith("NOT LANDED"):
+    # `UNRECORDED SQUASH:` (`Q-727`) reaches here only on a branch step 0b's person chose to review.
+    elif _why or not _out.startswith(("NOT LANDED", "UNRECORDED SQUASH: ")):
         _first = (_out.strip().splitlines() or [""])[0]
         landed_notes.append(f"LANDED CHECK: not read for `{_b}` ({_why or 'unrecognised output'}"
                             f"{': ' + _first if _first else ''}), so its signals are asked")

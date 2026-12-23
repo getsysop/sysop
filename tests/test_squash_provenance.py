@@ -383,9 +383,21 @@ def sh(w: Path, script: str):
                           capture_output=True, text=True)
 
 
+def _step2_base(w: Path, branch: str) -> str:
+    """The `<base>` Step 2a step 1 prints, which Step 4a item 1 takes (Phase 539). A branch that
+    does not exist has none; the fork point of `main` stands in, so the stop is the branch's."""
+    out = subprocess.run([sys.executable, str(SCRIPTS / "feature_branch.py"), "base", branch, "main"],
+                         cwd=w, capture_output=True, text=True, env=_SH_ENV)
+    if out.returncode == 0:
+        return out.stdout.split()[1]
+    return git(w, "rev-parse", "refs/heads/main").stdout.strip()
+
+
 def _heredoc(w: Path, branch: str, target: str):
     script = _from_tree(_fence_with(_close(), 'python3 sysop/scripts/pr_head_check.py "<branch>"'))
-    script = script.replace('"<branch>"', f'"{branch}"').replace('"<merge target>"', f'"{target}"')
+    base = _step2_base(w, branch) if branch and "<" not in branch else "0" * 40
+    script = (script.replace('"<branch>"', f'"{branch}"').replace('"<merge target>"', f'"{target}"')
+                    .replace('"<default branch>"', '"main"').replace('"<base>"', f'"{base}"'))
     return sh(w, script)
 
 
@@ -438,8 +450,8 @@ def test_the_plain_rebase_conflicts_and_the_onto_rebase_does_not(closing):
     assert "tasks/index.yml" in git(w, "diff", "--name-only", "--diff-filter=U").stdout
     git(w, "rebase", "--abort")
     text = _close()
-    onto = _inline(text, 'git rebase --onto "<merge target>"')
-    onto = (onto.replace('"<merge target>"', "merge/review-close-2")
+    onto = _inline(text, 'git rebase --onto "refs/heads/<merge target>"')
+    onto = (onto.replace('"refs/heads/<merge target>"', "refs/heads/merge/review-close-2")
                 .replace('"<ref>"', "refs/sysop/merged-pr-heads/1").replace("<branch>", "B2"))
     assert sh(w, onto).returncode == 0
     ff = sh(w, "git checkout -q merge/review-close-2 && git merge --ff-only B2")
@@ -483,19 +495,218 @@ def test_the_heredoc_stops_on_a_placeholder_or_a_git_failure(closing, args):
     assert out.returncode == 3 and "STOP" in out.stdout, out
 
 
-def test_the_published_arms_stale_test_separates_a_stale_flip_from_two_actors(closing):
-    w, _ = closing
-    stale_cmd = _inline(_close(), 'git diff "<ref>"')
-    run = (stale_cmd.replace('"<ref>"', "refs/sysop/merged-pr-heads/1")
-                    .replace('"refs/heads/<branch>"', "refs/heads/B2").replace("<that file>", "tasks/index.yml"))
-    assert sh(w, run).stdout == "", "a stale flip shows in the branch's own diff"
-    merged = git(w, "merge", "--no-ff", "-m", "m", "B2", check=False)
-    assert merged.returncode != 0, "the published arm's conflict did not reproduce"
-    git(w, "merge", "--abort")
-    git(w, "checkout", "-q", "B2")
-    _flip(w, "T1", "deferred", "B2 defers T1")
+# ─────────────────────────────────────────────────────────────────────────────
+# The published arm merges its recorded head `-s ours` first (`Q-640`, `Q-729`; Phase 536)
+# ─────────────────────────────────────────────────────────────────────────────
+
+REF1 = "refs/sysop/merged-pr-heads/1"
+
+
+def _build(tmp_path: Path, land_p: bool = False, land_x: bool = False) -> Path:
+    """P is published and cut after T1's claim (C1) on local main. Close #1 lands C1, and with
+    `land_p` also P (which then adds `tasks/open/T9.md` first), in PR #1's squash; the head is
+    recorded. With `land_x`, close #1 also lands X, cut beside P with one commit of its own, so
+    X lies wholly inside PR #1's head and P does not hold X's commit. Local main then releases T1
+    (and, with `land_p`, closes T9 into `tasks/archive/`), P gains one more commit, and the next
+    close cuts its integration branch."""
+    origin = tmp_path / "origin.git"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    w = tmp_path / "w"
+    git(tmp_path, "clone", "-q", str(origin), str(w))
+    (w / "tasks/open").mkdir(parents=True)
+    (w / "tasks/index.yml").write_text(INDEX)
+    git(w, "add", "-A")
+    git(w, "commit", "-qm", "init")
+    git(w, "push", "-q", "origin", "main")
+    _flip(w, "T1", "in_progress")
+    git(w, "checkout", "-q", "-b", "P")
+    if land_p:
+        (w / "tasks/open/T9.md").write_text("# T9\n")
+        git(w, "add", "-A")
+        git(w, "commit", "-qm", "docs: file T9")
+    git(w, "push", "-q", "origin", "P")
+    if land_x:
+        git(w, "checkout", "-q", "-b", "X", "main")
+        (w / "x.txt").write_text("x\n")
+        git(w, "add", "x.txt")
+        git(w, "commit", "-qm", "feat: x")
+        git(w, "push", "-q", "origin", "X")
+    git(w, "checkout", "-q", "-b", "merge/review-close-1", "main")
+    if land_x:
+        git(w, "merge", "-q", "--no-ff", "-m", "merge X (published — not rebased)", "refs/heads/X")
+    if land_p:
+        git(w, "merge", "-q", "--no-ff", "-m", "merge P (published — not rebased)", "refs/heads/P")
+    head = git(w, "rev-parse", "HEAD").stdout.strip()
+    squash = git(w, "commit-tree", "HEAD^{tree}", "-p", "origin/main", "-m", "squash (#1)").stdout.strip()
+    git(w, "push", "-q", "origin", f"{squash}:refs/heads/main", f"{head}:refs/pull/1/head")
+    git(w, "checkout", "-q", "main")
+    git(w, "fetch", "-q", "origin", "main")
+    git(w, "reset", "-q", "--hard", "origin/main")
+    git(w, "branch", "-q", "-D", "merge/review-close-1")
+    assert record(w).returncode == 0
+    _flip(w, "T1", "open", "docs: release T1")
+    if land_p:
+        (w / "tasks/archive").mkdir()
+        git(w, "mv", "tasks/open/T9.md", "tasks/archive/T9.md")
+        git(w, "commit", "-qm", "docs: close T9")
+    _work(w, "P", "p.txt")
+    git(w, "checkout", "-q", "-b", "merge/review-close-2", "main")
+    return w
+
+
+def _fill(cmd: str, target: str, branch: str, ref: str | None) -> str:
+    if ref:
+        cmd = cmd.replace('"<ref>"', f'"{ref}"').replace("<ref>", ref)
+    cmd = (cmd.replace('"<merge target>"', f'"{target}"').replace('"<branch>"', f'"{branch}"')
+              .replace("<branch>", branch))
+    assert "<" not in cmd, cmd
+    return cmd
+
+
+def _published(w: Path, branch: str, target: str, ref: str | None = None, flatten: bool = True):
+    """Step 4a item 2's published arm, as `steps/4a-published.md` writes it: with a recorded
+    head, the `-s ours` merge, the branch merge, and (unless told not to) the `flatten` block."""
+    if ref:
+        cmd = _inline(_close(), 'git checkout "<merge target>" && git merge --no-ff -m "record <ref>')
+    else:
+        cmd = _inline(_close(), 'git checkout "<merge target>" && git merge --no-ff -m "merge <branch>')
+    out = sh(w, _fill(cmd, target, branch, ref))
+    if out.returncode or not ref or not flatten:
+        return out
+    return sh(w, _fill(_from_tree(_fence_with(_close(), "published_merge.py flatten")), target, branch, ref))
+
+
+def _status(w: Path, task: str) -> str:
+    text = (w / "tasks/index.yml").read_text()
+    return text.split(f"- id: {task}\n", 1)[1].split("\n", 1)[0].strip()
+
+
+def test_the_published_arm_keeps_a_status_the_target_released(tmp_path):
+    """`Q-640`: the fork-point merge read the target's release as no change and took P's carried
+    claim at exit 0. Merging the recorded head `-s ours` first keeps the target's `open`."""
+    w = _build(tmp_path)
+    out = _heredoc(w, "P", "merge/review-close-2")
+    assert out.stdout.splitlines()[0] == f"RECORDED HEAD: {REF1}", out.stdout
+    git(w, "checkout", "-q", "-b", "control", "merge/review-close-2")
+    ctl = _published(w, "P", "control")
+    assert ctl.returncode == 0 and _status(w, "T1") == "status: in_progress", "control: the defect"
+    arm = _published(w, "P", "merge/review-close-2", REF1)
+    assert arm.returncode == 0, arm
+    assert _status(w, "T1") == "status: open"
+    assert (w / "p.txt").exists()
+    tip = lambda r: git(w, "rev-parse", r).stdout.strip()  # noqa: E731
+    assert tip("HEAD^2") == tip("refs/heads/P") and tip("HEAD^1") == tip("refs/heads/control^1")
+    assert REF1 not in git(w, "log", "--format=%s", "HEAD").stdout, "the record commit stayed"
+    assert git(w, "diff", "--name-only", "HEAD^1", "HEAD").stdout.split() == ["p.txt"]
+
+
+def test_a_branch_inside_the_head_keeps_replay_0_after_another_branchs_arm(tmp_path):
+    """Phase 536's round (both lenses, HIGH): with the `-s ours` commit left in place, the head
+    was an ancestor of the target, so X, a published branch wholly inside it, printed
+    `RECORDED HEAD: none` instead of `REPLAY 0`, merged as a no-op, and Step 4c's count read it
+    merged. `flatten` keeps it out, in either order."""
+    for first in ("P", "X"):
+        (tmp_path / first).mkdir()
+        (tmp_path / f"{first}-control").mkdir()
+        w = _build(tmp_path / first, land_x=True)
+        if first == "X":
+            assert _heredoc(w, "X", "merge/review-close-2").stdout.splitlines()[-1] == "REPLAY 0 commit(s)"
+        assert _published(w, "P", "merge/review-close-2", REF1).returncode == 0
+        out = _heredoc(w, "X", "merge/review-close-2")
+        assert out.stdout.splitlines()[0] == f"RECORDED HEAD: {REF1}", out.stdout
+        assert out.stdout.splitlines()[-1] == "REPLAY 0 commit(s)", out.stdout
+        assert git(w, "rev-list", "--count", "refs/heads/X", "^HEAD").stdout.strip() != "0", \
+            "Step 4c would read X as merged"
+        control = _build(tmp_path / f"{first}-control", land_x=True)
+        assert _published(control, "P", "merge/review-close-2", REF1, flatten=False).returncode == 0
+        assert _heredoc(control, "X", "merge/review-close-2").stdout.strip() == "RECORDED HEAD: none", \
+            "control: without flatten the head hides X"
+
+
+def test_a_4a_skip_drops_the_record_commit(tmp_path):
+    """Item 4 aborts a conflicted branch merge: `git merge --abort` keeps the `-s ours` commit,
+    and the arm's `drop` takes the target back to where it was."""
+    w = _build(tmp_path)
+    git(w, "checkout", "-q", "P")
+    _flip(w, "T1", "done", "P closes T1")
     git(w, "checkout", "-q", "merge/review-close-2")
-    assert "status: deferred" in sh(w, run).stdout, "a genuine move was read as stale"
+    before = git(w, "rev-parse", "HEAD").stdout.strip()
+    assert _published(w, "P", "merge/review-close-2", REF1).returncode != 0
+    git(w, "merge", "--abort")
+    assert git(w, "rev-parse", "HEAD^2").stdout.strip() == git(w, "rev-parse", REF1).stdout.strip()
+    drop = sh(w, _fill(_from_tree(_fence_with(_close(), "published_merge.py drop")), "merge/review-close-2", "P", REF1))
+    assert drop.returncode == 0 and drop.stdout.startswith("DROPPED:"), drop
+    assert git(w, "rev-parse", "HEAD").stdout.strip() == before
+    assert git(w, "status", "--porcelain").stdout == ""
+
+
+def test_the_published_arm_stops_on_two_actors(tmp_path):
+    """P sets T1 itself after the target released it: two actors. The fork-point merge took P's
+    `done` at exit 0; past the head it conflicts, and item 4 STOPs."""
+    w = _build(tmp_path)
+    git(w, "checkout", "-q", "P")
+    _flip(w, "T1", "done", "P closes T1")
+    git(w, "checkout", "-q", "-b", "control", "merge/review-close-2")
+    assert _published(w, "P", "control").returncode == 0 and _status(w, "T1") == "status: done"
+    git(w, "checkout", "-q", "merge/review-close-2")
+    before = git(w, "rev-parse", "merge/review-close-2").stdout.strip()
+    arm = _published(w, "P", "merge/review-close-2", REF1)
+    assert arm.returncode != 0, arm
+    assert git(w, "diff", "--name-only", "--diff-filter=U").stdout.split() == ["tasks/index.yml"]
+    # Item 4: the resolver names the two actors (exit 4). The STOP's `drop` follow-up, after
+    # `git merge --abort`, takes the target back; `drop` refuses while the merge is in progress.
+    resolver = subprocess.run([sys.executable, str(SCRIPTS / "resolve_append_conflict.py"), "index"],
+                              cwd=w, env=_SH_ENV, capture_output=True, text=True)
+    assert resolver.returncode == 4 and "STATUS: T1" in resolver.stdout, resolver
+    drop = _from_tree(_fence_with(_close(), "published_merge.py drop"))
+    assert sh(w, _fill(drop, "merge/review-close-2", "P", REF1)).returncode == 2
+    git(w, "merge", "--abort")
+    assert sh(w, _fill(drop, "merge/review-close-2", "P", REF1)).returncode == 0
+    assert git(w, "rev-parse", "HEAD").stdout.strip() == before
+
+
+def test_the_published_arm_resolves_an_append_then_flattens(tmp_path):
+    """The branch merge past the head conflicts on an append to `tasks/index.yml`: the shared-append
+    resolver, `merge --continue` and the arm's `flatten` give one merge holding both entries, with
+    T1 still `open` and no record commit."""
+    w = _build(tmp_path)
+    entry = lambda i: f"  - id: {i}\n    status: open\n    title: {i}\n"  # noqa: E731
+    for branch, task in (("P", "T4"), ("merge/review-close-2", "T5")):
+        git(w, "checkout", "-q", branch)
+        with (w / "tasks/index.yml").open("a") as f:
+            f.write(entry(task))
+        git(w, "commit", "-qam", f"docs: file {task}")
+    arm = _published(w, "P", "merge/review-close-2", REF1, flatten=False)
+    assert arm.returncode != 0, arm
+    resolver = subprocess.run([sys.executable, str(SCRIPTS / "resolve_append_conflict.py"), "index"],
+                              cwd=w, env=_SH_ENV, capture_output=True, text=True)
+    assert resolver.returncode == 0 and "APPENDED: T4" in resolver.stdout, resolver
+    assert sh(w, "git -c core.editor=true merge --continue").returncode == 0
+    flat = sh(w, _fill(_from_tree(_fence_with(_close(), "published_merge.py flatten")),
+                       "merge/review-close-2", "P", REF1))
+    assert flat.returncode == 0 and flat.stdout.startswith("FLATTENED:"), flat
+    assert _status(w, "T1") == "status: open"
+    text = (w / "tasks/index.yml").read_text()
+    assert "- id: T4" in text and "- id: T5" in text
+    assert git(w, "rev-parse", "HEAD^2").stdout.strip() == git(w, "rev-parse", "refs/heads/P").stdout.strip()
+    assert REF1 not in git(w, "log", "--format=%s", "HEAD").stdout, "the record commit stayed"
+
+
+def test_the_published_arm_keeps_a_body_the_target_closed(tmp_path):
+    """`Q-729`'s task-body instance: P's body landed in PR #1, the target then archived it, and
+    the fork-point merge put `tasks/open/T9.md` back beside the archived copy at exit 0, with no
+    `RE-ADDED:` line (the check reads from the head). Past the head it stays closed."""
+    w = _build(tmp_path, land_p=True)
+    out = _heredoc(w, "P", "merge/review-close-2")
+    assert out.returncode == 0 and "RE-ADDED" not in out.stdout, out.stdout
+    git(w, "checkout", "-q", "-b", "control", "merge/review-close-2")
+    assert _published(w, "P", "control").returncode == 0
+    assert (w / "tasks/open/T9.md").exists(), "control: the re-add"
+    git(w, "checkout", "-q", "merge/review-close-2")
+    arm = _published(w, "P", "merge/review-close-2", REF1)
+    assert arm.returncode == 0, arm
+    assert not (w / "tasks/open/T9.md").exists() and (w / "tasks/archive/T9.md").exists()
+    assert (w / "p.txt").exists()
 
 
 LANDED_MARKER = 'python3 sysop/scripts/feature_branch.py landed "<branch>"'
@@ -727,15 +938,16 @@ def test_step_1a_and_step_2a_listings_leave_out_the_stale_flips(closing):
 def test_claim_task_option_c_reads_an_unstarted_claim_as_empty(closing):
     w, _ = closing
     cmd = _fence_with(CLAIM.read_text(encoding="utf-8"),
-                      "git rev-list --count <default branch>..refs/heads/<BRANCH_NAME>")
+                      "git rev-list --count refs/heads/<default branch>..refs/heads/<BRANCH_NAME>")
     out = sh(w, cmd.replace("<default branch>", "main").replace("<BRANCH_NAME>", "B3"))
     assert out.stdout.strip() == "0", out
 
 
 def test_published_stale_conflict_continues_with_merge_continue(closing):
-    """`Q-637`, closed here: the published arm's stale `status:` conflict is resolved to the
-    target's side and continued with the command the skill names; `rebase --continue`
-    fails on a merge."""
+    """`Q-637`, closed here: a published arm's conflict, resolved, continues with the command the
+    skill names; `rebase --continue` fails on a merge. (Since Phase 536 the arm merges the
+    recorded head `-s ours` first, so this stale `status:` conflict no longer arises there; the
+    continue rule is what is tested.)"""
     w, _ = closing
     merged = git(w, "merge", "--no-ff", "-m", "merge B2 (published — not rebased)", "B2", check=False)
     assert merged.returncode != 0
@@ -785,8 +997,8 @@ SPANS: dict[str, tuple[Path, str, str, bool]] = {
                          "See `REFERENCE.md` § *Squash provenance", False),
     "4a local-only onto": (CLOSE, "**When item 1 printed `RECORDED HEAD: <ref>`, rebase with `--onto` instead**",
                            "   - **Published**", False),
-    "4a published stale status": (CLOSE, "**When item 1 printed `RECORDED HEAD: <ref>` and the merge stops",
-                                  "\n     Rebasing a published branch", False),
+    "4a published recorded head": (CLOSE, "When item 1 printed `RECORDED HEAD: none` or `RECORDED HEAD: not usable`:",
+                                   "\n\n     **Trailers", False),
     "shared append status": (CLOSE, "**a conflict on a `status:` line is the one shape here",
                              " `/document-work` **requires**", False),
     "4c 1b recorded heads": (CLOSE, "**On a non-zero count, ask the recorded PR heads",
@@ -810,18 +1022,18 @@ SPANS: dict[str, tuple[Path, str, str, bool]] = {
 
 PINS = {
     # Regenerate with:  .venv/bin/python3 -c "import sys; sys.path.insert(0,'tests'); import test_squash_provenance as T; T._print_pins()"
-    "2a landed check": "e5782a67c13d4916",  # Phase 492 (Q-739): Step 3c honours a landed branch's recorded answers and marks the rest ALREADY MERGED (round 1: never silenced); Phase 485 (Q-775): noise asks _ignored_link.py, whose text the pin now reads too; Phase 476 (Q-649 (b)): landed reads status --porcelain -z --untracked-files=normal, so a C-quoted ignored link is not uncommitted work and a showUntrackedFiles=no hides none (the round); Phase 387: the span plus feature_branch.py landed, the heredoc moved verbatim, appended fenced so its indentation counts (round 1) (Phase 380: dict(...) env-strip)
+    "2a landed check": "6571cb638d8f5942",  # Phase 541 round 2 (Q-727): a changed-since line runs `feature_branch.py since` before the ask, and landed names which read failed; Phase 541 round (Q-727): the line is UNRECORDED SQUASH:, a per-branch SKIP unattended or dry, the record command written out; landed reads kept_since (a squash main lost part of since is NOT LANDED), refuses a lead whose PR head is already recorded, and takes a workspace doc only from a workspace on the branch; Phase 492 (Q-739): Step 3c honours a landed branch's recorded answers and marks the rest ALREADY MERGED (round 1: never silenced); Phase 485 (Q-775): noise asks _ignored_link.py, whose text the pin now reads too; Phase 476 (Q-649 (b)): landed reads status --porcelain -z --untracked-files=normal, so a C-quoted ignored link is not uncommitted work and a showUntrackedFiles=no hides none (the round); Phase 387: the span plus feature_branch.py landed, the heredoc moved verbatim, appended fenced so its indentation counts (round 1) (Phase 380: dict(...) env-strip)
     "2b landed not a target": "b451c64d35fc19a9",
-    "4a recorded head": "f6ed79d70fff053f",  # Phase 469 (`Q-766`'s continuation): the bullet names a body the target moved between `open/` and `deferred/`; the scripts and the routing are unchanged. Phase 461 (`Q-730` (1), Wade 2026-10-31; its round: a live copy the branch itself wrote since the base is not named): a body the branch adds that the target has since moved to the other live directory takes the `RE-ADDED:` line (`deferred it at`, `undeferred it at`); the span is unchanged, the two scripts moved. Phase 452 (`Q-547`, Wade 2026-10-31; its round: `--full-name`, and a reopen is not a re-add): `_closed_tasks.py` reads a body's close by its file name before rename pairing, and names a re-added closed body; the bullet routes `RE-ADDED:` with `deleted it`. Phase 446 (`Q-547`): the closed-task check moved into `_closed_tasks.py`, which the pin now reads too, and its round made it read every merge base; Phase 387: the span plus pr_head_check.py, the heredoc moved verbatim, appended fenced so its indentation counts (round 1). Phase 445 (`Q-547`): the check runs under either policy and prints `CLOSED TASK EDITED:`, routed by a new bullet in the span
-    "4a local-only onto": "e28d544a201e5344",
-    "4a published stale status": "4683e760d0b82465",  # Phase 425 (`Q-629`): `tasks/index.yml`'s resolution is the arm's `index --since`
-    "shared append status": "3f3a06552dbf9c66",  # Phase 390's round: the bullet sits in `steps/4a-append.md`, and its "item 2" names Step 4a
+    "4a recorded head": "659003acd7202ad3",  # Phase 539 (`Q-729`'s Step 2b leg, Wade 2026-12-14: 4a-SKIP on a mismatch): the command takes the default branch and Step 2's `<base>`, a new bullet routes `UNREVIEWED:`, and the head rule moved into `gate_verdict.recorded_head`, which the pin now reads too; the routing of the other lines is unchanged. Phase 536 (`Q-640`): only `pr_head_check.py`'s docstring moved (the published arm now reads the same range); the span and the routing are unchanged. Phase 469 (`Q-766`'s continuation): the bullet names a body the target moved between `open/` and `deferred/`; the scripts and the routing are unchanged. Phase 461 (`Q-730` (1), Wade 2026-10-31; its round: a live copy the branch itself wrote since the base is not named): a body the branch adds that the target has since moved to the other live directory takes the `RE-ADDED:` line (`deferred it at`, `undeferred it at`); the span is unchanged, the two scripts moved. Phase 452 (`Q-547`, Wade 2026-10-31; its round: `--full-name`, and a reopen is not a re-add): `_closed_tasks.py` reads a body's close by its file name before rename pairing, and names a re-added closed body; the bullet routes `RE-ADDED:` with `deleted it`. Phase 446 (`Q-547`): the closed-task check moved into `_closed_tasks.py`, which the pin now reads too, and its round made it read every merge base; Phase 387: the span plus pr_head_check.py, the heredoc moved verbatim, appended fenced so its indentation counts (round 1). Phase 445 (`Q-547`): the check runs under either policy and prints `CLOSED TASK EDITED:`, routed by a new bullet in the span
+    "4a local-only onto": "b83cbe942534101b",  # Phase 523's round (`Q-703`, lens B): item 2's local-only rebase upstream and `--onto` newbase read `refs/heads/<merge target>`; nothing else moved.
+    "4a published recorded head": "0121a68532b79c85",  # Phase 536, agy review (Wade: fix all): a STOP leaves the merge for a person and names flatten/drop; drop follows a merge that never started. Phase 536 round 2: the arm's STOP names `status:` only (item 4 resolves a `review_tasks.md` conflict), drop routes exit 3 and also follows a stop. Phase 536's round (both lenses, HIGH; Wade 2026-12-12: flatten): the two merges are flattened, a 4a-SKIP drops the record commit; the span now opens at the `none`/`not usable` line (lens A: an edit there was caught only by the digest). Phase 536 (`Q-640`, Wade 2026-12-12): the arm merges the recorded head `-s ours` before the branch, replacing Phase 352's stale-status test and Phase 425's `index --since`
+    "shared append status": "4948abc899e13ec0",  # Phase 536 (`Q-640`): the published arm's target-side exception left the bullet; a `status:` conflict is two actors on either arm. Phase 390's round: the bullet sits in `steps/4a-append.md`, and its "item 2" names Step 4a
     "4c 1b recorded heads": "c36a8758e19f97cc",
     "4d record": "04f919f75c731e48",  # Phase 422 (`Q-665`): the record's `; echo "$?"` tail went (denied under `dontAsk`); the command's own exit is read
-    "step 8 squash provenance": "a4194238cfe0281c",
-    "2d landed skipped": "1b92ad9e9fd08fa5",
-    "WORKFLOW recorded heads": "8e472ca7060dafe9",  # Phase 477 (`Q-737`, Wade 2026-11-08): the reuse shape's sixth condition and the reviewed-commit sentence;
-    "uninstall ref removal": "3125b52a27b0ad21",
+    "step 8 squash provenance": "db84232c0f2050e6",  # Phase 536 (`Q-640`): the published arm's branches are listed after the head's `-s ours` merge; the target-side lines are gone
+    "2d landed skipped": "f96322e4acd6b3ba",
+    "WORKFLOW recorded heads": "9e62dcd97ed95a9d",  # Phase 537 (`Q-641`): `reverted_heads.py` stops a close; `BLIND` heads keep the rule. Earlier: Phase 536 round 2: "the record commit does not stay", not "the head never becomes an ancestor". Phase 536's round: the two merges are flattened (`published_merge.py`). Phase 536 (`Q-640`): a published branch merges after its head is merged `-s ours`, not by a target-side conflict rule. Phase 523's round (`Q-703`): the described rebase reads `--onto refs/heads/<target>`; nothing else moved. Phase 477 (`Q-737`, Wade 2026-11-08): the reuse shape's sixth condition and the reviewed-commit sentence;
+    "uninstall ref removal": "ea5f7b0f9734b91b",  # Phase 537 (`Q-641`): the close checks, `/sitrep` warns.
     "step 6 recorded-merged cleanup": "34cf890ae463254a",
     "4a-post recorded-merged not counted": "e09b4ee59160b31c",
     "4d-1 record outside the run": "17a8e4aa921890fe",
@@ -843,8 +1055,16 @@ _PROGRAMS = {
     "2a landed check": lambda: subcommand_body("feature_branch.py", "landed")
     + (SCRIPTS / "_ignored_link.py").read_text(encoding="utf-8"),  # Phase 485: the link rule it imports
     "4a recorded head": lambda: (SCRIPTS / "pr_head_check.py").read_text(encoding="utf-8")
-    + (SCRIPTS / "_closed_tasks.py").read_text(encoding="utf-8"),  # Phase 446: the check it imports
+    + (SCRIPTS / "_closed_tasks.py").read_text(encoding="utf-8")  # Phase 446: the check it imports
+    + _function("gate_verdict.py", "recorded_head"),  # Phase 539: the head rule, shared with Step 2
 }
+
+
+def _function(name: str, fn: str) -> str:
+    """One top-level function's text, to its next top-level `def`."""
+    text = (SCRIPTS / name).read_text(encoding="utf-8")
+    start = text.index(f"\ndef {fn}(")
+    return text[start:text.index("\n\n\ndef ", start + 1)]
 
 
 def _span(label: str) -> str:

@@ -467,8 +467,10 @@ classify_worktree() {
     return
   fi
 
-  # Branch merged into the default branch?
-  if [[ -n "$wt_branch" ]] && git merge-base --is-ancestor "refs/heads/$wt_branch" "$main_branch" 2>/dev/null; then
+  # Branch merged into the default branch? Both operands qualified: a bare name
+  # resolves a same-named tag first, and a tag `main` holding this branch read
+  # it MERGED, so `--clean` removed an unmerged worktree (`Q-703`).
+  if [[ -n "$wt_branch" ]] && git merge-base --is-ancestor "refs/heads/$wt_branch" "refs/heads/$main_branch" 2>/dev/null; then
     echo "MERGED"
     return
   fi

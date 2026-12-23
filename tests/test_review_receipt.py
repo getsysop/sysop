@@ -77,6 +77,30 @@ def test_a_receipt_that_stopped_early_is_a_mismatch(repo: Path, body: str, why: 
     assert p.returncode == 1 and p.stdout.startswith("MISMATCH:") and why in p.stdout, p.stdout
 
 
+def test_a_long_last_line_is_followed_by_a_short_end_line_and_the_receipt_stays_exact(
+        repo: Path) -> None:
+    """Phase 550 (`Q-812`): a consumer's copy ended on a 1,757-character line, and reviewers who
+    shortened it with `...` voided correct verdicts at Step 2b and at `4a-fix`'s re-check. The
+    writer now ends every copy it hands by path on a blank line and `END OF COPY <12 hex>`, and
+    the receipt still compares that line exactly: an elided line is still no receipt."""
+    long = "- " + "a long convention clause, " * 68
+    assert len(long) > 1_700
+    (repo / "CLAUDE.md").write_text(f"## Prevention Conventions\n\n- one\n{long}\n")
+    w = subprocess.run([sys.executable, str(SCRIPT.with_name("convention_size.py")), "--write",
+                        "sysop/runtime/2b-conventions.md"], cwd=repo, env=GIT_ENV,
+                       capture_output=True, text=True, timeout=60)
+    assert w.returncode == 0, w.stderr
+    copy = (repo / "sysop/runtime/2b-conventions.md").read_text(encoding="utf-8")
+    lines = copy.split("\n")[:-1]
+    assert lines[-2:-1] == [""] and re.fullmatch(r"END OF COPY [0-9a-f]{12}", lines[-1]), lines[-3:]
+    conv = "sysop/runtime/2b-conventions.md"
+    ok = receipt(repo, conv, f"READ: {len(lines)} lines, last: {lines[-1]}\n")
+    assert ok.returncode == 0 and ok.stdout.startswith("RECEIPT OK:"), ok.stdout
+    for last in (long[:80] + "...", long):
+        p = receipt(repo, conv, f"READ: {len(lines)} lines, last: {last}\n")
+        assert p.returncode == 1 and "last line is not the copy's" in p.stdout, p.stdout
+
+
 @pytest.mark.parametrize("body", [None, "", "VERDICT: APPROVED\nNOTES: none\n",
                                   "READ: 5 lines, last: - the last rule, `y`\n" * 2,
                                   "Asked for READ: 5 lines, last: - the last rule, `y`\n"])
@@ -176,8 +200,7 @@ def test_an_empty_or_missing_copy_stops(repo: Path) -> None:
 
 # --- the runner text ------------------------------------------------------------------------
 
-def _flat(text: str) -> str:
-    return " ".join(text.split())
+from _prose_guard_helpers import flat_stripped as _flat  # noqa: E402
 
 
 def _core() -> str:
@@ -225,7 +248,7 @@ def test_step_4_checks_each_receipt_before_it_records_a_verdict() -> None:
     rule = flat[check - 600:record]
     assert "the verdict is void" in rule and "record nothing for it" in rule
     assert "`VOID: <target> — <the printed line>`" in rule
-    assert "stop as a `VERDICT: BLOCKED` stops" in rule
+    assert "handle it as a `VERDICT: BLOCKED` is" in rule  # Phase 534: a blocked target goes to `2b-fix`
     assert "unless it was reused or void" in rule
     assert "first check receipts and record the approvals as the two paragraphs below say" in flat, (
         "the BLOCKED path must route through the receipt check too (lens A, F9)")
@@ -235,7 +258,7 @@ def test_step_4_checks_each_receipt_before_it_records_a_verdict() -> None:
     assert "**Exit 2: stop and show its output, recording nothing**" in rule
     assert "followed by any violations it listed" in rule
     assert "under the same `--prepare` rule" in rule
-    assert "BLOCKED" not in rule[rule.index("Exit 1"):rule.index("and stop as")], "a void verdict is reported VOID"
+    assert "BLOCKED" not in rule[rule.index("Exit 1"):rule.index("and handle it as")], "a void verdict is reported VOID"
 
 
 def test_the_twin_fix_recheck_and_prepare_carry_the_receipt() -> None:

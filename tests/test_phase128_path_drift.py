@@ -171,13 +171,11 @@ def skill_files() -> list[Path]:
     return sorted(_SKILLS.rglob("*.md"))
 
 
-def normalise(text: str) -> str:
-    """Collapse every whitespace run to a single space.
-
-    This is what makes a wrapped `at the repo\\nroot` visible to `_ROOT_CLAIM`. A
-    line-scoped scan of the same corpus undercounted this class by more than half.
-    """
-    return re.sub(r"\s+", " ", text)
+# Collapse every whitespace run to a single space.
+#
+# This is what makes a wrapped `at the repo\nroot` visible to `_ROOT_CLAIM`. A
+# line-scoped scan of the same corpus undercounted this class by more than half.
+from _prose_guard_helpers import flat as normalise  # noqa: E402
 
 
 #: `sysop/` counts as the prefix only at a path boundary. A plain `.endswith()`

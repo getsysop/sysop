@@ -264,8 +264,96 @@ MARKER = re.compile(r"^<!-- sysop:arm=(\S+) -->[ \t]*$")
 #: killed pre-scan slots. The re-run itself is in `steps/4a-post-failure.md`; the arm's
 #: `run_checks` precedent and its shared-token rationale moved to `REFERENCE.md`. Its round 2 set it
 #: to 299_190 (-25): Step 3's continue drops "as for a denied command" (lens C: attended, a denial
-#: goes to the `!` route, not "not run").
-CORE_BUDGET_BYTES = 299_190
+#: goes to the `!` route, not "not run"). Phase 526's round set it to 299_220 (+30): lens B's
+#: Step 1b save and rotation commits name their paths after `--` (+49), less Step 4c item 7's
+#: `STOP:` example shortened (-17): the core measured 299_220. Phase 528 (`Q-789`) raised it to
+#: 299_352 (+132): Step 3's and `4a-post`'s changed-file command gains `--no-renames` (+13 each),
+#: and Step 3's comment says why in one line (+106); the rationale is `REFERENCE.md` § `RC-3-7`.
+#: Its round set it to 299_365 (+13): item 5's run-level list gains the flag too (lens B).
+#: Phase 529 (`Q-765`) raised it to 299_530 (+165): the `begin` line carries its
+#: `scripts=<digest>` stamp (+25), and the sentence after it says what a `KEPT:` line is and that
+#: the close goes on (+140). Both run before any arm can load; the rationale is `REFERENCE.md`
+#: § *The `scripts=` stamp on `begin` — provenance*.
+#: Phase 533 (`Q-338`) raised it to 299_807 (+277; the core measured 299_527 before it and grew
+#: 280): Step 2d's authoring comment says quoting does not stop zsh's modifiers and gives the
+#: braced operand (+167), the reviewer prompt says to brace a variable before a colon (+231),
+#: and Step 2d's diagnostic bullet drops its false "braced" claim for the measured operand
+#: (-118). Its round set it to 299_822 (+15): Step 2d's test-file read says "braced and quoted"
+#: (+11) and the bullet's capture example is braced (+4). The rationale is `REFERENCE.md`
+#: § *Step 2d — provenance*.
+#: Phase 534 (`Q-333`, on Wade's menus at its open) raised it to 300_940 (+1,118): `begin` lists the
+#: new arm (+7), Step 2b step 4's stop becomes a pointer to the `2b-fix` stub (+47), a void verdict
+#: is handled as a blocked one (+2), the stub after the HARD RULE routes `--prepare` and
+#: `--unattended` to their own rule and loads the arm on the rest (+840), Step 8 gains its `2b
+#: BLOCKED:` row (+151), and the allow-list lines for `pending_doc_hold.py` and `feature_branch.py`
+#: name the arm's two subcommands (+34, +37). The menu, the fix and the re-check are in
+#: `steps/2b-fix.md`; the rationale is `REFERENCE.md` § *Step 2b — a BLOCKED target*. Its round:
+#: +7 = the stub's trigger gains ", if there is one" (+17), and the target set's "would halt the
+#: close over" becomes "would ask about" (-10).
+#: Phase 536 (`Q-640`, +154 net, measured with `wc -c`: the first commit -26, its round +180): the
+#: allow-list line for the new `published_merge.py` (121 bytes; a shipped script's rule is listed
+#: in the core), item 4's published abort names the arm's `drop`, and the arm stub names `flatten`. The commands are in `steps/4a-published.md`.
+#: Phase 537 (`Q-641`, +756, measured with `wc -c`): Step 1-pre's `reverted_heads.py` check
+#: (655: the command, its Bash timeout and its exits, which every close runs) and its allow-list
+#: line (101). Round 1 moved the exit-4 bullet's consequences to `REFERENCE.md` and added the
+#: timeout and `LOCAL:` (the first commit was +798). An arm for that bullet would cost about as
+#: much in its stub as it moves.
+#: Phase 539 (`Q-729`'s Step 2b leg, +497, measured with `wc -c` and per hunk): Step 4a item 1's
+#: lead-in names the two new operands and the resume's `base` re-run (+178), its command takes
+#: them (+28), a bullet routes `UNREVIEWED:` to 4a-SKIP (+266), and Step 2a step 1 says its
+#: `<base>` also goes to Step 4a (+25); the `begin` line's stamp moved and kept its length (0).
+#: The rationale is `REFERENCE.md` § *Step 2's base past a recorded head*. A stub for the bullet
+#: would cost about as much as it moves. Its two rounds, +62: item 1 tells a resume to write
+#: `close_run.py reviewed`'s `BASE:` and names a landed branch as computing it (+71), and Step 2's
+#: base note says "from the base" (-9). Round 3, +69: the note's recompute for a resume's re-run
+#: 2b or 3 is for those diffs only, and Step 4a still takes the `BASE:` line.
+#: Phase 541 (`Q-727`, +1,435, measured with `wc -c`: +567 as built, +447 in round 1, +421 in
+#: round 2, the `since` step on a changed-since line): Step 2a
+#: step 0b's `LANDED: PR` sentence names a doc still in the branch's workspace, and its new
+#: `UNRECORDED SQUASH:` arm is a per-branch SKIP unattended or under `--dry-run`, else asks
+#: `Record it` (the record command and the revert check written out) / `Review it`; the
+#: `begin` line's stamp moved and kept its length (0). The rationale is `REFERENCE.md`
+#: § *A landed branch stays approved*. An arm for one rarely met line would cost about as
+#: much in its stub as it moves.
+#: Phase 544 (`Q-779`, +921, measured with `wc -c`; Wade's menu of 2026-12-16 chose text only):
+#: Step 2a step 1 gives an empty log the verdict `reject — no commits`, and on step 0b's
+#: contains-it line puts 4a-post's `direct` batch recovery and the `2‑after` sections in the
+#: reason (+419); 4a-post's `direct` recovery names `review_index.py --list --merged` and
+#: `close_batch.sh`, with the tracker-lock timeout line the inline guard requires (+502). The
+#: rationale is `REFERENCE.md` § *A landed branch stays approved*. An arm would need a trigger
+#: command at a stop the close does not reach on its own.
+#: Its round, +183 (lens A's F1 and F2, measured with `wc -c`): the reject keys on
+#: `git rev-list --count <base>..refs/heads/<branch>`, and the recovery in the reason is gated on
+#: `direct`, the doc in the main checkout and no worktree on the branch. Its lens B, +162: the
+#: reason writes the recovery out for this branch (+29); the recovery says "if it has not run"
+#: and has the person delete each kept branch with `git branch -d` once its doc is routed (+133).
+#: The `begin` line's stamp moved and kept its length (0). The agy review, +24: the delete waits
+#: for the batch close, and the timeout line follows `close_batch.sh`, not the delete.
+#: Phase 545 (`Q-648`, +1,731, per hunk from `git diff -U0 db5a1d1e`; Wade's menu of 2026-12-17
+#: chose the merge record): Step 4a item 5 writes it with `feature_branch.py merged` (+498); Step 6
+#: forgets it with `feature_branch.py forget`, keyed on step 0b's line, and names `--land`'s lists (+602); `2‑after` reads a
+#: record-landed branch's tasks (+163); 4a-post's `direct` recovery says the next close lands the
+#: branch (+149); step 0b names the record's `LANDED:` line and sends it to `2‑after` (+127); Step
+#: 4b's set and operands take a record-landed branch, and no other landed one (+95); Step 8's
+#: `After merge:` row (+60) and Step 2d's loop header (+37) name the exception. The `begin` line's
+#: stamp moved and kept its length (0). The rationale is `REFERENCE.md` § *A close's merge record*.
+#: An arm needs a trigger, and the writer runs on every merge.
+#: Phase 546 (`Q-674`'s #905 leg, +18, measured with `wc -c` against `main`): Step 8's held-doc
+#: row says a doc held for both reasons clears the flag first, because `pending_doc_hold.py
+#: clear` now refuses its summary answer while a named task still has `user_action` set. The
+#: `begin` line's stamp moved and kept its length (0). The rationale is `REFERENCE.md` § *Why `hold:` is a second field, and why a command now runs the test*.
+#: Phase 548 (`Q-765` (b), Wade 2026-12-17: "record it, neutral words") raised it to 306_979
+#: (+20): the `KEPT:` sentence says the script was kept "while upstream's copy differs from their
+#: base" rather than "while upstream changed it", since a copy can be ahead of its release after
+#: an update back. The rationale is `REFERENCE.md`'s kept-script paragraph.
+#: Phase 550 (`Q-812`, -10, measured with `wc -c` against `main`) lowered it to the new size:
+#: Step 2b's `WROTE` sentence says it prints the sections' length, the `TOTAL`, since the copy
+#: now ends on an `END OF COPY` line after them. The rationale is `REFERENCE.md` § *Why a
+#: reviewer handed a copy by path gives a receipt*.
+#: Phase 557 (#1110, -31, measured with `wc -c` against `main`): Step 4c item 5 passes the routed
+#: docs' names and says what they are for; its account of what item 4 had already committed is in
+#: `REFERENCE.md` § *Where §6's entries end*, and the permission rule's "takes no arguments" went.
+CORE_BUDGET_BYTES = 306_938
 
 GIT_ENV = {k: v for k, v in os.environ.items()
            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
@@ -295,7 +383,7 @@ def load(cid, cwd, digest=DIGEST, arm="4d-direct", skill=CLOSE_DIR):
 
 
 def begin(cwd, flags="") -> str:
-    p = run("begin", flags, *sorted(close_arms.ARMS), cwd=cwd)
+    p = run("begin", flags, f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=cwd)
     assert p.returncode == 0, p.stderr
     m = re.fullmatch(r"CLOSE: (\S+)\n(ARM: \S+\n)+", p.stdout)
     assert m, p.stdout
@@ -312,9 +400,9 @@ def test_harness_at_begin_controls_policy_and_request_review(repo, harness_case)
     selectors, expected = harness_case
     env = dict(GIT_ENV, **selectors)
     args = sorted(close_arms.ARMS)
-    plain = run("begin", "", *args, cwd=repo, env=env)
+    plain = run("begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *args, cwd=repo, env=env)
     (repo / "CLAUDE.md").write_text("## Merge policy\n\npr\n")
-    split = run("begin", "--request-review", *args, cwd=repo, env=env)
+    split = run("begin", "--request-review", f"scripts={close_arms.SCRIPTS_DIGEST}", *args, cwd=repo, env=env)
     if expected == "error":
         for result in (plain, split):
             assert result.returncode == 2 and "SYSOP_CODEX_LIFECYCLE must be 0 (Claude Code) or 1 (Codex)" in result.stderr
@@ -423,8 +511,13 @@ def test_the_shipped_script_cannot_print_a_digest():
 
 def test_begin_refuses_a_skill_and_script_from_different_versions(repo):
     arms = sorted(close_arms.ARMS)
-    for args in ([""], ["", "4d-direct", "4d-pr"], ["", "4d-pr"], ["", *arms, "4d-pr"],
-                 ["", *arms[1:], arms[1]], ["", *arms, "4a-skip"],
+    stamp = f"scripts={close_arms.SCRIPTS_DIGEST}"
+    # The arm check, behind a current stamp; then the shapes a skill from before the stamp
+    # (`Q-765`) or before the flags argument (Phase 393) sends.
+    for args in (["", stamp], ["", stamp, "4d-direct", "4d-pr"], ["", stamp, "4d-pr"],
+                 ["", stamp, *arms, "4d-pr"], ["", stamp, *arms[1:], arms[1]],
+                 ["", stamp, *arms, "4a-skip"],
+                 [""], ["", *arms],                             # Phase 528's core, no stamp
                  ["4a-append", "4a-fix", "4d-direct"],          # Phase 392's core, no flags
                  arms):
         p = run("begin", *args, cwd=repo)
@@ -438,7 +531,8 @@ def test_the_core_names_every_arm_it_marks_to_begin():
     text = CLOSE_CORE.read_text(encoding="utf-8")
     line = next(ln for ln in text.split("\n") if ln.startswith("python3 sysop/scripts/close_arms.py begin"))
     assert line.split()[3] == '"<flags>"', line
-    assert line.split()[4:] == sorted(_markers(CLOSE_DIR)) == sorted(close_arms.ARMS)
+    assert line.split()[4] == f"scripts={close_arms.SCRIPTS_DIGEST}", line
+    assert line.split()[5:] == sorted(_markers(CLOSE_DIR)) == sorted(close_arms.ARMS)
 
 
 @pytest.mark.parametrize("step", ["4D", "4d ", "4e", ""])
@@ -591,6 +685,86 @@ def test_a_land_records_its_policy_so_step_6s_arm_runs(repo):
             assert p.returncode == 2 and "no policy recorded" in p.stderr, (flags, step)
 
 
+def _begin_in_process(repo, monkeypatch, draws):
+    """Run `begin` in this process with `utc` fixed and `token_hex` handing out `draws`, so two
+    closes collide on purpose. Returns (exit code or the Refuse, stdout, the draws taken)."""
+    import contextlib
+    import io
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("SYSOP_CODEX_LIFECYCLE", "0")
+    monkeypatch.delenv("SYSOP_AGY_LIFECYCLE", raising=False)
+    monkeypatch.setattr(close_arms, "utc", lambda: "20261208T120000Z")
+    taken = []
+
+    def draw(n):
+        assert n == 2
+        taken.append(draws[len(taken)] if len(taken) < len(draws) else draws[-1])
+        return taken[-1]
+
+    monkeypatch.setattr(close_arms.secrets, "token_hex", draw)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        try:
+            out = close_arms.cmd_begin(["", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS)])
+        except close_arms.Refuse as e:
+            out = e
+    return out, buf.getvalue(), taken
+
+
+def test_begin_never_writes_into_another_closes_receipt(repo, monkeypatch):
+    """CI on PR #1052 flaked when two `begin`s in one second drew the same four hex digits: the
+    second close appended to the first's receipt and inherited its `policy` record. `begin`
+    creates its receipt exclusively and draws again when the id is taken."""
+    taken_id = "20261208T120000Z-aaaa"
+    first = receipt(repo, taken_id)
+    first.parent.mkdir(parents=True)
+    first.write_text("begin\t20261208T120000Z\npolicy\tpr\tread\n")
+    code, out, taken = _begin_in_process(repo, monkeypatch, ["aaaa", "bbbb"])
+    assert code == 0 and taken == ["aaaa", "bbbb"]
+    assert out.splitlines()[0] == "CLOSE: 20261208T120000Z-bbbb"
+    assert first.read_text() == "begin\t20261208T120000Z\npolicy\tpr\tread\n"
+    assert receipt(repo, "20261208T120000Z-bbbb").read_text() == "begin\t20261208T120000Z\n"
+
+
+def test_begin_refuses_when_every_draw_is_taken(repo, monkeypatch):
+    """The draw loop is bounded: a directory where every id it draws already exists is refused,
+    loudly, and no receipt is written to."""
+    first = receipt(repo, "20261208T120000Z-aaaa")
+    first.parent.mkdir(parents=True)
+    first.write_text("begin\t20261208T120000Z\n")
+    code, out, taken = _begin_in_process(repo, monkeypatch, ["aaaa"])
+    assert isinstance(code, close_arms.Refuse) and "already taken" in str(code)
+    assert len(taken) == close_arms.ID_DRAWS and out == ""
+    assert first.read_text() == "begin\t20261208T120000Z\n"
+    assert [p.name for p in first.parent.iterdir()] == [first.name]
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="root writes through a read-only directory")
+def test_begin_refuses_an_unwritable_receipts_directory_without_redrawing(repo, monkeypatch):
+    """Round 1 (lens A): only a taken id draws again. A directory `begin` cannot write in is
+    refused at the first draw, by name and as exit 2, not reported as sixteen taken ids and not
+    left as a traceback."""
+    d = repo / "sysop" / "runtime" / "close-arms"
+    d.mkdir(parents=True)
+    d.chmod(0o555)
+    try:
+        code, out, taken = _begin_in_process(repo, monkeypatch, ["aaaa", "bbbb"])
+    finally:
+        d.chmod(0o755)
+    assert isinstance(code, close_arms.Refuse), code
+    assert "cannot create the receipt" in str(code) and "already taken" not in str(code)
+    assert taken == ["aaaa"] and out == "" and list(d.iterdir()) == []
+
+
+def test_begin_refuses_when_the_receipts_directory_cannot_be_made(repo):
+    """Round 1 (lens A): a file where `sysop` should be is a clean refusal, not a traceback."""
+    (repo / "sysop").write_text("")
+    p = run("begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo)
+    assert p.returncode == 2 and p.stderr.startswith("close_arms: cannot create the receipts directory")
+    assert "Traceback" not in p.stderr
+
+
 def test_a_close_that_stops_before_4d_requires_nothing(repo):
     """A dry run and a plain close that stops before Step 4 open a receipt with no arm due, so
     `check` passes and `unchecked` reports nothing even when it ages."""
@@ -602,7 +776,7 @@ def test_a_close_that_stops_before_4d_requires_nothing(repo):
 
 def test_an_unrecognised_policy_word_stops_the_close_at_step_1(repo):
     (repo / "CLAUDE.md").write_text("## Merge policy\n\npull-request\n")
-    p = run("begin", "", *sorted(close_arms.ARMS), cwd=repo)
+    p = run("begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo)
     assert p.returncode == 2 and "'pull-request'" in p.stderr and p.stdout == ""
     assert not (repo / "sysop").exists(), "a refused begin created a receipt"
 
@@ -643,20 +817,20 @@ def test_a_separate_git_dir_reads_the_checkouts_own_policy(tmp_path):
     subprocess.run(["git", "init", "-q", "-b", "main", f"--separate-git-dir={tmp_path / 'gd'}",
                     str(work)], check=True, env=GIT_ENV)
     (work / "CLAUDE.md").write_text("## Merge policy\n\npr\n")
-    p = run("begin", "", *sorted(close_arms.ARMS), cwd=work)
+    p = run("begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=work)
     assert p.returncode == 0, p.stderr
     cid = p.stdout.split()[1]
     assert run("policy", cid, cwd=work).stdout.splitlines()[0] == "POLICY: pr"
     assert run("arm", cid, "4d", cwd=work).stdout == "ARM: 4d-pr\n"
     (work / "CLAUDE.md").write_text("## Merge policy: pr\n")
-    p = run("begin", "", *sorted(close_arms.ARMS), cwd=work)
+    p = run("begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=work)
     assert p.returncode == 2, "begin read the policy somewhere other than the work tree"
 
 
 def test_an_inherited_git_dir_does_not_redirect_the_receipt(repo, tmp_path):
     other = tmp_path / "other"
     subprocess.run(["git", "init", "-q", str(other)], check=True, env=GIT_ENV)
-    p = subprocess.run([sys.executable, str(SCRIPT), "begin", "", *sorted(close_arms.ARMS)],
+    p = subprocess.run([sys.executable, str(SCRIPT), "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS)],
                        cwd=repo, capture_output=True, text=True,
                        env={**GIT_ENV, "GIT_DIR": str(other / ".git")})
     assert p.returncode == 0, p.stderr
@@ -826,7 +1000,7 @@ def test_headless_goes_with_prepare_resume_or_the_unattended_land_and_nothing_el
 def test_begin_under_the_headless_unattended_land_prints_its_two_arms(repo):
     """Run as the night runs it (Phase 423): `begin` admits the flags and prints both arms."""
     (repo / "CLAUDE.md").write_text("# p\n\n## Merge policy\n\npr\n", encoding="utf-8")
-    p = run("begin", f"--land {RUN} --agent bot --unattended --headless", *sorted(close_arms.ARMS),
+    p = run("begin", f"--land {RUN} --agent bot --unattended --headless", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS),
             cwd=repo)
     assert p.returncode == 0, p.stderr
     assert "ARM: request-review-land" in p.stdout and "ARM: 4d-pr" in p.stdout, p.stdout
@@ -844,7 +1018,7 @@ def test_begin_under_the_headless_unattended_land_prints_its_two_arms(repo):
     ("--request-review --agent " + "a" * 65, "is not one: an agent name"),
 ])
 def test_begin_refuses_flags_it_cannot_read_and_creates_nothing(repo, words, why):
-    p = run("begin", words, *sorted(close_arms.ARMS), cwd=repo)
+    p = run("begin", words, f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo)
     assert p.returncode == 2 and why in p.stderr and p.stdout == "", (words, p.stderr)
     assert not (repo / "sysop").exists()
 
@@ -852,7 +1026,7 @@ def test_begin_refuses_flags_it_cannot_read_and_creates_nothing(repo, words, why
 @pytest.mark.parametrize("flags", sorted(close_arms.FLAG_SETS, key=sorted), ids=lambda f: " ".join(sorted(f)) or "plain")
 def test_begin_makes_the_flag_arms_due_and_prints_them(repo, flags):
     (repo / "CLAUDE.md").write_text("## Merge policy\n\npr\n")
-    p = run("begin", _flag_words(sorted(flags)), *sorted(close_arms.ARMS), cwd=repo)
+    p = run("begin", _flag_words(sorted(flags)), f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo)
     assert p.returncode == 0, p.stderr
     lines = p.stdout.splitlines()
     want = list(dict.fromkeys(a for f, a in close_arms.FLAG_ARMS if f in flags))
@@ -874,14 +1048,14 @@ def test_the_flag_arms_by_flag():
                                    "--prepare --agent a"])
 def test_request_review_land_and_agent_need_the_pr_policy(repo, words):
     """Round 1 (lens A): `--prepare --agent`'s own `pr` check was left in the arm, after `loaded`."""
-    p = run("begin", words, *sorted(close_arms.ARMS), cwd=repo)
+    p = run("begin", words, f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo)
     assert p.returncode == 2 and "need `## Merge policy` `pr`" in p.stderr, p.stderr
     (repo / "CLAUDE.md").write_text("## Merge policy\n\ndirect\n")
-    p = run("begin", words, *sorted(close_arms.ARMS), cwd=repo)
+    p = run("begin", words, f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo)
     assert p.returncode == 2 and "it reads direct" in p.stderr
     assert not (repo / "sysop").exists()
     (repo / "CLAUDE.md").write_text("## Merge policy\n\npr\n")
-    assert run("begin", words, *sorted(close_arms.ARMS), cwd=repo).returncode == 0
+    assert run("begin", words, f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS), cwd=repo).returncode == 0
 
 
 def test_a_land_that_loads_neither_arm_is_named_twice(repo):
@@ -935,7 +1109,9 @@ POLICY_CASES = [
     ("# x\n", "direct"),
     ("## Merge policy\n\npr\n", "pr"),
     ("## Merge policy\n\nPR\n", "pr"),
-    ("## Merge policy   \n\n   direct   trailing\n", "direct"),
+    # Phase 522 (Wade's ruling): the line under the heading is one word, so a second word on it
+    # refuses. This row read `direct` until then.
+    ("## Merge policy   \n\n   direct   trailing\n", ""),
     ("## Merge policy\r\n\r\npr\r\n", "pr"),
     ("## Merge policy\r\rpr\r", "pr"),
     # Phase 484 (Wade's rule): a merge-policy line inside a fence that disagrees with the
@@ -979,6 +1155,79 @@ POLICY_CASES = [
     ("## Merge policy\n\npr\u00a0\n", ""),
     ("## Merge policy\n\f\npr\n", ""),
     ("## Merge policy\n\npr\x00x\n", ""),
+    # Phase 522: each of these read a silent `direct` (the last two `pr`) until then. The heading
+    # written another way: setext, a hyphen, a non-breaking space, emphasis marks.
+    ("Merge policy\n------------\n\npr\n", ""),
+    ("Merge policy\n============\n\npr\n", ""),
+    ("## Merge-policy\n\npr\n", ""),
+    ("##\u00a0Merge policy\n\npr\n", ""),
+    ("## Merge\u00a0policy\n\npr\n", ""),
+    ("## **Merge policy**\n\npr\n", ""),
+    # A byte-order mark before a first-line heading is not part of it.
+    ("\ufeff## Merge policy\n\npr\n", "pr"),
+    ("\ufeff## Merge policy\n\ndirect\n", "direct"),
+    # A sub-heading under the section refuses (Wade's ruling); a level-1 or level-2 heading
+    # still ends an empty section, which reads the documented default.
+    ("## Merge policy\n\n### Value\n\npr\n", ""),
+    ("## Merge policy\n\n#### Value\n\npr\n", ""),
+    ("## Merge policy\n\n#pr\n", ""),
+    ("## Merge policy\n\n# Next\n", "direct"),
+    # More than one word on the line under the heading refuses (Wade's ruling).
+    ("## Merge policy\n\nDirect pushes are rejected here, so: pr\n", ""),
+    ("## Merge policy\n\npr (squash)\n", ""),
+    ("## Merge policy\n\n`pr` \u2014 main is protected\n", ""),
+    # The same rules where a fence that never closes leaves the answer to the shaped lines.
+    ("Merge policy\n------------\n\npr\n\n```markdown\n## Merge policy\n\ndirect\n", ""),
+    ("```\nstray\n\n## Merge policy\n\nDirect pushes are rejected here, so: pr\n", ""),
+    ("```\nstray\n\n## Merge policy\n\n### Value\n\npr\n", ""),
+    # A setext heading is a merge-policy line wherever it is: with marks, after a real section,
+    # and inside a fence that never closes (where it alone decides). A last line with no line
+    # after it underlines nothing.
+    ("**Merge policy**\n---\n\npr\n", ""),
+    ("## Merge policy\n\npr\n\nMerge policy\n---\n\nold\n", ""),
+    ("```\nx\n\nMerge policy\n---\n\npr\n", ""),
+    ("## Merge policy\n\npr\n\nMerge policy", "pr"),
+    # A character that hides the `#` (a second byte-order mark, one mid-file, a zero-width or
+    # non-breaking space) leaves no heading, so the line refuses rather than reading as absent.
+    ("\ufeff\ufeff## Merge policy\n\npr\n", ""),
+    ("# P\n\ufeff## Merge policy\n\npr\n", ""),
+    ("\u200b## Merge policy\n\npr\n", ""),
+    ("\u00a0## Merge policy\n\npr\n", ""),
+    # Phase 522's round (lens A): each read a silent `direct`. Numbered, inside a quote or a list
+    # item (a quoted copy that disagrees with the real section too), behind any Unicode space or
+    # format character, or one inside a word.
+    ("## 6. Merge policy\n\npr\n", ""),
+    ("## 6.1 Merge policy\n\npr\n", ""),
+    ("## A) Merge policy\n\npr\n", ""),
+    ("> ## Merge policy\n>\n> pr\n", ""),
+    ("- ## Merge policy\n\n  pr\n", ""),
+    ("1. ## Merge policy\n\n   pr\n", ""),
+    ("## Merge policy\n\ndirect\n\n> ## Merge policy\n>\n> pr\n", ""),
+    ("\u3000## Merge policy\n\npr\n", ""),
+    ("\u200e## Merge policy\n\npr\n", ""),
+    ("\u00ad## Merge policy\n\npr\n", ""),
+    ("\u200c## Merge policy\n\npr\n", ""),
+    ("\u200d## Merge policy\n\npr\n", ""),
+    ("\u2060## Merge policy\n\npr\n", ""),
+    ("  \u200b## Merge policy\n\npr\n", ""),
+    ("## Mer\u200bge policy\n\npr\n", ""),
+    # A tab-indented `#` line is code, not a heading, so it is no empty section; a heading
+    # indented by two spaces still is.
+    ("## Merge policy\n\n\t## Note\n\npr\n", ""),
+    ("## Merge policy\n\n\t# pr\n", ""),
+    ("## Merge policy\n\n  ## Next\n", "direct"),
+    # Wade, 2026-12-08: a level-1 or level-2 heading whose text is empty or one of the two words
+    # is not an empty section; any other one still is.
+    ("## Merge policy\n\n## pr\n", ""),
+    ("## Merge policy\n\n# pr\n", ""),
+    ("## Merge policy\n\n## `Direct` ##\n", ""),
+    ("## Merge policy\n\n##\npr\n", ""),
+    ("## Merge policy\n\n#\n\npr\n", ""),
+    ("## Merge policy\n\n## Commands\n\npr\n", "direct"),
+    # Setext underlines indented or with trailing spaces, and a hyphenated setext heading.
+    ("Merge policy\n   ---\n\npr\n", ""),
+    ("Merge policy\n---  \n\npr\n", ""),
+    ("Merge-policy\n---\n\npr\n", ""),
 ]
 
 
@@ -986,7 +1235,7 @@ def test_the_policy_cases_cannot_lose_a_row_unseen():
     """Round 2 (lens D): a row deleted from the list left the module green."""
     import hashlib
     got = hashlib.sha256(repr(POLICY_CASES).encode()).hexdigest()[:16]
-    assert got == "5d392bf55c760b22", f"POLICY_CASES changed: re-pin {got} on purpose"
+    assert got == "2a72a9ca3da8433e", f"POLICY_CASES changed: re-pin {got} on purpose"
 
 
 @pytest.mark.parametrize("text,want", POLICY_CASES)
@@ -997,6 +1246,35 @@ def test_the_policy_read(tmp_path, text, want):
     assert policy == want, (text, why)
     p = run("read-policy", str(tmp_path), cwd=tmp_path)
     assert (p.returncode, p.stdout.strip()) == ((0, want) if want else (2, "")), (text, p.stderr)
+
+
+@pytest.mark.parametrize("text,says", [
+    ("## Merge policy\n\n### Value\n\npr\n",
+     ["'### Value'", "on the first line under `## Merge policy` itself"]),
+    ("## Merge policy\n\npr (squash)\n",
+     ["'pr (squash)'", "write only `direct` or `pr`", "any note on a later line"]),
+    ("```\nstray\n\n## Merge policy\n\npr (squash)\n", ["line 4: the line 'pr (squash)'"]),
+    ("Merge policy\n---\n\npr\n", ["'Merge policy'", "exactly `## Merge policy`"]),
+])
+def test_a_refusal_names_the_line_and_the_way_out(tmp_path, text, says):
+    """Phase 522: each new refusal names the line it read and how to write it."""
+    (tmp_path / "CLAUDE.md").write_text(text)
+    policy, why = close_arms.read_policy(tmp_path)
+    assert policy == "" and all(s in why for s in says), why
+
+
+@pytest.mark.parametrize("line", [
+    "\u00a0" * 100_000, "#" + "\u00a0" * 100_000 + "x", "> \u00a0" * 30_000 + "x",
+    "- " * 50_000 + "#", "## " + "1." * 50_000, "## merge" + "_" * 100_000 + "x",
+])
+def test_a_long_line_reads_in_linear_time(tmp_path, line):
+    """Phase 522's round: adjacent optional runs over overlapping classes made the shaped-line
+    match cubic, 1.6s on a line of 1,000 non-breaking spaces, so a long enough line in a
+    consumer's CLAUDE.md would have stalled every close."""
+    (tmp_path / "CLAUDE.md").write_text("## Merge policy\n\npr\n\n" + line + "\n---\n")
+    start = time.monotonic()
+    assert close_arms.read_policy(tmp_path)[0] == "pr"
+    assert time.monotonic() - start < 2.0
 
 
 def test_the_refusal_says_to_rename_an_unrelated_heading(tmp_path):
@@ -1091,13 +1369,14 @@ REQUIRABLE = ({a for arms in close_arms.ARM_FOR.values() for a in arms} | {close
 
 def test_review_close_has_its_arms():
     assert [p.name for p in _arm_files()] == [
-        "1b-dirty-primary.md", "2a-ignored-refs.md", "2b-leak.md", "2b-map.md", "2b-no-conventions.md",
+        "1b-dirty-primary.md", "2a-ignored-refs.md", "2b-fix.md", "2b-leak.md", "2b-map.md",
+        "2b-no-conventions.md",
         "2b-twin-spawn.md", "3b-collect-exit.md", "3b-rollback.md", "3c-signals.md", "4-pre-pr.md",
         "4a-append.md", "4a-fix.md", "4a-moved.md", "4a-post-failure.md", "4a-post-prescan.md",
         "4a-published.md", "4b-batches.md",
         "4c-check-exit.md", "4c-unmerged.md", "4d-direct.md", "4d-pr.md", "6-direct.md",
         "6-pr-cleanup.md", "6-pr-gate.md", "prepare-resume.md", "request-review-land.md"]
-    assert set(close_arms.ARMS) == {"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map", "2b-no-conventions", "2b-twin-spawn",
+    assert set(close_arms.ARMS) == {"1b-dirty-primary", "2a-ignored-refs", "2b-fix", "2b-leak", "2b-map", "2b-no-conventions", "2b-twin-spawn",
                                     "3b-collect-exit", "3b-rollback", "3c-signals", "4-pre-pr",
                                     "4a-append",
                                     "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan",
@@ -1205,8 +1484,9 @@ def test_every_step_file_names_its_own_loaded_line_and_its_stop():
 
 def test_the_close_runs_each_receipt_command():
     text = text_of(CLOSE_CORE)
-    for cmd in ('python3 sysop/scripts/close_arms.py begin "<flags>" 1b-dirty-primary 2a-ignored-refs '
-                '2b-leak 2b-map 2b-no-conventions 2b-twin-spawn 3b-collect-exit 3b-rollback 3c-signals '
+    for cmd in ('python3 sysop/scripts/close_arms.py begin "<flags>" '
+                f'scripts={close_arms.SCRIPTS_DIGEST} 1b-dirty-primary 2a-ignored-refs '
+                '2b-fix 2b-leak 2b-map 2b-no-conventions 2b-twin-spawn 3b-collect-exit 3b-rollback 3c-signals '
                 '4-pre-pr 4a-append 4a-fix 4a-moved 4a-post-failure 4a-post-prescan 4a-published 4b-batches '
                 '4c-check-exit '
                 '4c-unmerged 4d-direct '
@@ -1225,6 +1505,8 @@ def test_the_close_runs_each_receipt_command():
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-no-conventions 1\n',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-twin-spawn 1\n',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-leak 1\n',
+                # Phase 534 (`Q-333`): a blocked or void target, as a literal `1`.
+                'python3 sysop/scripts/close_arms.py exited "<close-id>" 2b-fix 1\n',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 3b-collect-exit <code>\n',
                 'python3 sysop/scripts/close_arms.py exited "<close-id>" 3b-rollback <code>\n',
                 # Phase 419 (P5): a gate command's failure, passed on as a literal `1`.
@@ -1319,7 +1601,7 @@ def test_the_close_runs_each_receipt_command():
         "5. **Confirm the gate left the tree clean**",
         # Phase 418 (P5): the set's reader, the empty arm, then the arm the stub makes due,
         # and the rule after it that stays in the core.
-        "### 4b. Close Merged Batches", "python3 sysop/scripts/review_index.py --list --merged ",
+        "### 4b. Close Merged Batches", "\npython3 sysop/scripts/review_index.py --list --merged <branch> <branch>\n",
         "4b: no review batches this cycle", 'close_arms.py exited "<close-id>" 4b-batches 1\n',
         'close_arms.py loaded "<close-id>" 4b-batches ', "\nWith a non-empty set:\n",
         "**Do NOT remove completed batches**",
@@ -1782,11 +2064,16 @@ def test_exiteds_help_names_each_2b_trigger():
                    "Step 1b's tracked-file check (`1b-dirty-primary`, on any non-zero exit of "
                    "`git_check.py tracked-clean`);",
                    # Phase 496 (`Q-485`): fourteen, with `2b-large-diff` retired; Phase 515
-                   # (`Q-736`): fifteen, with Step 2b's map program check.
-                   "Today nine steps' fifteen arms (`EXIT_ARMS`)",
-                   "its map program check (`2b-map`, on `convention_map.py check`'s exit 3, written out)"):
+                   # (`Q-736`): fifteen, with Step 2b's map program check; Phase 530's round (lens
+                   # B): a map copy check, since exit 3 is also the built-in cut.
+                   # Phase 534 (`Q-333`): sixteen, with Step 2b's blocked targets.
+                   "Today nine steps' sixteen arms (`EXIT_ARMS`)",
+                   "its blocked targets (`2b-fix`, when step 4 found a `VERDICT: BLOCKED` or a void "
+                   "verdict), each run with a literal `1`;",
+                   "its map copy check (`2b-map`, on `convention_map.py check`'s exit 3, a declared "
+                   "program or the built-in cut, written out)"):
         assert clause in doc, clause
-    assert len(close_arms.EXIT_ARMS) == 15
+    assert len(close_arms.EXIT_ARMS) == 16
 
 
 def test_policys_help_names_the_arm_it_makes_due():
@@ -1813,7 +2100,7 @@ def test_arms_and_begins_help_name_step_6s_trigger():
 
 def test_workflow_names_begins_arm_list():
     text = (REPO / "core" / "companion" / "docs" / "WORKFLOW.md").read_text(encoding="utf-8")
-    assert "| `close_arms.py begin <flags> <arm-id>...` · `policy <close-id>` · `read-policy <dir>` · `arm <close-id> <step>` · " \
+    assert "| `close_arms.py begin <flags> scripts=<digest> <arm-id>...` · `policy <close-id>` · `read-policy <dir>` · `arm <close-id> <step>` · " \
            "`conflicts <close-id>` · `notes <close-id> <count>` · " \
            "`reviewed <close-id> <branch> [--own-commit]` · `tip <close-id> <branch> [--peek]` · " \
            "`exited <close-id> <arm-id> <code>` · " \

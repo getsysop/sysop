@@ -33,7 +33,7 @@ anywhere in the repository, and prints that step's own lines instead: `OWED — 
 `fork-has` (`/review-close` Step 2b, `Q-712`) asks whether `<path>` is committed on the commit an
 `isolation: "worktree"` agent's checkout is forked from: `refs/remotes/origin/<default branch>`
 (measured, Phase 421), or `refs/heads/<default branch>` where there is no such ref (unmeasured).
-A reviewer runs `sysop/scripts/git_ro.py` from that checkout, so until a Sysop update reaches it,
+A reviewer runs the shipped `git_ro.py` from that checkout, so until a Sysop update reaches it,
 every reviewer's first call fails.
 `published` (`/review-close` Step 4a item 1) asks whether `refs/remotes/origin/<branch>` exists:
 exit 0 prints its commit id (published), exit 1 `(local-only)`. It replaced a `case` guard and
@@ -203,7 +203,15 @@ def main(argv: list[str]) -> None:
         say(2, f'STOP: git merge-base --is-ancestor {commit} {ref} failed (exit {rc})')
 
     if sub == 'nothing-staged':
-        rc, _ = git('diff', '--cached', '--quiet', '--', ops[0])
+        specs = [ops[0]]
+        # An edit through a symlinked path lands on its target, which git tracks under the
+        # target's own name, so a link inside the work tree is checked at its target too.
+        if os.path.islink(ops[0]):
+            rc, top = git('rev-parse', '--show-toplevel')
+            real = os.path.realpath(ops[0])
+            if rc == 0 and real.startswith(os.path.realpath(top) + os.sep):
+                specs.append(os.path.relpath(real))
+        rc, _ = git('diff', '--cached', '--quiet', '--', *specs)
         if rc == 0:
             say(0, f'OK: nothing is staged at {ops[0]}')
         if rc == 1:

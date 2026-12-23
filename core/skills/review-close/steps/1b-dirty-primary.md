@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 1b-dirty-primary c3332cfd5dd786b1 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 1b-dirty-primary 19ef49761d69d504 "<skill directory>"
 ```
 
 It prints `LOADED: 1b-dirty-primary`. **Exit 2**: stop and show its stderr.
@@ -13,6 +13,8 @@ The check found tracked files in the main checkout that are modified, staged or 
 - **Exit 1, attended**: show the `EDITED:` and `UNTRACKED:` lines and ask with `AskUserQuestion`:
   - `Commit them on <default branch>`: one commit of exactly the `EDITED:` files, made now so that Step 2 reviews it with the unpushed main commits; the `UNTRACKED:` files stay out of it. Under `direct` the close pushes it; under `pr` the close's PR carries it.
   - `Stop the close`: nothing has moved. Commit, stash or discard them, then run the close again.
+
+  When `tasks/index.yml` is `EDITED:`, say in the question that it can be another session's claim in flight (a flip waiting for that session's own commit), which `Commit them` would put under the close's subject.
 
   Offer only `Stop the close` when `git branch --show-current` does not print `<default branch>`, or when `tasks/index.yml` is `EDITED:` and an `UNTRACKED:` line is under `tasks/`: the commit would carry an index entry without the body it names.
 

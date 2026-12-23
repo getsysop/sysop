@@ -178,9 +178,8 @@ def _rel(p: Path) -> str:
     return str(p.relative_to(SKILLS))
 
 
-def _norm(line: str) -> str:
-    """Whitespace-normalised, so a reflow does not break a keep but a reword does."""
-    return " ".join(line.split())
+# Whitespace-normalised, so a reflow does not break a keep but a reword does.
+from _prose_guard_helpers import flat_stripped as _norm  # noqa: E402
 
 
 def _keep_lines() -> set[tuple[str, str]]:

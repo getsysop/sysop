@@ -1407,10 +1407,9 @@ RULE_3_HEADING = "**3. Run the commands the change prescribes, in a throwaway re
 LIMITS_HEADING = "**What this pass cannot do.**"
 
 
-def _flat(text: str) -> str:
-    """Whitespace-collapsed, so a pin survives rewrapping and re-indentation while any
-    change to the words themselves still fails it."""
-    return re.sub(r"\s+", " ", text)
+# Whitespace-collapsed, so a pin survives rewrapping and re-indentation while any
+# change to the words themselves still fails it.
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 RULE_3_PINS: list[tuple[str, str]] = [

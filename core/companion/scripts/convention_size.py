@@ -15,7 +15,9 @@ does not name is kept: a section that is not a rule costs the reviewer reading t
 dropped rule section is a review the gate never ran.
 
 `--write <path>` also writes the derived set to `<path>`: every measured span, verbatim, in the
-file's order, so the copy is exactly `TOTAL` characters and each section keeps its own heading.
+file's order, each section under its own heading: exactly `TOTAL` characters. After them come a
+blank line and the copy's `END OF COPY <12 hex>` line, the short last line a reviewer's receipt
+quotes. `WROTE` reports the sections' length, the `TOTAL`.
 
 Section names as arguments measure only those (an older `/review-close` passes two). An empty
 one, one still holding a `<placeholder>`, or one that kept its `## ` exits 1 before anything is
@@ -46,7 +48,9 @@ from pathlib import Path
 # another backtick after it is an inline span), and closes on the same character, at least as
 # long, with no info string; a comment opens where `<!--` starts its line.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from security_map_filter import blocked  # noqa: E402
+# `end_copy` is newer than `blocked`: an older `security_map_filter.py` an update kept beside this
+# file fails this import, and the close stops loudly at Step 2b's first measurement.
+from security_map_filter import blocked, end_copy  # noqa: E402
 from _key_value import section_pairs_in  # noqa: E402  (stdlib only: no PyYAML for Step 2b)
 
 # The sections `WORKFLOW.md` § 6.1 names that are not rules a diff can break. Its two
@@ -123,7 +127,7 @@ class Malformed(Unreadable):
 
 # `## Convention sections`: the consumer's own adjustments to the set. `exclude:` (repeatable)
 # names one section to leave out, as `DESCRIPTIVE` would; `map:` names the program that cuts each
-# target's convention-map copy (`convention_map.py`).
+# target's convention-map copy (`convention_map.py`; with none, that script cuts the map itself).
 CONFIG_TITLE = "Convention sections"
 CONFIG_KEYS = ("exclude", "map")
 _DECLARED = f"declared in ## {CONFIG_TITLE}"
@@ -330,7 +334,7 @@ def main(argv: list) -> int:
             p = Path(write)
             p.parent.mkdir(parents=True, exist_ok=True)
             with open(p, "w", encoding="utf-8", newline="") as f:
-                f.write(body)
+                f.write(end_copy(body, p.name))
         except OSError as e:
             sys.exit(f"ERROR: {write} could not be written ({type(e).__name__}: {e})")
         print(f"WROTE {write} ({len(body)} characters)")

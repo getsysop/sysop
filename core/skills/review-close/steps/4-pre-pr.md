@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 4-pre-pr e6e89014d000d487 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 4-pre-pr f483123a09c30f67 "<skill directory>"
 ```
 
 It prints `LOADED: 4-pre-pr`. **Exit 2**: stop and show its stderr.
@@ -12,7 +12,7 @@ It prints `LOADED: 4-pre-pr`. **Exit 2**: stop and show its stderr.
 
 1. **exactly one** branch is still approved **after Step 3b** — not merely after Step 2a. Step 2d can demote an approved branch to rejected ("Hold for fix") and Step 3b downgrades a branch to SKIP when its worktree refuses to remove, so the Step 2a verdict is not final. Reusing a branch this run decided *not* to merge would squash-merge it to `main`;
 2. that branch has exactly one open, **non-draft, same-repository** PR whose base is `main`;
-3. there are **no local-only `main` commits that the branch does not already contain** (`git rev-list --count origin/<default branch>..<default branch> --not "refs/heads/<approved branch name>"` is `0`). Carrying local-only `main` commits is the integration branch's job, and it does that by being cut from local `<default branch>` rather than by a sweep; a commit the approved branch already carries as an ancestor needs no carrying either way, because merging the branch lands it. The unqualified form of this condition (`git rev-list origin/<default branch>..<default branch>` empty) rejected that case, and the rationale it gave — *"there is nowhere to put those commits on a feature branch"* — is void precisely when they are already on it. **Measured both ways** on a branch updated by `git merge <default branch>`: unqualified `1`, `--not` form `0`. **One case the widening does NOT reach, stated because a reader will otherwise assume it does:** a branch updated by `git rebase <default branch>` instead is then *behind its own remote* by the pre-rebase commits, so **condition 4** rejects it whatever this condition says — measured `1`. The widening is reachable for a merge-updated branch and inert for a rebase-updated one;
+3. there are **no local-only `main` commits that the branch does not already contain** (`git rev-list --count origin/<default branch>..refs/heads/<default branch> --not "refs/heads/<approved branch name>"` is `0`). Carrying local-only `main` commits is the integration branch's job, and it does that by being cut from local `<default branch>` rather than by a sweep; a commit the approved branch already carries as an ancestor needs no carrying either way, because merging the branch lands it. The unqualified form of this condition (`git rev-list origin/<default branch>..refs/heads/<default branch>` empty) rejected that case, and the rationale it gave — *"there is nowhere to put those commits on a feature branch"* — is void precisely when they are already on it. **Measured both ways** on a branch updated by `git merge refs/heads/<default branch>`: unqualified `1`, `--not` form `0`. **One case the widening does NOT reach, stated because a reader will otherwise assume it does:** a branch updated by `git rebase refs/heads/<default branch>` instead is then *behind its own remote* by the pre-rebase commits, so **condition 4** rejects it whatever this condition says — measured `1`. The widening is reachable for a merge-updated branch and inert for a rebase-updated one;
 4. the local branch is **not behind** its remote counterpart — otherwise the Step 4b/4c commits would land on a branch missing work someone else pushed to the PR, and the Step 4d push would be rejected as non-fast-forward;
 5. the branch is **not behind `origin/<default branch>`**. Step 4a is skipped under reuse, so nothing rebases the branch onto the live base. The integration-branch shape exists partly to run the required checks against *current* `origin/<default branch>`; this condition is what replaces that guarantee, and without it a branch-protection rule requiring up-to-date branches yields `mergeStateStatus: BEHIND` and a refused merge.
 6. the branch is **still the commit Step 2 reviewed**.
@@ -20,7 +20,7 @@ It prints `LOADED: 4-pre-pr`. **Exit 2**: stop and show its stderr.
 **If anything other than exactly one branch is still approved, condition 1 already fails — skip the probe entirely and go to the integration-branch shape.** Otherwise:
 
 ```bash
-git fetch origin <default branch>
+git fetch origin refs/heads/<default branch>
 # Substitute the literal branch name Step 2a approved and Step 3b left approved, here and
 # in each of the two blocks that follow. Do NOT read it back from HEAD: the Rule A assert
 # below has to compare HEAD against a value that did not come from HEAD (see the HARD
@@ -45,7 +45,7 @@ gh pr list --head "<approved branch name>" --base <default branch> --state open 
   --jq '[.[] | select(.isCrossRepository == false and .isDraft == false) | .number]
         | if length == 1 then .[0] else empty end'
 echo "--- local-only main commits NOT already on the branch (condition 3; must be 0 to reuse):"
-python3 sysop/scripts/git_ro.py . rev-list --count origin/<default branch>..<default branch> --not "refs/heads/<approved branch name>"
+python3 sysop/scripts/git_ro.py . rev-list --count origin/<default branch>..refs/heads/<default branch> --not "refs/heads/<approved branch name>"
 ```
 
 Read both values off stdout and carry them forward as **literals**. The `echo` labels are load-bearing, not decoration: without them the two outputs are positionally ambiguous, and a *missing* first value silently shifts the second into its slot — a bare `2` reads as a PR number when it is actually the commit count with no PR found. (`echo` is in Claude Code's documented built-in read-only set, so labelling costs nothing at the permission layer. Run the count through `git_ro.py`, as written.)
@@ -104,14 +104,14 @@ git checkout "<approved branch name>"
 
 The policy's invariant is *"`main` is written only through a squash PR"* — landing the Step 4b/4c commits on the existing PR branch and merging that PR satisfies it exactly, with one fewer branch and one fewer CI cycle. Under this shape: **Step 4a is skipped** (the merge target *is* the one approved branch — there is nothing to merge into it), Step 4d pushes that same branch name and merges the PR number this probe printed instead of running `gh pr create`, and Step 6 has no integration branch to drop. Everything else in Step 4 is unchanged.
 
-> **How often this actually fires.** Less often than it looks. Condition 3 fails whenever `/claim-task` made its `open → in_progress` flip on `main` (Step 4d) or Step 1b committed a `review_tasks.md` save — both commit to local `main` and neither is pushed — so the common single-branch cycle still takes the integration-branch shape. The reuse shape is for the case where the claim commits were already swept by a prior close and this cycle's only local-only work rode the feature branch, or where the branch was brought up to date with `git merge <default branch>` (condition 3's `--not` form, which is what makes that case reachable at all).
+> **How often this actually fires.** Less often than it looks. Condition 3 fails whenever `/claim-task` made its `open → in_progress` flip on `main` (Step 4d) or Step 1b committed a `review_tasks.md` save — both commit to local `main` and neither is pushed — so the common single-branch cycle still takes the integration-branch shape. The reuse shape is for the case where the claim commits were already swept by a prior close and this cycle's only local-only work rode the feature branch, or where the branch was brought up to date with `git merge refs/heads/<default branch>` (condition 3's `--not` form, which is what makes that case reachable at all).
 >
 > **Falling through is not free, and the sentence that used to say so — *"falling through is never wrong, just wasteful"* — was measured false.** Taking the reuse shape when a condition is unmet is still the worse error, so keep probing rather than assuming; but the fall-through has a cost that lands on exactly one population: **an approved branch that has already been pushed.** Step 4a rebases each approved branch onto the merge target, and on a published branch that rewrites history someone else can already see. Reproduced end to end on a real remote: a branch in sync with `origin/<branch>` (`0 0`) came out of the fall-through **1 behind, 2 ahead** with a new tip SHA, and `origin/<branch>` was no longer an ancestor of anything being merged — so any PR tracking it points at commits the close abandoned, and the close opens a *second* PR for the same content. Step 4a's **Published** arm is what removes the rewrite: it merges the branch with `--no-ff` instead of rebasing it. That does not save the branch's own PR — `main` is written by a squash, so GitHub never marks it merged, and Step 6 then deletes the head branch, which closes it as *unmerged*. Step 6 item 0 comments on it first, and Step 8 names it.
 
 **Integration-branch shape (the default — any condition above unmet).** Cut the branch off **local `<default branch>`**, so the local-only `main` commits ride on it as real ancestors, then merge `origin/<default branch>` into it so the PR's required checks still run against the current base. Those commits are the `open → in_progress` claim flips from `/claim-task` Step 4d & `/auto-build` Step 5.4 and any Step 1b `review_tasks.md` save/rotation — all committed on `main` locally but never pushed. At close time every local-only `main` commit belongs to this cycle; if you have unrelated un-pushed `main` work, resolve it before running `/review-close` under `pr` policy. **Do not re-create this branch from `origin/<default branch>` plus a cherry-pick** — that shape silently reverts a claim flip at Step 4a, and the branch under it is indistinguishable from a healthy one; `REFERENCE.md` § *Step 4-pre — provenance* has the measurement.
 
 ```bash
-git fetch origin <default branch>
+git fetch origin refs/heads/<default branch>
 # The branch is named from the close id `begin` printed, written out: unique per run, and a
 # literal you carry to Steps 4a-4d with no variable and no `$(date …)`.
 # Cut from LOCAL <default branch>, NOT from origin/<default branch>. The local-only
@@ -121,10 +121,10 @@ git fetch origin <default branch>
 #
 # This needs a LOCAL <default branch> to exist, which the retired shape did not. If it
 # does not (a `--branch <other>` clone, or someone deleted it), this fails LOUDLY with
-# `fatal: '<default branch>' is not a commit` and nothing has moved yet. Recreate it —
+# `fatal: 'refs/heads/<default branch>' is not a commit` and nothing has moved yet. Recreate it —
 # `git branch <default branch> origin/<default branch>` — and re-run from the top of
 # Step 4-pre. Do NOT substitute origin/<default branch> here to get past it.
-git checkout -b "merge/review-close-<close-id>" <default branch>
+git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>
 # No `MERGE_TARGET=` here — it would not reach Step 4a, which is a later block. The
 # integration branch name IS the merge target: `merge/review-close-<close-id>`, written
 # out at every later use.

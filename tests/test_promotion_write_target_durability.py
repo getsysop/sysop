@@ -340,13 +340,12 @@ def test_update_keeps_an_edited_pre_commit_hook_and_prints_what_the_partial_quot
         "the overlay-written registry entry is missing or duplicated after the update")
 
 
-@pytest.mark.parametrize("route", ["force", "accept-upstream", "reinstall", "no-ancestor"])
+@pytest.mark.parametrize("route", ["force", "reinstall", "no-ancestor"])
 def test_each_route_the_partial_names_replaces_the_kept_hook(tmp_path: Path,
                                                              route: str) -> None:
     row = _hook_row()
     named = {
         "force": "`--update --force`",
-        "accept-upstream": f"`--accept-upstream {HOOK}`",
         "reinstall": "re-install without `--update`",
         "no-ancestor": "`ancestor unreachable`",
     }[route]
@@ -358,8 +357,6 @@ def test_each_route_the_partial_names_replaces_the_kept_hook(tmp_path: Path,
 
     if route == "force":
         _install(consumer, "--update", "--packs", "", "--force")
-    elif route == "accept-upstream":
-        _install(consumer, "--update", "--packs", "", "--accept-upstream", HOOK)
     elif route == "reinstall":
         _install(consumer, "--packs", "")
     else:
@@ -373,6 +370,25 @@ def test_each_route_the_partial_names_replaces_the_kept_hook(tmp_path: Path,
 
     assert _RETIRE_MARK in (consumer / HOOK).read_text(), (
         f"the {route} route kept the edited hook; the partial says it replaces it")
+
+
+def test_accept_upstream_on_the_hook_is_refused_and_keeps_the_letter(tmp_path: Path) -> None:
+    """The partial says `--update` refuses `--accept-upstream` for a hook: the run stops
+    before any write, so the retired letter is still in the kept hook."""
+    row = _hook_row()
+    assert "refuses `--accept-upstream` for a hook" in row, row
+    assert f"`--accept-upstream {HOOK}`" not in row, row
+    consumer = _installed_consumer(tmp_path / "consumer")
+    _retire_a_line(consumer)
+    _git(consumer, "commit", "-qam", "retire a letter", "--no-verify")
+    env = dict(os.environ)
+    env["PATH"] = os.path.dirname(sys.executable) + os.pathsep + env["PATH"]
+    env.update(_GIT_ISOLATION)
+    r = subprocess.run(["bash", str(INSTALL_SH), str(consumer), "--update", "--packs", "",
+                        "--accept-upstream", HOOK, "--yes"],
+                       capture_output=True, text=True, env=env)
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert _RETIRE_MARK not in (consumer / HOOK).read_text(), "the refused run restored the letter"
 
 
 # ------------------------------------------------------------------- pre-scan -------

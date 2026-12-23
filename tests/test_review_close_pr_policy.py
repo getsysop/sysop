@@ -159,7 +159,7 @@ def test_step4pre_probes_for_an_existing_pr_before_cutting_a_branch():
     # `origin/<default branch>` — the cherry-pick that shape needed collapsed the
     # merge-base and silently reverted claim flips (`Q-521`). The ordering property
     # this test pins is unchanged.
-    cut_at = block.index('git checkout -b "merge/review-close-<close-id>" <default branch>')
+    cut_at = block.index('git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>')
     assert probe_at < cut_at, (
         "the reuse probe must run BEFORE the integration branch is cut — probing after it "
         "has already been created is the second-PR bug"
@@ -204,7 +204,7 @@ def test_reuse_requires_all_five_conditions():
     # reuse shape was unreachable. Pinning the literal form is what keeps it reachable.
     for probe in (
         'gh pr list --head "<approved branch name>" --base <default branch> --state open',       # 1 + 2
-        'git rev-list --count origin/<default branch>..<default branch> --not "refs/heads/<approved branch name>"',     # 3
+        'git rev-list --count origin/<default branch>..refs/heads/<default branch> --not "refs/heads/<approved branch name>"',     # 3
         'git rev-list --count "refs/heads/<approved branch name>..origin/<approved branch name>"',  # 4
         'git rev-list --count "refs/heads/<approved branch name>..origin/<default branch>"',                # 5
     ):
@@ -429,10 +429,14 @@ def test_step4c_names_a_staging_command_and_verifies_the_commit():
 
 def test_step4c_index_membership_check_is_conditional():
     """#203's proposed assertion was unconditional and would false-fail whenever no
-    pending-doc carried `roadmap_ids` — `tasks/index.yml` is then legitimately untouched."""
+    pending-doc carried `roadmap_ids` — `tasks/index.yml` is then legitimately untouched.
+    Since Phase 524 (`Q-767`) the flip is in item 4's own commit, so item 7 no longer greps
+    its commit for the index; it reads item 4's `INDEX_COMMIT:` row, still only when this run
+    closed an id."""
     block = _section("### 4c. Consolidate Pending Documentation", "### 4d. Land on `main`")
-    assert "if this run closed at least one `roadmap_ids` entry" in block
-    assert "Skip that second check when no pending-doc carried `roadmap_ids`" in block
+    assert "If this run closed at least one `roadmap_ids` entry" in block
+    assert "the index flip is in item 4's commit, not this one" in block
+    assert "git show --stat HEAD | grep -q 'tasks/index.yml'" not in block
 
 
 def test_step4c_warns_that_dash_A_does_not_help():

@@ -265,6 +265,18 @@ def _tip(ws: Path, branch: str | None) -> str:
     return "HEAD" if branch is None or _head_branch(ws) == branch else f"refs/heads/{branch}"
 
 
+def _base_ref(ws: Path, base: str) -> str:
+    """BASE as `refs/heads/<base>` when a local branch has that name, else as given (a sha
+    or a full ref). `/claim-task` passes the default branch's name, and bare, a same-named
+    tag resolves first: a tag at HEAD read every added line as already there (`Q-703`)."""
+    if base.startswith("refs/"):
+        return base
+    env = {k: v for k, v in os.environ.items() if k not in _DISCOVERY}
+    r = subprocess.run(["git", "-C", str(ws), "show-ref", "--verify", "--quiet",
+                        "refs/heads/" + base], capture_output=True, env=env)
+    return "refs/heads/" + base if r.returncode == 0 else base
+
+
 def added_lines(ws: Path, base: str, branch: str | None = None) -> list[tuple[str, int, str]]:
     """(file, line number, text) for every line the work adds since the merge-base.
 
@@ -274,7 +286,7 @@ def added_lines(ws: Path, base: str, branch: str | None = None) -> list[tuple[st
     branch): only BRANCH's commits, because the working tree is not that branch's.
     """
     tip = _tip(ws, branch)
-    mb = os.fsdecode(_git(ws, "merge-base", base, tip)).strip()
+    mb = os.fsdecode(_git(ws, "merge-base", _base_ref(ws, base), tip)).strip()
     if not mb:
         raise CheckError("git merge-base {} {} printed nothing".format(base, tip))
     revs = [mb] if tip == "HEAD" else [mb, tip]

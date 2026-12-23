@@ -5,10 +5,12 @@ against real stopped rebases and merges.
 union corrupts, the stage numbers, the removal gaps). This module runs the shipped resolver over
 the same shapes and the ones the recipe told a person to handle: a same-id add, a both-sides
 edit, a both-sides status move, a change outside `tasks:`, a conflicted body file, the
-published arm's `--since`, and `tasks/notes.md`'s promotion-against-append.
+published arm after its `-s ours` merge of a recorded head, and `tasks/notes.md`'s
+promotion-against-append.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -26,6 +28,7 @@ from tests.test_step4a_shared_file_behaviour import (
 
 SCRIPT = Path(__file__).resolve().parents[1] / "core" / "companion" / "scripts" / \
     "resolve_append_conflict.py"
+VALIDATOR = SCRIPT.parent / "validate_tasks.py"
 
 
 def resolve(repo: Path, *args: str) -> subprocess.CompletedProcess:
@@ -96,9 +99,140 @@ def test_two_filings_resolve_validate_and_continue(two_filings: Path) -> None:
     assert ids(repo) == ["FEAT-SEED", "FEAT-BBBB", "FEAT-AAAA"]
 
 
-def test_it_never_stages(two_filings: Path) -> None:
-    assert resolve(two_filings, "index").returncode == 0
-    assert "tasks/index.yml" in _git(two_filings, "ls-files", "-u").stdout
+def test_it_stages_what_it_wrote_and_not_a_later_edit(tmp_path: Path) -> None:
+    """`Q-804` (d), Phase 526, on Step 4a item 2's published arm: a `merge --no-ff` in the
+    primary checkout, where HEAD stays on the default branch, so a claim's Step 4a check
+    passes mid-merge. The recipe used to `git add tasks/index.yml` after the resolver wrote
+    it, which also took any edit another writer made on disk in between, such as that
+    claim's flip, into the merge commit; and its disk validator failed on the flip (no lock
+    yet) as if the resolution were wrong. The resolver now stages its own text, and the gate
+    reads the staged tree."""
+    repo = tmp_path / "r"
+    _init(repo)
+    for tid, title in (("FEAT-AAAA", "Alpha follow-up"), ("FEAT-BBBB", "Beta follow-up")):
+        _git(repo, "checkout", "-q", "-b", f"feat/{tid}", "main")
+        _file_a_followup(repo, tid, title)
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--ff-only", "feat/FEAT-BBBB")
+    assert _git(repo, "merge", "--no-ff", "-m", "merge", "refs/heads/feat/FEAT-AAAA").returncode != 0
+    assert "tasks/index.yml" in _git(repo, "ls-files", "-u").stdout
+    r = resolve(repo, "index")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.splitlines()[-1].endswith("and staged; run validate_tasks.py --staged")
+    assert "tasks/index.yml" not in _git(repo, "ls-files", "-u").stdout, "still unmerged"
+    resolved = (repo / "tasks/index.yml").read_text()
+    assert _git(repo, "show", ":0:tasks/index.yml").stdout == resolved
+    # Another session's claim flips the seed task on disk, before its lock exists.
+    edit_seed(repo, "status: open", "status: in_progress")
+    assert _validate(repo).returncode == 1, "control: the disk validator fails on the flip"
+    staged = subprocess.run([sys.executable, str(VALIDATOR), "--staged"], cwd=repo,
+                            capture_output=True, text=True)
+    assert staged.returncode == 0, staged.stdout + staged.stderr
+    done = subprocess.run(["git", "-c", "core.editor=true", "merge", "--continue"], cwd=repo,
+                          capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _git(repo, "show", "HEAD:tasks/index.yml").stdout == resolved, \
+        "the claim's flip rode the merge commit"
+    assert "status: in_progress" in (repo / "tasks/index.yml").read_text(), "the flip was lost"
+
+
+def test_staging_keeps_the_index_files_mode(tmp_path: Path) -> None:
+    """Round lens A, battery R2: the staged entry takes stage 2's mode, so an executable
+    index stays 100755 rather than dropping to the default."""
+    repo = tmp_path / "r"
+    _init(repo)
+    os.chmod(repo / "tasks/index.yml", 0o755)
+    _git(repo, "add", "tasks/index.yml")
+    _git(repo, "commit", "-qm", "exec")
+    for tid, title in (("FEAT-AAAA", "Alpha follow-up"), ("FEAT-BBBB", "Beta follow-up")):
+        _git(repo, "checkout", "-q", "-b", f"feat/{tid}", "main")
+        _file_a_followup(repo, tid, title)
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "merge", "-q", "--ff-only", "feat/FEAT-BBBB")
+    assert _git(repo, "merge", "--no-ff", "-m", "merge", "refs/heads/feat/FEAT-AAAA").returncode != 0
+    r = resolve(repo, "index")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert _git(repo, "ls-files", "-s", "--", "tasks/index.yml").stdout.startswith("100755 ")
+
+
+def test_staged_validation_cleans_up_and_needs_a_tasks_tree(tmp_path: Path) -> None:
+    """Round lens A, battery V3 and V4: the export is removed after the run, and a git index
+    with no tasks/ tree is an environment error (exit 2), never a pass."""
+    repo = tmp_path / "r"
+    _init(repo)
+    # A private TMPDIR: the system one is shared with every xdist worker's own `--staged`
+    # export, so a glob there saw another worker's live export (Phase 527's suite).
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    before = set(tmp.glob("sysop-staged-tasks*"))
+    run = lambda: subprocess.run([sys.executable, str(VALIDATOR), "--staged"], cwd=repo,
+                                 capture_output=True, text=True,
+                                 env={**os.environ, "TMPDIR": str(tmp)})
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"exported to {os.path.realpath(tmp)}/" in r.stdout, "control: the export went elsewhere"
+    assert set(tmp.glob("sysop-staged-tasks*")) == before, "the export was left behind"
+    _git(repo, "rm", "-rq", "--cached", "tasks")
+    r = run()
+    assert r.returncode == 2, r.stdout + r.stderr
+    assert "holds no tasks/ tree" in r.stdout
+
+
+def test_staged_validation_follows_a_symlinked_index(tmp_path: Path) -> None:
+    """Round lens A, L6: a symlinked tasks/index.yml exported as a link that dangled in the
+    export, so `--staged` failed (exit 1) a layout the disk validator passes. Its staged
+    target inside the repo is exported beside it."""
+    repo = tmp_path / "r"
+    _init(repo)
+    (repo / "data").mkdir()
+    _git(repo, "mv", "tasks/index.yml", "data/index.yml")
+    os.symlink("../data/index.yml", repo / "tasks" / "index.yml")
+    _git(repo, "add", "tasks/index.yml")
+    r = subprocess.run([sys.executable, str(VALIDATOR), "--staged"], cwd=repo,
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_staged_validation_reads_the_real_locks(tmp_path: Path) -> None:
+    """The export sits outside the repo, where the validator's lock lookup falls back to a
+    directory beside the export; `--staged` links the real locks there, or every staged
+    `in_progress` task fails Invariant 9 (the author-side battery's survivor M15)."""
+    repo = tmp_path / "r"
+    _init(repo)
+    edit_seed(repo, "status: open", "status: in_progress")
+    _git(repo, "add", "tasks/index.yml")
+    run = lambda: subprocess.run([sys.executable, str(VALIDATOR), "--staged"], cwd=repo,
+                                 capture_output=True, text=True)
+    r = run()
+    assert r.returncode == 1 and "lock file missing" in r.stdout, "control: no lock, no pass"
+    locks = repo / "sysop" / "runtime" / "locks"
+    locks.mkdir(parents=True)
+    (locks / "FEAT-SEED.lock").write_text("task_id: FEAT-SEED\nbranch: feat/x\n")
+    r = run()
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_on_the_rebase_arm_a_disk_edit_blocks_the_continue(two_filings: Path) -> None:
+    """Measured, not assumed: `rebase --continue` refuses while a tracked file has an unstaged
+    edit, so on the local-only arm such an edit stops the replay rather than riding it (and
+    mid-rebase HEAD is detached, so a claim's Step 4a check refuses there anyway)."""
+    repo = two_filings
+    assert resolve(repo, "index").returncode == 0
+    before = _git(repo, "rev-parse", "HEAD").stdout
+    edit_seed(repo, "status: open", "status: in_progress")
+    r = subprocess.run(["git", "-c", "core.editor=true", "rebase", "--continue"], cwd=repo,
+                       capture_output=True, text=True)
+    assert r.returncode != 0
+    assert _git(repo, "rev-parse", "HEAD").stdout == before
+
+
+def test_staged_validation_refuses_an_unmerged_body(two_filings: Path) -> None:
+    """Before the resolver runs the index is unmerged, and `--staged` says so rather than
+    validating whichever stage it happened to export."""
+    r = subprocess.run([sys.executable, str(VALIDATOR), "--staged"], cwd=two_filings,
+                       capture_output=True, text=True)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "tasks/index.yml is unmerged in git's index" in r.stdout
 
 
 def test_a_branch_removal_is_applied(tmp_path: Path) -> None:
@@ -262,12 +396,11 @@ def test_a_conflicted_body_file_is_refused(tmp_path: Path) -> None:
     assert "REFUSED: tasks/open/FEAT-SEED.md is conflicted too" in r.stdout
 
 
-# --- the published arm's `--since` -------------------------------------------------------------
+# --- the published arm, after its `-s ours` merge of a recorded head ----------------------------
 
-def test_since_resolves_a_claim_commits_status_to_the_target(tmp_path: Path) -> None:
-    """Step 4a item 2's published arm: the recorded PR head holds the branch's claim commit, so
-    its status is the target's to keep, and Step 8 needs the line."""
-    repo = tmp_path / "r"
+def _claimed_then_closed(repo: Path) -> None:
+    """The branch claims FEAT-SEED (PR #7's head holds the claim) and files FEAT-AAAA; the target
+    closes FEAT-SEED and files FEAT-BBBB."""
     _init(repo)
     _git(repo, "checkout", "-q", "-b", "feat/FEAT-AAAA", "main")
     edit_seed(repo, "status: open", "status: in_progress")
@@ -280,16 +413,28 @@ def test_since_resolves_a_claim_commits_status_to_the_target(tmp_path: Path) -> 
     idx.write_text(idx.read_text().replace("body: open/FEAT-SEED.md", "body: archive/FEAT-SEED.md"))
     _git(repo, "mv", "tasks/open/FEAT-SEED.md", "tasks/archive/FEAT-SEED.md")   # Step 4c's flip
     _file_a_followup(repo, "FEAT-BBBB", "Beta follow-up")
+
+
+def test_after_the_ours_merge_index_keeps_the_targets_status(tmp_path: Path) -> None:
+    """Step 4a item 2's published arm (`Q-640`, Phase 536): it merges the recorded head
+    `-s ours` before the branch, so stage 1 already holds the claim commit, and plain `index`
+    keeps the target's `done` and resolves the two filings. Without that merge it read the
+    claim as a second actor (exit 4), which `--since` used to work around."""
+    repo = tmp_path / "r"
+    _claimed_then_closed(repo)
+    assert _git(repo, "merge", "--no-ff", "-m", "m", "refs/heads/feat/FEAT-AAAA").returncode != 0
+    assert resolve(repo, "index").returncode == 4, "control: from the fork point it reads as two actors"
+    assert _git(repo, "merge", "--abort").returncode == 0
+    assert _git(repo, "merge", "--no-ff", "-s", "ours", "-m", "record", "refs/sysop/merged-pr-heads/7").returncode == 0
     assert _git(repo, "merge", "--no-ff", "-m", "merge", "refs/heads/feat/FEAT-AAAA").returncode != 0
-    assert "tasks/index.yml" in _git(repo, "ls-files", "-u").stdout
-    assert resolve(repo, "index").returncode == 4, "from stage 1 it reads as two actors"
-    r = resolve(repo, "index", "--since", "refs/sysop/merged-pr-heads/7", "feat/FEAT-AAAA")
+    assert {ln.split("\t")[-1] for ln in _git(repo, "ls-files", "-u").stdout.splitlines()} == \
+        {"tasks/index.yml"}, "only the filings conflict"
+    r = resolve(repo, "index")
     assert r.returncode == 0, r.stdout
-    assert "TARGET SIDE: FEAT-SEED status done (the branch's in_progress predates " \
-           "refs/sysop/merged-pr-heads/7)" in r.stdout
     assert "APPENDED: FEAT-AAAA" in r.stdout
     assert entry(repo, "FEAT-SEED")["status"] == "done"
     assert set(ids(repo)) == {"FEAT-SEED", "FEAT-BBBB", "FEAT-AAAA"}
+    assert not (repo / "tasks/open/FEAT-SEED.md").exists()
     assert _validate(repo).returncode == 0
 
 
@@ -302,9 +447,14 @@ def test_a_file_that_is_not_conflicted_is_exit_2(tmp_path: Path) -> None:
     assert r.returncode == 2 and "is not conflicted here" in r.stdout
 
 
-def test_a_placeholder_operand_is_exit_3(two_filings: Path) -> None:
-    r = resolve(two_filings, "index", "--since", "<ref>", "feat/FEAT-AAAA")
-    assert r.returncode == 3, r.stdout
+def test_index_takes_no_operand(two_filings: Path) -> None:
+    """Phase 536: `--since` left with the published arm's fork-point merge; an operand is a
+    usage error that writes nothing, not a resolution read from somewhere else."""
+    before = (two_filings / "tasks/index.yml").read_text()
+    for args in (("--since", "refs/sysop/merged-pr-heads/7", "feat/FEAT-AAAA"), ("<ref>",)):
+        r = resolve(two_filings, "index", *args)
+        assert r.returncode == 2 and "STOP: usage: index" in r.stdout, r.stdout
+    assert (two_filings / "tasks/index.yml").read_text() == before
 
 
 def test_it_runs_only_from_the_top_level(two_filings: Path) -> None:
@@ -492,7 +642,7 @@ def test_the_splice_holds_on_hostile_text(name: str) -> None:
     r = _module()
     ours_text, theirs_text = HOSTILE[name]
     ours, theirs, base = r.Index(ours_text, "o"), r.Index(theirs_text, "t"), r.Index(ours_text, "b")
-    ops, refused, status, _ = r.classify(base, ours, theirs)
+    ops, refused, status = r.classify(base, ours, theirs)
     assert ops == [("append", "B")] and not refused and not status
     got = r.Index(r.splice(ours, theirs, ops), "got")
     assert r.normal(got.doc) == r.normal(r.expected(ours, theirs, ops))
@@ -579,25 +729,6 @@ def test_notes_keeps_crlf(tmp_path: Path) -> None:
     assert (repo / "tasks/notes.md").read_bytes() == b"- a\r\n- t\r\n- x\r\n"
 
 
-def test_since_refuses_a_ref_that_already_holds_the_branch(tmp_path: Path) -> None:
-    """Lens A: with the ref at the branch tip, reading from it dropped the branch's edit, exit 0."""
-    repo = tmp_path / "r"
-    _init(repo)
-    _git(repo, "checkout", "-q", "-b", "feat/b", "main")
-    _file_a_followup(repo, "FEAT-BBBB", "Beta follow-up")
-    _git(repo, "checkout", "-q", "-b", "feat/a", "main")
-    edit_seed(repo, "effort: Low", "effort: High")
-    _file_a_followup(repo, "FEAT-AAAA", "Alpha follow-up")
-    _git(repo, "update-ref", "refs/sysop/merged-pr-heads/9", "HEAD")
-    _git(repo, "checkout", "-q", "main")
-    _git(repo, "merge", "-q", "--ff-only", "feat/b")
-    assert _git(repo, "merge", "--no-ff", "-m", "m", "refs/heads/feat/a").returncode != 0
-    before = (repo / "tasks/index.yml").read_text()
-    r = resolve(repo, "index", "--since", "refs/sysop/merged-pr-heads/9", "feat/a")
-    assert r.returncode == 2 and "already contains refs/heads/feat/a" in r.stdout, r.stdout
-    assert (repo / "tasks/index.yml").read_text() == before
-
-
 def test_the_post_splice_check_stops_a_wrong_splice(two_filings: Path, monkeypatch) -> None:
     """Lens A: disabling the parse-equals-expected check left the module green."""
     r = _module()
@@ -608,28 +739,6 @@ def test_the_post_splice_check_stops_a_wrong_splice(two_filings: Path, monkeypat
         r.cmd_index([])
     assert ex.value.code == 2
     assert (two_filings / "tasks/index.yml").read_text() == before
-
-
-def test_since_reads_the_branch_not_a_tag_of_its_name(tmp_path: Path) -> None:
-    """Lens A: no test held `refs/heads/` qualification (`Q-703`)."""
-    repo = tmp_path / "r"
-    _init(repo)
-    seed = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    _git(repo, "checkout", "-q", "-b", "feat/FEAT-AAAA", "main")
-    edit_seed(repo, "status: open", "status: in_progress")
-    commit_all(repo, "claim FEAT-SEED")
-    _git(repo, "update-ref", "refs/sysop/merged-pr-heads/7", "HEAD")
-    _file_a_followup(repo, "FEAT-AAAA", "Alpha follow-up")
-    _git(repo, "tag", "feat/FEAT-AAAA", seed)            # a tag of the branch's name, at the seed
-    _git(repo, "checkout", "-q", "main")
-    edit_seed(repo, "status: open", "status: done\n    completed_date: 2026-10-27")
-    idx = repo / "tasks/index.yml"
-    idx.write_text(idx.read_text().replace("body: open/FEAT-SEED.md", "body: archive/FEAT-SEED.md"))
-    _git(repo, "mv", "tasks/open/FEAT-SEED.md", "tasks/archive/FEAT-SEED.md")
-    _file_a_followup(repo, "FEAT-BBBB", "Beta follow-up")
-    assert _git(repo, "merge", "--no-ff", "-m", "m", "refs/heads/feat/FEAT-AAAA").returncode != 0
-    r = resolve(repo, "index", "--since", "refs/sysop/merged-pr-heads/7", "feat/FEAT-AAAA")
-    assert r.returncode == 0, r.stdout
 
 
 def test_notes_refuses_a_section_a_nested_base_and_a_deleted_ledger(tmp_path: Path) -> None:

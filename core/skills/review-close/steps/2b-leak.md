@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 2b-leak 4abdd64e7c746fc7 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 2b-leak e928824cf10e9b21 "<skill directory>"
 ```
 
 It prints `LOADED: 2b-leak`. **Exit 2**: stop and show its stderr.
@@ -18,7 +18,7 @@ It prints `LOADED: 2b-leak`. **Exit 2**: stop and show its stderr.
 2. **`FOREIGN:`** is another session's: a worktree under `.claude/worktrees/` or inside this checkout that this close did not create, or the branch tip or `branch.<name>.*` config of a branch another worktree has checked out, or had at the baseline. **Never remove, revert or reset it.** Attended, show the lines and ask with `AskUserQuestion`: `Leave it and continue` (carry the lines to Step 8's `Left by 2b:` row) or `Stop the close`. Under `--prepare`, `--headless` or `--unattended`, leave it, carry the lines to that row, and continue. A `FOREIGN:` tip of a branch this close is merging is not settled here: Step 4a's `tip` check compares that branch with the commit Step 2 reviewed.
 3. **`LOCKED:` and `PREDATES:`** are not findings, and `check` exits 0 on them alone: carry them to Step 8's `Left by 2b:` row.
 
-Then run `python3 sysop/scripts/review_pins.py check` again. When every line it prints is a clean line, a `FOREIGN:` line you were told to leave, a `LEAK:` line `reap` reported `KEPT:`, `LOCKED:` or `PREDATES:`, continue where the HARD RULE was applied: Step 3b, or `4a-fix`'s next item. Otherwise stop and show the lines; under `--prepare` that halts the prepare.
+Then run `python3 sysop/scripts/review_pins.py check` again. When every line it prints is a clean line, a `FOREIGN:` line you were told to leave, a `LEAK:` line `reap` reported `KEPT:`, `LOCKED:` or `PREDATES:`, continue where the HARD RULE was applied: Step 3b, `2b-fix`'s stub or re-check, or `4a-fix`'s next item. Otherwise stop and show the lines; under `--prepare` that halts the prepare.
 
 > **The fifth check VERIFIES the removal above; it does not discover the checkouts.** They live under `sysop/runtime/pins/`, which git ignores, so they never appear in the third check's `git status` delta and never reach `.claude/worktrees/` for the first — the only handle on them is `git worktree list`. Because `review_pins.py clean` runs first, the ordinary result here is `no pinned checkouts`, and **anything it lists is a checkout `clean` could not take** — a dirty one it refused, or one belonging to a concurrent close. Read it, do not `--force` past it. `reap` does not take these: they are `--detach`ed under `sysop/runtime/pins/`, and a leaked pin is never reviewed as someone's feature work (Step 1a's porcelain parser emits no row for a detached worktree).
 >

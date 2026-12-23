@@ -242,9 +242,9 @@ def test_no_runner_diff_of_a_branch_starts_three_dots_from_local_main():
     """The one mention left is the note's refusal of it."""
     text = _runner_text()
     hits = [m.start() for m in re.finditer(re.escape("<default branch>...refs/heads/<branch>"), text)]
-    refusal = "Not `<default branch>...refs/heads/<branch>`: a local `<default branch>` behind `origin`"
+    refusal = "Not `refs/heads/<default branch>...refs/heads/<branch>`: a local `<default branch>` behind `origin`"
     assert text.count(refusal) == 1
-    assert hits == [text.index(refusal) + len("Not `")], hits
+    assert hits == [text.index(refusal) + len("Not `refs/heads/")], hits
 
 
 def test_the_runner_names_the_base_command_with_its_exits():

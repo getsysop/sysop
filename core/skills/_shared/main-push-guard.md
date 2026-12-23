@@ -137,7 +137,7 @@ moved `HEAD` and back between calls. (A `test`, an `if`, a `$(…)` capture and 
 1. On the default branch (Rule A), refresh the remote:
 
    ```bash
-   python3 sysop/scripts/git_check.py head-is "<default branch>" && git fetch origin <default branch>
+   python3 sysop/scripts/git_check.py head-is "<default branch>" && git fetch origin refs/heads/<default branch>
    ```
 
 2. Has `origin/<default branch>` advanced (an autonomous auto-merge landed)?
@@ -189,7 +189,7 @@ moved `HEAD` and back between calls. (A `test`, an `if`, a `$(…)` capture and 
 5. Push that commit — NEVER `--force` (Rule C):
 
    ```bash
-   python3 sysop/scripts/git_check.py head-is "<default branch>" && git push origin "<SHA>:<default branch>"
+   python3 sysop/scripts/git_check.py head-is "<default branch>" && git push origin "<SHA>:refs/heads/<default branch>"
    ```
 
 6. Confirm your push landed — assert CONTAINMENT, not equality: another autonomous auto-merge
@@ -197,7 +197,7 @@ moved `HEAD` and back between calls. (A `test`, an `if`, a `$(…)` capture and 
    which would fail a strict-equality check even though your push landed.
 
    ```bash
-   git fetch origin <default branch> && python3 sysop/scripts/git_check.py ancestor "<SHA>" "refs/remotes/origin/<default branch>"
+   git fetch origin refs/heads/<default branch> && python3 sysop/scripts/git_check.py ancestor "<SHA>" "refs/remotes/origin/<default branch>"
    ```
 
    **A non-zero exit**: the fetch failed, or the pushed SHA is not on `origin/<default branch>`

@@ -349,7 +349,11 @@ def run(task_id: str, dry_run: bool = False, root: Path | None = None) -> int:
     print("")
     print("📝 Next step — commit it (this script never commits for you):")
     print(f"   cd {root}")
-    print(f"   git add tasks/index.yml && git commit -m \"chore: {task_id} user ops done\"")
+    # Read the diff first: the commit below takes the whole working-tree copy, and another
+    # session's uncommitted edit there (a claim's flip) would ride it (`Q-804`). Naming the
+    # path keeps anything else that is staged out of it.
+    print("   git diff -- tasks/index.yml   # should show only this task's user_action line")
+    print(f"   git commit -m \"chore: {task_id} user ops done\" -- tasks/index.yml")
     return 0
 
 

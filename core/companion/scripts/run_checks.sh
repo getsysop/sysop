@@ -22,9 +22,17 @@ REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || {
 # repo's toolchain via git-common-dir so pyright and tsc are reachable
 # whether we're in the main checkout or a worktree. Harmless no-op when
 # already in the main checkout (git-common-dir returns ".git").
-GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)" || GIT_COMMON_DIR=".git"
+#
+# Asked from `$REPO_ROOT`, not the caller's directory: from a subdirectory of the
+# main checkout git answers `../.git`, and resolving that with `cd` + `pwd`
+# printed the caller's spelling (a symlinked parent, a miscased path), which then
+# compared unequal to `$REPO_ROOT` below. From the top, the main checkout answers
+# `.git` and takes `$REPO_ROOT` as it is, which also stays right when `.git` is
+# itself a symlink to a git dir elsewhere; a linked worktree answers with an
+# absolute path, which git already prints physically.
+GIT_COMMON_DIR="$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null)" || GIT_COMMON_DIR=".git"
 if [[ "$GIT_COMMON_DIR" != ".git" ]]; then
-  MAIN_REPO_ROOT="$(cd "${GIT_COMMON_DIR}/.." && pwd)"
+  MAIN_REPO_ROOT="$(CDPATH= cd "$REPO_ROOT" && CDPATH= cd "${GIT_COMMON_DIR}/.." && pwd)"
 else
   MAIN_REPO_ROOT="$REPO_ROOT"
 fi

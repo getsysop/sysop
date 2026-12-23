@@ -58,8 +58,21 @@ warn() {
   echo -e "${YELLOW}  warning: $1${RESET}"
 }
 
-# Get list of staged files (added/modified only)
-STAGED=$(git diff --cached --name-only --diff-filter=ACM 2>/dev/null || true)
+# A staged file's diff, and the lines it adds. A rename (kept in STAGED by the R below) is
+# diffed against its source, so a move adds no lines and only its edits are checked; diffed
+# alone, the moved file's whole content would read as added.
+staged_diff() {
+  local src
+  src=$(git diff --cached --name-status -M --diff-filter=R 2>/dev/null \
+    | awk -F'\t' -v f="$1" '$3 == f && !seen { print $2; seen = 1 }')
+  git diff --cached -M -U0 -- ${src:+"$src"} "$1"
+}
+added_lines() {
+  staged_diff "$1" | grep '^+' | grep -v '^+++'
+}
+
+# Get list of staged files (added, copied, modified or renamed; a rename under its new name)
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR 2>/dev/null || true)
 if [[ -z "$STAGED" ]]; then
   exit 0
 fi
@@ -79,7 +92,7 @@ if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
     # Get added lines from the diff
-    ADDED=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    ADDED=$(added_lines "$FILE" || true)
     # Require BOTH a DML keyword AND a structural keyword on the same line
     # inside an f-string. This eliminates false positives like f"SELECT your plan".
     while IFS= read -r LINE; do
@@ -97,7 +110,7 @@ fi
 if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     # Check for str(e) in return/yield or detail=str( — exclude lines already wrapped in redact_api_keys
     if echo "$DIFF" | grep -vE 'redact_api_keys' | grep -E '(return.*str\(e\)|yield.*str\(e\)|detail=str\()' >/dev/null; then
       block "$FILE — raw exception in response (use generic error messages)"
@@ -111,7 +124,7 @@ fi
 if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    ADDED=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    ADDED=$(added_lines "$FILE" || true)
     FOUND=0
     while IFS= read -r LINE; do
       [[ -z "$LINE" ]] && continue
@@ -135,7 +148,7 @@ fi
 if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    ADDED=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    ADDED=$(added_lines "$FILE" || true)
     # Match _sanitize_log(e) or _sanitize_log(err) but NOT _sanitize_log(str(
     if echo "$ADDED" | grep -E '_sanitize_log\((e|err)\)' >/dev/null; then
       if ! echo "$ADDED" | grep -E '_sanitize_log\(str\(' >/dev/null; then
@@ -151,7 +164,7 @@ if [[ -n "$STAGED_TS" ]]; then
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
     # Skip the isAbortError definition file itself
     [[ "$FILE" == *useAbortableFetch* ]] && continue
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     if echo "$DIFF" | grep -E "\.name\s*===?\s*['\"]AbortError['\"]" >/dev/null; then
       block "$FILE — inline AbortError check (use isAbortError() from hooks/useAbortableFetch.ts)"
     fi
@@ -168,7 +181,7 @@ if [[ -n "$STAGED_SCRIPTS" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
     # Replace 'myapp_prod' with your project's hardcoded-prod-DB identifier.
-    MATCHES=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' | grep 'myapp_prod' || true)
+    MATCHES=$(added_lines "$FILE" | grep 'myapp_prod' || true)
     if [[ -n "$MATCHES" ]]; then
       warn "$FILE — hardcoded prod database name (use --env flag / APP_ENV)"
     fi
@@ -179,7 +192,7 @@ fi
 if [[ -n "$STAGED_TS" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U3 "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     if echo "$DIFF" | grep -E '\bfetch\(' >/dev/null; then
       if ! echo "$DIFF" | grep -E '(AbortController|signal|useAbortableFetch)' >/dev/null; then
         warn "$FILE — fetch() without AbortController (consider useAbortableFetch hook)"
@@ -192,7 +205,7 @@ fi
 if [[ -n "$STAGED_TSX" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     if echo "$DIFF" | grep -E 'window\.open\(' >/dev/null && ! echo "$DIFF" | grep -E 'noopener' >/dev/null; then
       warn "$FILE — window.open() without noopener (add 'noopener,noreferrer')"
     fi
@@ -220,7 +233,7 @@ fi
 if [[ -n "$STAGED_SCRIPTS_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     if echo "$DIFF" | grep -E '(load_dotenv|add_argument.*--env)' >/dev/null; then
       if ! echo "$DIFF" | grep -E 'shared_cli' >/dev/null; then
         warn "$FILE — load_dotenv or hand-rolled --env parsing (use shared_cli.py: create_env_parser, confirm_production, setup_env)"
@@ -233,7 +246,7 @@ fi
 if [[ -n "$STAGED_TESTS" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     # Catch both: getByRole(...).toBeDefined() and expect(screen.getByRole(...)).toBeDefined()
     if echo "$DIFF" | grep -E 'getBy(Role|Text).*toBeDefined\(\)' >/dev/null; then
       warn "$FILE — toBeDefined() after getByRole/getByText is a no-op (use toBeInTheDocument() or remove assertion)"
@@ -245,7 +258,7 @@ fi
 if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" || true)
+    DIFF=$(staged_diff "$FILE" || true)
     # Find added lines referencing APP_ENV == "prod" or APP_ENV == 'prod'
     PROD_LINES=$(echo "$DIFF" | grep '^+' | grep -v '^+++' | grep -nE "APP_ENV.*(==|!=).*[\"']prod[\"']" || true)
     if [[ -n "$PROD_LINES" ]]; then
@@ -261,7 +274,7 @@ fi
 if [[ -n "$STAGED_TSX" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     # Match JSX rendering of error variables: {error}, {error.message}, {err.message}, {err}
     if echo "$DIFF" | grep -E '\{error(\.message)?\}|\{err(\.message)?\}' >/dev/null; then
       if ! echo "$DIFF" | grep -E 'getDisplayError' >/dev/null; then
@@ -275,7 +288,7 @@ fi
 if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    ADDED=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    ADDED=$(added_lines "$FILE" || true)
     # Match redact_api_keys(e) or redact_api_keys(err) without str() wrapping
     if echo "$ADDED" | grep -E 'redact_api_keys\((e|err)\)' >/dev/null; then
       warn "$FILE — redact_api_keys() with raw exception (use redact_api_keys(str(e)[:500]) to pre-truncate)"
@@ -287,7 +300,7 @@ fi
 if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     if echo "$DIFF" | grep -E 'logger\.(debug|info|warning|error|critical)\(f['"'"'"]' >/dev/null; then
       warn "$FILE — f-string in logger call (use logger.info(\"msg %s\", val) for lazy formatting)"
     fi
@@ -300,7 +313,7 @@ if [[ -n "$STAGED_PY" ]]; then
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
     # Skip env_validation.py where "prod" default is intentional
     [[ "$FILE" == *env_validation* ]] && continue
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     if echo "$DIFF" | grep -E 'getenv\("APP_ENV",\s*"prod"\)' >/dev/null; then
       warn "$FILE — APP_ENV defaults to 'prod' (should default to 'dev' per convention; only env_validation.py uses 'prod')"
     fi
@@ -331,7 +344,7 @@ fi
 if [[ -n "$STAGED_PY" ]]; then
   while IFS= read -r FILE; do
     [[ -n "$FILE" ]] || continue   # empty-line guard only — never [[ -f ]]: every read below is index-based (git diff --cached / git show :FILE), and a working-tree existence test silently skips a staged blob whose disk copy was deleted (Sysop Phase 222, Q-020)
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     if echo "$DIFF" | grep -E 'logger\.(debug|info|warning|error|critical)\(.*exc_info\s*=\s*True' >/dev/null; then
       warn "$FILE — logger.* with exc_info=True bypasses _sanitize_log + redact_api_keys (same as logger.exception). Use traceback.format_exception + redact_api_keys + truncate, log at DEBUG."
     fi
@@ -339,7 +352,7 @@ if [[ -n "$STAGED_PY" ]]; then
     # added line of the same hunk. The single-line form is the check above, so a
     # line that already names exc_info is skipped. Reads the diff itself, so a
     # hunk header (any line not added) ends the window; awk reads to the end.
-    if git diff --cached -U0 -- "$FILE" | awk '!/^[+]/ || /^[+][+][+]/ { p = 0; next }
+    if staged_diff "$FILE" | awk '!/^[+]/ || /^[+][+][+]/ { p = 0; next }
         /logger\.(debug|info|warning|error|critical)\(/ && !/exc_info/ { o = c = $0; p = (gsub(/[(]/, "", o) > gsub(/[)]/, "", c)); next }
         p && /exc_info[[:space:]]*=[[:space:]]*True/ { f = 1 } { p = 0 } END { exit !f }'; then
       warn "$FILE — multi-line logger.* with exc_info=True"
@@ -356,7 +369,7 @@ if [[ -n "$STAGED_TS" ]]; then
       frontend/app/hooks/*|frontend/app/lib/*|frontend/app/components/*) ;;
       *) continue ;;
     esac
-    DIFF=$(git diff --cached -U0 -- "$FILE" | grep '^+' | grep -v '^+++' || true)
+    DIFF=$(added_lines "$FILE" || true)
     # Look for fetch( in the diff that is not followed by redirect: anywhere in the same file's full options block.
     # Simple heuristic: flag if the diff has fetch(...) AND the file does not contain 'redirect:' on a +/context window
     if echo "$DIFF" | grep -E '\bfetch\(' >/dev/null; then

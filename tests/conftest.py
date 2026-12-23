@@ -28,6 +28,8 @@ for _var in (
     "SYSOP_CODEX_LIFECYCLE",
     "ANTIGRAVITY_AGENT",
     "SYSOP_AGY_LIFECYCLE",
+    # `claim_task.sh`'s interpreter override: a developer's own would reach every claim test.
+    "SYSOP_PYTHON",
 ):
     os.environ.pop(_var, None)
 

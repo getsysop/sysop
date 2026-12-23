@@ -132,13 +132,14 @@ def test_today_review_close_reads_as_its_core_plus_its_arms():
     sections, and Phase 397 (P5) Step 3b's two exit arms, and Phase 403 (P5) Step 4c's two, and Phase 406 (P5)
     Step 2b's four, and Phase 411 (P5) Step 3c's signal arm, and Phase 415 (P5) Step 4-pre's `pr`
     shapes, and Phase 416 (P5) Step 6's three policy runs, and Phase 429 (P5) Step 4a's published
-    arm, and Phase 430 (P5) Step 2a step 3a's answers and 4a-post 3a's pre-scan outcomes, so a repointed reader now reads the
+    arm, and Phase 430 (P5) Step 2a step 3a's answers and 4a-post 3a's pre-scan outcomes, and Phase 534 added Step 2b's
+    `2b-fix`, so a repointed reader now reads the
     core with each file spliced at its marker, and nothing else. When another step moves, this
     is the line that changes."""
     rc = SKILLS / "review-close"
     core = (rc / "SKILL.md").read_text(encoding="utf-8")
     want = core
-    arms = ("1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map", "2b-no-conventions", "2b-twin-spawn", "3b-collect-exit",
+    arms = ("1b-dirty-primary", "2a-ignored-refs", "2b-fix", "2b-leak", "2b-map", "2b-no-conventions", "2b-twin-spawn", "3b-collect-exit",
             "3b-rollback", "3c-signals", "4-pre-pr", "4a-append", "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan", "4a-published", "4b-batches", "4c-check-exit", "4c-unmerged", "4d-direct", "4d-pr", "6-direct", "6-pr-cleanup", "6-pr-gate", "prepare-resume", "request-review-land")
     for arm in arms:
         marker = f"<!-- sysop:arm={arm} -->\n"
@@ -310,9 +311,16 @@ RAW_READ_ALLOWED = {
            "the frontmatter's argument hint, and the flag sections hold only their stubs"),
     "tests/test_skill_runner_text.py": (
         1, "the plant's marker must sit in the copy's core, not arrive by the splice"),
+    "tests/test_review_close_2b_fix.py": (
+        1, "Phase 534: the `2b-fix` stub and its marker must sit in the core after the HARD "
+           "RULE's check, which the splice replaces"),
     "tests/test_review_close_reference_pins.py": (
         1, "the core alone on purpose: Phase 444's step-file test asserts the spliced runner cites "
            "a heading the core alone does not"),
+    "tests/_scripts_stamp.py": (2, "Phase 529: the stamp lives on the core's own `begin` "
+                                "line, which no arm can hold, and --write rewrites the core itself"),
+    "tests/test_install_preserved_upstream_changed.py": (1, "Phase 529: reads an INSTALLED core's "
+                                "`begin` line, to run it against the installed scripts"),
     "tools/phase282_round_survivors.py": (1, "Phase 282's battery record, measured the core then"),
     "tools/phase294_figures.py": (2, "Phase 294's published figures, measured the core then"),
     "tools/phase295_precondition_b.py": (3, "Phase 295's transform-4 measurement of the core"),
@@ -637,6 +645,7 @@ _CENSUSES = [
     ("test_reviewer_scratch_dirs", "test_every_kept_fixed_name_sits_in_its_stated_context", {}),
     ("test_reviewer_scratch_dirs", "test_no_runner_writes_a_fixed_name_under_the_shared_temp_root", {}),
     ("test_zsh_path_clobber_guard", "test_the_site_census_is_exact", {}),
+    ("test_zsh_modifier_brace_guard", "test_the_site_census_is_exact", {}),
     # Citation registries keyed by `file:line`: the splice is the unsplit file line for line.
     ("test_intra_repo_citations", "test_every_discovered_citation_is_registered", {}),
     ("test_intra_repo_citations", "test_no_registered_citation_has_gone_stale", {}),
@@ -812,8 +821,9 @@ def test_the_populations_are_the_ones_the_record_states():
     # 53 until Phase 425 (`Q-629`): the notes stage block's test runs the resolver, not skill text.
     assert len(UNSEEN_SITES) == 52
     # 22/19/20 until Phase 387 removed the review-close kwargs census, which lost its subject.
-    assert len(_CENSUSES) == 21 and len({m for m, _, _ in _CENSUSES}) == 12
-    assert len(_SPLICED) == 18 and len(_FOLDED) == 19
+    # 21/12 until Phase 533 (`Q-338`) added the brace guard's per-file census.
+    assert len(_CENSUSES) == 22 and len({m for m, _, _ in _CENSUSES}) == 13
+    assert len(_SPLICED) == 19 and len(_FOLDED) == 20
     assert _NOT_SPLICED <= {(m, f) for m, f, _ in _CENSUSES}
     assert _FOLD_IRRELEVANT <= {(m, f) for m, f, _ in _CENSUSES}
     assert ("tests/test_fix_in_branch_tier.py", "read") in UNSEEN_SITES            # S05

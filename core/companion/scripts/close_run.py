@@ -20,13 +20,14 @@ The run lives in the MAIN checkout's `sysop/runtime/close/<run-id>/`
 Subcommands (each prints one line per fact, and exits 0 unless it says otherwise):
 
     begin <default-branch> [--agent <name>] [<branch>...]
-        After Step 1, before Step 2a. `--agent` (from `--prepare --agent`) is recorded, and
+        After Step 1, before Step 2a. Prints `RUN:`, `DIR:`, a `STATE <branch>:` line and an
+        `ON DISK <branch>:` line per branch (the pending docs and locks it found for the
+        branch). `--agent` (from `--prepare --agent`) is recorded, and
         `finish`'s `RESUME:` line then names the unattended resume. No branch at all is a cycle of unpushed commits only. Creates the run and records, per branch:
         its tip, its lock files and pending docs (by content), and whether its tip
         was already in the default branch; and, for the run: local and origin
         `<default-branch>`, the recorded PR heads, the conventions and maps, and
-        `core.hooksPath`. Prints `RUN:`, `DIR:` and one `STATE <branch>: <path>`
-        per branch. Exit 1: a branch does not exist, or an input could not be read.
+        `core.hooksPath`. Exit 1: a branch does not exist, or an input could not be read.
 
     finish <run-id> <close-id>
         At the end of Step 3c. Re-reads origin `<default-branch>` (Step 3c fetched
@@ -61,7 +62,9 @@ Subcommands (each prints one line per fact, and exits 0 unless it says otherwise
         after it and back reads `CURRENT` to `check`. A branch that Step 2a re-runs for records
         its own tip again, and the later record wins. Prints `REVIEWED: <branch> <sha>` per
         branch, and `NOT REVIEWED: <branch>` for one the prepare's Step 2a did not record,
-        which Step 4a's `tip` then reads `UNRECORDED:`. A Codex run also records the default
+        which Step 4a's `tip` then reads `UNRECORDED:`. Then `BASE: <branch> <sha>` per branch
+        `begin` read a base for: the base the prepare's Step 2 read, which Step 4a item 1 takes
+        as `<base>` for a branch the resume did not review again. A Codex run also records the default
         branch's carried commit while the branch is still at it, and prints `NOT REVIEWED:
         <default> moved from the reviewed <sha> to <sha>` when it is not, recording nothing for
         it. Exit 2: the close id has no receipt.
@@ -271,7 +274,7 @@ CONVENTION_FILES = (
     ".claude/security_map.project.md",
 )
 STEP_2B_FILES = ("2b-conventions.md", "2b-security.md")
-# A consumer's convention-map program writes one copy per target (`convention_map.py`), carried
+# `convention_map.py` writes one copy per target (a consumer's program, or its own cut), carried
 # with the two above so a resume's `4a-fix` re-check hands the text Step 2b handed.
 MAP_COPY = re.compile(r"2b-conventions-map-[0-9a-f]{12}\.md")
 
@@ -336,6 +339,13 @@ def runs_dir(root: Path) -> Path:
 def ref_sha(root: Path, ref: str) -> str:
     code, out = git(root, "rev-parse", "--verify", "--quiet", ref + "^{commit}", ok=(0, 1))
     return out.strip() if code == 0 else ""
+
+
+def default_refs(default: str) -> tuple:
+    """`(display, full)` for the local default branch and `origin`'s: git reads the full name,
+    because a bare `main` resolves a same-named tag first (`Q-703`); a line prints the short."""
+    return ((default, "refs/heads/" + default),
+            ("origin/" + default, "refs/remotes/origin/" + default))
 
 
 def is_ancestor(root: Path, sha: str, ref: str) -> bool:
@@ -445,7 +455,10 @@ def lock_workspace(p: Path) -> str:
     return ""
 
 
-def branch_inputs(root: Path, default: str, branch: str, wts: dict[str, list[Path]]) -> dict:
+def branch_files(root: Path, branch: str, wts: dict[str, list[Path]]) -> tuple[list[Path], list[Path]]:
+    """The locks that name this branch and the pending docs that claim it: locks from the main
+    checkout, docs from the main checkout, the branch's linked worktrees and each lock's
+    `workspace:`."""
     locks = sorted((root / "sysop" / "runtime" / "locks").glob("*.lock"))
     mine = [p for p in locks if lock_branch(p) == branch]
     places = [root] + [w for w in wts.get(branch, []) if w.resolve() != root.resolve()]
@@ -458,13 +471,79 @@ def branch_inputs(root: Path, default: str, branch: str, wts: dict[str, list[Pat
         for d in sorted((place / "sysop" / "runtime" / "pending-docs").glob("*.md")):
             if doc_branch(d) == branch:
                 docs.append(d)
+    return mine, docs
+
+
+BATCH_LOCK = re.compile(r"BATCH-\d+\.lock")
+UNDOCUMENTED = "claimed with no pending doc: Step 3b skips it until /document-work runs on it"
+
+
+def on_disk_line(root: Path, branch: str, mine: list[Path], docs: list[Path]) -> str:
+    """`begin`'s `ON DISK <branch>:` line: what `branch_files` found, for a prepare that must
+    not read a branch's workspace itself. The `UNDOCUMENTED` tail is early notice of Step 3b's
+    exit 8 (`pending_doc_collect.py`), by that rule's usual case: a task lock names the branch,
+    a review batch's `BATCH-<N>.lock` excluded, and this script found no doc that claims it.
+    The two scripts read locks, docs and workspaces with their own readers, so Step 3b decides."""
+    encoding = sys.stdout.encoding or "utf-8"
+
+    def shown(name: str) -> str:
+        # The runner copies this line into its state file and matches on its tail, so a file
+        # name gives it no newline and no `;`, and nothing this stdout cannot encode.
+        def ok(c: str) -> bool:
+            if not c.isprintable() or c == ";":
+                return False
+            try:
+                c.encode(encoding)
+            except (UnicodeError, LookupError):
+                return False
+            return True
+        return "".join(c if ok(c) else "?" for c in name)
+
+    # A lock's `workspace:` can spell a linked worktree's path another way (`<root>/../x`), and
+    # `branch_files` then reads that directory twice: name each file once.
+    seen: set[Path] = set()
+    docs = [d for d in docs if not (d.resolve() in seen or seen.add(d.resolve()))]
+
+    def where(d: Path) -> str:
+        # `branch_files` builds each doc's path from the place it read, so main's are exactly these.
+        return "main checkout" if d.parent == root / "sysop" / "runtime" / "pending-docs" \
+            else "its workspace"
+    doc_part = ("pending doc " + ", ".join(f"{shown(d.name)} ({where(d)})" for d in docs)) \
+        if docs else "no pending doc"
+    lock_part = ("lock " + ", ".join(shown(p.name) for p in mine)) if mine else "no lock"
+    line = f"ON DISK {branch}: {doc_part}; {lock_part}"
+    if not docs and any(not BATCH_LOCK.fullmatch(p.name) for p in mine):
+        line += f"; {UNDOCUMENTED}"
+    return line
+
+
+def branch_inputs(root: Path, default: str, branch: str, wts: dict[str, list[Path]],
+                  files: tuple[list[Path], list[Path]] | None = None) -> dict:
+    mine, docs = files if files is not None else branch_files(root, branch, wts)
     tip = ref_sha(root, "refs/heads/" + branch)
     return {
         "tip": tip,
         "lock": digest(mine),
         "doc": digest(docs, without_smoke_answers),
-        "merged_at_begin": [r for r in (default, "origin/" + default) if is_ancestor(root, tip, r)],
+        "merged_at_begin": [s for s, full in default_refs(default) if is_ancestor(root, tip, full)],
     }
+
+
+def step2_base(root: Path, default: str, branch: str) -> str:
+    """The base Step 2 diffs the branch from, or `""` when it cannot be read. `begin` runs just
+    before Step 2a, and nothing fetches between them, so this is the base the prepare's reviewers
+    read: `reviewed` hands it to the resume's Step 4a, whose guard must compare with that base and
+    not one recomputed after a later fetch. It runs the program the runner runs, `feature_branch.py
+    base`, with replace refs honoured as the runner's call honours them."""
+    prog = Path(__file__).resolve().parent / "feature_branch.py"
+    env = {k: v for k, v in os.environ.items() if k != "GIT_NO_REPLACE_OBJECTS"}
+    try:
+        p = subprocess.run([sys.executable, str(prog), "base", branch, default], cwd=root,
+                           env=env, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.fullmatch(r"BASE: ([0-9a-f]{40}|[0-9a-f]{64})\n", p.stdout) if p.returncode == 0 else None
+    return m.group(1) if m else ""
 
 
 def run_inputs(root: Path, default: str) -> dict:
@@ -576,7 +655,7 @@ def compare(root: Path, manifest: dict, *, include_origin: bool = True) -> list[
         # A tip already in either ref at `begin` was not merged since the prepare: step 0b saw
         # it landed, and Steps 4 and 6 finish it.
         reached = [] if rec["merged_at_begin"] else [
-            r for r in (default, "origin/" + default) if is_ancestor(root, rec["tip"], r)]
+            s for s, full in default_refs(default) if is_ancestor(root, rec["tip"], full)]
         if tip == rec["tip"] and reached:
             lines.append(f"GONE {b}: merged in {reached[0]}")
             continue
@@ -623,13 +702,19 @@ def cmd_begin(root: Path, default: str, branches: list[str], agent: str = "") ->
     run_id = f"{stamp}-{secrets.token_hex(2)}"
     run = runs_dir(root) / run_id
     (run / "branches").mkdir(parents=True)
+    found = {b: branch_files(root, b, wts) for b in sorted(set(branches))}
     manifest = {
         "run_id": run_id,
         "default_branch": default,
         "begun": stamp,
-        "branches": {b: branch_inputs(root, default, b, wts) for b in sorted(set(branches))},
+        "branches": {b: branch_inputs(root, default, b, wts, found[b]) for b in found},
         "run": run_inputs(root, default),
     }
+    for b, rec in manifest["branches"].items():
+        rec["base"] = step2_base(root, default, b)
+        if not rec["base"]:
+            print(f"WARN: no Step 2 base recorded for {b}: a resume's Step 4a computes it again",
+                  file=sys.stderr)
     if agent:
         manifest["agent"] = agent  # `--prepare --agent`: the night's unattended resume follows
     write_json(run / "manifest.json", manifest)
@@ -637,6 +722,8 @@ def cmd_begin(root: Path, default: str, branches: list[str], agent: str = "") ->
     print(f"DIR: {run}")
     for b in sorted(manifest["branches"]):
         print(f"STATE {b}: {state_path(run, b)}")
+    for b in sorted(manifest["branches"]):
+        print(on_disk_line(root, b, *found[b]))
     return 0
 
 
@@ -781,6 +868,10 @@ def cmd_reviewed(root: Path, run_id: str, close_id: str) -> int:
                 continue
             close_arms.record_reviewed(p, b, sha)
             print(f"REVIEWED: {b} {sha}")
+        for b in sorted(manifest["branches"]):
+            base = manifest["branches"][b].get("base")
+            if isinstance(base, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+                print(f"BASE: {b} {base}")
         default = manifest["default_branch"]
         sha = done.get(default) if manifest.get("harness") in ("codex", "agy") else None
         if isinstance(sha, str):

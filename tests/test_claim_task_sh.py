@@ -53,6 +53,11 @@ def _repo(root, commit=True):
     return root
 
 
+def _git_out(cwd, *args):
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True,
+                          env={**os.environ, **_GIT_ISOLATION}).stdout.strip()
+
+
 def _run(cwd, *args, env=None):
     e = dict(os.environ)
     e.update(_GIT_ISOLATION)
@@ -428,6 +433,230 @@ class TestLockRefusal:
                              cwd=str(repo), capture_output=True)
         assert got.returncode != 0, "branch was created despite the lock refusal"
 
+
+
+def _run_shimmed(cwd, shell, shim, *args, env=None):
+    """Run the script under *shell* with *shim* defined and exported first, so the
+    script inherits it (bash imports exported functions). The wrapper `exec`s, so
+    `$$` in the shim is the script's own shell."""
+    e = dict(os.environ)
+    e.update(_GIT_ISOLATION)
+    if env:
+        e.update(env)
+    quoted = " ".join(f'"{a}"' for a in args)
+    return subprocess.run([shell, "-c", f'{shim}\nexec {shell} "{SCRIPT}" {quoted}'],
+                          cwd=str(cwd), capture_output=True, text=True, env=e, timeout=120)
+
+
+_SHELLS = ["bash", pytest.param("/bin/bash", marks=pytest.mark.skipif(
+    not os.path.exists("/bin/bash"), reason="no /bin/bash"))]
+
+
+class TestTheLockWriteIsCreateThenWrite:
+    """The task lock went in with one redirect, `( set -C; printf … > "$LOCK_FILE" )`,
+    so a create that succeeded and a write that failed (a full disk, a quota, a
+    file-size limit) left an EMPTY lock, and the `-e` test that follows read it as a
+    rival: "claimed by another agent while this claim was setting up", with no rival
+    anywhere, and an empty lock every reader then parsed as a lock with no fields.
+    Reproduced on bash 5.3 and 3.2 before the fix (rc 1, the rival message, a 0-byte
+    lock). `ulimit -f 0` alone fails the claim's git work first, so the shim applies
+    it inside the write: a `printf` function that sets the limit in the write's own
+    subshell, then calls the builtin, which fails with EFBIG for real. Every shim
+    matches the write's own call, `printf '%s\\n' "$LOCK_CONTENT"` (two arguments, the
+    second the body), not the `printf` that builds the body from one argument a line."""
+
+    EFBIG = ('printf() { case "$#:${2:-}" in 2:*task_id:*) : >| "$FIRED"; trap "" XFSZ; '
+             'ulimit -f 0;; esac; builtin printf "$@"; }\nexport -f printf')
+
+    @pytest.mark.parametrize("shell", _SHELLS)
+    def test_a_write_that_fails_after_the_create_is_a_write_failure(self, tmp_path, shell):
+        repo = _repo(tmp_path / "repo")
+        fired = tmp_path / "fired"
+        r = _run_shimmed(repo, shell, self.EFBIG, "--branch", "--lock", "T-1", "feat/x",
+                         "A", env={"FIRED": str(fired)})
+        assert fired.exists(), "the shim never ran inside the lock write"
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "the write itself failed" in r.stderr, r.stderr
+        assert "claimed by another agent" not in r.stderr, r.stderr
+        assert not (repo / "sysop/runtime/locks/T-1.lock").exists(), (
+            "the empty lock the failed write left reads as a claim with no fields")
+        # The branch was made before the write; the recovery still names it.
+        assert "git branch -D" in r.stderr, r.stderr
+        # bash 3.2 flushed a failed `printf`'s buffer onto the caller's stdout.
+        assert "task_id: T-1" not in r.stdout, r.stdout
+
+    @pytest.mark.parametrize("shell", _SHELLS)
+    @pytest.mark.parametrize("sig", ["INT", "TERM", "HUP"])
+    def test_a_signal_to_the_process_group_during_the_write_does_not_kill_the_claim(
+            self, tmp_path, shell, sig):
+        """INT, TERM and HUP are ignored from before the create to the end of the
+        write, so a signal cannot land between the two and strand an empty lock. A
+        Ctrl-C or a hangup reaches the whole process group, so the shim, running
+        inside the write, signals group 0 (the claim runs in a session of its own):
+        the script, the write's subshell and the shim's `sleep` all receive it. The
+        claim must survive and finish with a full lock. Without the ignore every case
+        dies, and the group form is the one that also leaves a 0-byte lock."""
+        repo = _repo(tmp_path / "repo")
+        fired = tmp_path / "fired"
+        shim = (f'printf() {{ case "$#:${{2:-}}" in 2:*task_id:*) : >| "$FIRED"; kill -{sig} 0; '
+                'sleep 0.2;; esac; builtin printf "$@"; }\nexport -f printf')
+        e = dict(os.environ, **_GIT_ISOLATION, FIRED=str(fired))
+        r = subprocess.run(
+            [shell, "-c", f'{shim}\nexec {shell} "{SCRIPT}" --branch --lock T-1 feat/x A'],
+            cwd=str(repo), capture_output=True, text=True, env=e, timeout=120,
+            start_new_session=True)
+        assert fired.exists(), "the shim never ran inside the lock write"
+        assert r.returncode == 0, f"rc={r.returncode}\n{r.stdout}{r.stderr}"
+        assert "Lock created" in r.stdout, r.stdout
+        lock = (repo / "sysop/runtime/locks/T-1.lock").read_text()
+        assert "task_id: T-1" in lock and "expires:" in lock, lock
+
+    @pytest.mark.parametrize("shell", _SHELLS)
+    @pytest.mark.parametrize("sig", ["INT", "TERM", "HUP"])
+    def test_a_signal_ignored_at_entry_stays_ignored_after_the_write(
+            self, tmp_path, shell, sig):
+        """A claim started as a background job has SIGINT ignored. On bash 5.x
+        `trap - INT` makes it live, so the restore after the write goes one signal at
+        a time and leaves an ignored one alone. The shim signals the script from the
+        `cat` that prints the new lock, after the restore; the claim must finish.
+        Measured on bash 5.3.9 and 3.2.57, `trap -` revives only SIGINT on bash 5, so
+        only the INT case on bash 5 can fail here; TERM and HUP run for a bash that
+        differs."""
+        import signal as sigmod
+        repo = _repo(tmp_path / "repo")
+        fired = tmp_path / "fired"
+        shim = ('cat() { if [[ "$BASH_SUBSHELL" -eq 0 && "$*" == *T-1.lock* ]]; then '
+                f': >| "$FIRED"; builtin kill -{sig} $$; fi; command cat "$@"; }}\n'
+                'export -f cat')
+        signum = getattr(sigmod, f"SIG{sig}")
+        e = dict(os.environ, **_GIT_ISOLATION, FIRED=str(fired))
+        r = subprocess.run(
+            [shell, "-c", f'{shim}\nexec {shell} "{SCRIPT}" --branch --lock T-1 feat/x A'],
+            cwd=str(repo), capture_output=True, text=True, env=e, timeout=120,
+            preexec_fn=lambda: sigmod.signal(signum, sigmod.SIG_IGN))
+        assert fired.exists(), "the shim never ran after the lock write"
+        assert r.returncode == 0, f"died on an ignored SIG{sig} (rc={r.returncode})"
+        assert "Next steps" in r.stdout, r.stdout
+
+    @pytest.mark.parametrize("shell", _SHELLS)
+    @pytest.mark.parametrize("sig", ["INT", "TERM", "HUP"])
+    def test_a_default_signal_is_live_again_after_the_write(self, tmp_path, shell, sig):
+        """The other half of the restore: a signal with its default disposition must
+        kill the claim again once the write is done. Without the restore it stays
+        ignored for the rest of the run, and every entry-ignored case above passes."""
+        import signal as sigmod
+        repo = _repo(tmp_path / "repo")
+        fired = tmp_path / "fired"
+        shim = ('cat() { if [[ "$BASH_SUBSHELL" -eq 0 && "$*" == *T-1.lock* ]]; then '
+                f': >| "$FIRED"; builtin kill -{sig} $$; fi; command cat "$@"; }}\n'
+                'export -f cat')
+        r = _run_shimmed(repo, shell, shim, "--branch", "--lock", "T-1", "feat/x", "A",
+                         env={"FIRED": str(fired)})
+        assert fired.exists(), "the shim never ran after the lock write"
+        assert r.returncode == -getattr(sigmod, f"SIG{sig}"), (
+            f"SIG{sig} did not kill the claim after the write (rc={r.returncode})")
+
+    def test_the_signals_are_ignored_before_the_create_and_restored_after_the_write(self):
+        """The `printf` shim fires inside the write, so it cannot see a window between
+        the create and the ignore; this pins the order."""
+        body = SCRIPT.read_text()
+        ignore = body.index("  trap '' INT TERM HUP\n  LOCK_WRITE=taken")
+        create = body.index('( set -C; : > "$LOCK_FILE" )')
+        write = body.index('>| "$LOCK_FILE" ) >/dev/null 2>&1')
+        restore = body.index('_tracker_lock_restore_traps "$LOCK_SAVED_INT" '
+                             '"$LOCK_SAVED_TERM" "$LOCK_SAVED_HUP"')
+        assert ignore < create < write < restore
+        assert "trap - INT" not in body[ignore:restore]
+
+    @pytest.mark.parametrize("shell", _SHELLS)
+    def test_a_real_file_size_limit_reaches_the_write_failure_arm(self, tmp_path, shell):
+        """No shim: `ulimit -f 1` with SIGXFSZ ignored, and a checkout path long enough
+        that the lock body passes the limit while the branch's git writes do not. bash
+        3.2 builds a heredoc in a temp file, so the old heredoc for the lock body
+        failed there first, with no cleanup text; the body is a `printf` now."""
+        # A checkout path of about 850 characters, whatever the temp root's length (it
+        # is shorter on Linux): the lock body is then over 1 KiB on its `workspace:` line alone.
+        pad = max(0, 850 - len(str(tmp_path)))
+        parts = [c * 200 for c in "defg"][: pad // 201] + ["h" * (pad % 201 or 1)]
+        repo = _repo(tmp_path.joinpath(*parts) / "repo")
+        assert len(str(repo)) >= 840, len(str(repo))
+        e = dict(os.environ, **_GIT_ISOLATION)
+        r = subprocess.run(
+            [shell, "-c", f'trap "" XFSZ; ulimit -f 1; exec {shell} "{SCRIPT}" '
+                          '--branch --lock T-1 feat/x A'],
+            cwd=str(repo), capture_output=True, text=True, env=e, timeout=120)
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "the write itself failed" in r.stderr, r.stderr
+        assert "here document" not in r.stderr, r.stderr
+        assert "git branch -D" in r.stderr, r.stderr
+        assert not (repo / "sysop/runtime/locks/T-1.lock").exists()
+
+    def test_a_clone_claim_that_pushed_names_the_remote_branch_to_delete(self, tmp_path):
+        """`--clone` pushes the branch to origin before the lock write, so the
+        cleanup lines on a failed write must name that ref too."""
+        repo = _repo(tmp_path / "repo")
+        bare = tmp_path / "origin.git"
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "--bare", "-q",
+                        str(bare)], check=True, capture_output=True)
+        _git(repo, "remote", "add", "origin", str(bare))
+        _git(repo, "push", "-q", "origin", "main")
+        fired = tmp_path / "fired"
+        r = _run_shimmed(repo, "bash", self.EFBIG, "--clone", "--lock", "T-1", "feat/x",
+                         "A", env={"FIRED": str(fired)})
+        assert fired.exists(), r.stdout + r.stderr
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "Pushed 'feat/x' to origin" in r.stdout, r.stdout
+        assert 'git push origin --delete "feat/x"' in r.stderr, r.stderr
+
+    def test_a_clone_claim_that_found_the_branch_on_origin_names_no_delete(self, tmp_path):
+        """The branch was on origin before this run (same commit), so the run pushed
+        nothing and must not tell the operator to delete someone's remote branch."""
+        repo = _repo(tmp_path / "repo")
+        bare = tmp_path / "origin.git"
+        subprocess.run(["git", "-c", "init.defaultBranch=main", "init", "--bare", "-q",
+                        str(bare)], check=True, capture_output=True)
+        _git(repo, "remote", "add", "origin", str(bare))
+        _git(repo, "push", "-q", "origin", "main")
+        _git(repo, "branch", "feat/x")
+        _git(repo, "push", "-q", "origin", "refs/heads/feat/x:refs/heads/feat/x")
+        fired = tmp_path / "fired"
+        r = _run_shimmed(repo, "bash", self.EFBIG, "--clone", "--lock", "T-1", "feat/x",
+                         "A", env={"FIRED": str(fired)})
+        assert fired.exists(), r.stdout + r.stderr
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "already on origin" in r.stdout, r.stdout
+        assert "push origin --delete" not in r.stderr, r.stderr
+
+    def test_a_branch_claim_names_no_remote_branch(self, tmp_path):
+        repo = _repo(tmp_path / "repo")
+        fired = tmp_path / "fired"
+        r = _run_shimmed(repo, "bash", self.EFBIG, "--branch", "--lock", "T-1", "feat/x",
+                         "A", env={"FIRED": str(fired)})
+        assert fired.exists() and r.returncode == 1, r.stdout + r.stderr
+        assert "push origin --delete" not in r.stderr, r.stderr
+
+
+@pytest.mark.parametrize("name", ["claim_task.sh", "batch_work.sh"])
+def test_an_older_git_lib_without_the_restore_helper_is_refused_first(tmp_path, name):
+    """`--update` keeps a consumer-modified `_git_lib.sh`, so a new script can sit
+    beside an older library. Without the restore helper `claim_task.sh` failed with
+    `command not found` (exit 127) after its lock and branch existed; both scripts
+    now refuse before anything is written."""
+    repo = _repo(tmp_path / "repo")
+    sd = tmp_path / "scripts"
+    sd.mkdir()
+    shutil.copy(SCRIPT.parent / name, sd / name)
+    lib = (SCRIPT.parent / "_git_lib.sh").read_text()
+    start = lib.index("_tracker_lock_restore_traps() {")
+    stop = lib.index("\n}\n", start) + 3
+    (sd / "_git_lib.sh").write_text(lib[:start] + lib[stop:])
+    args = ["--branch", "--lock", "T-1", "feat/x", "A"] if name == "claim_task.sh" else ["1"]
+    r = subprocess.run(["bash", str(sd / name), *args], cwd=str(repo), capture_output=True,
+                       text=True, env=dict(os.environ, **_GIT_ISOLATION), timeout=120)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "has no _tracker_lock_restore_traps" in r.stderr, r.stderr
+    assert not (repo / "sysop/runtime").exists(), "something was written first"
+    assert _git_out(repo, "branch", "--list", "feat/x") == ""
 
 class TestLockRefusesABatch:
     """`Q-120`(b): `--release` refuses a review batch, so `--lock` must too, or this

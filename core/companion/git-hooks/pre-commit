@@ -11,7 +11,9 @@
 # repo (not installed into consumer trees) for a worked example
 # (Python web service: 5 blocking + 9 advisory checks).
 
-STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACM)
+# R keeps a staged rename, listed under its new name: git pairs a move it finds similar
+# enough (unedited or lightly edited), and without R that file skips every check below.
+STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR)
 [ -z "$STAGED_FILES" ] && exit 0
 
 # Separate by file type — adjust filters for your project's languages

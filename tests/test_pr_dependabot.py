@@ -15,8 +15,10 @@ Surface covered:
   version strings, leading-`v` and pre-release noise.
 - ``ci_state`` — green / failing / pending / none across rollup shapes.
 - ``_publisher`` — org-prefix extraction.
+- ``branch_ecosystem`` — the branch decides, under each separator, when the rest of it
+  holds the title's directory and package; the title's scope only where it names none.
 - ``classify`` — every action branch: npm patch/minor merge, major hold,
-  pip close, trusted vs untrusted Action publisher, grouped/unparseable
+  pip close (only under `--close-pip`), trusted vs untrusted Action publisher, grouped/unparseable
   surface, docker auto-merge, unrecognized ecosystem.
 - ``mark_superseded`` — open-set duplicate collapse, single-PR no-op, the
   highest-target-wins rule, that closed-action PRs are excluded, and that PRs
@@ -140,10 +142,14 @@ def test_publisher_no_slash_returns_whole():
 # ── classify ─────────────────────────────────────────────────────
 
 
-def _pr(title, number=1, rollup=None, mergeable="UNKNOWN", state="OPEN"):
+def _pr(title, number=1, rollup=None, mergeable="UNKNOWN", state="OPEN", branch="",
+        base="main"):
     return {"number": number, "title": title, "url": f"u/{number}",
             "state": state, "statusCheckRollup": rollup or [],
-            "mergeable": mergeable}
+            "mergeable": mergeable, "headRefName": branch, "baseRefName": base}
+
+
+_PIP_BRANCH = "dependabot/pip/idna-3.15"
 
 
 def test_classify_npm_patch_merges():
@@ -163,15 +169,135 @@ def test_classify_npm_major_holds():
     assert p.action == "hold" and p.bump == "major"
 
 
-def test_classify_pip_closes():
-    p = prd.classify(_pr("chore(deps): bump idna from 3.13 to 3.15"))
+@pytest.mark.parametrize("scope", ["deps", "deps-dev", "pip"])
+def test_classify_pip_is_left_for_a_person_unless_asked(scope):
+    pr = _pr(f"chore({scope}): bump idna from 3.13 to 3.15", branch=_PIP_BRANCH)
+    p = prd.classify(pr)
+    assert p.action == "surface" and p.ecosystem == "pip" and "--close-pip" in p.reason
+    p = prd.classify(pr, close_pip=True)
     assert p.action == "close-pip" and p.ecosystem == "pip"
 
 
-def test_classify_pip_major_still_closes_not_holds():
-    # pip is closed regardless of bump — pip-compile owns Python deps.
-    p = prd.classify(_pr("chore(deps): bump urllib3 from 1.26.0 to 2.0.0"))
-    assert p.action == "close-pip"
+@pytest.mark.parametrize("title,branch,default", [
+    ("chore(deps): bump urllib3 from 1.26.0 to 2.0.0", "dependabot/pip/urllib3-2.0.0", "hold"),
+    ("chore(deps): bump urllib3 and idna", "dependabot/pip/multi-57637e47fe", "surface"),
+    ("chore(deps): bump urllib3 and idna", "dependabot/pip/pip-514fb8296e", "surface"),
+])
+def test_close_pip_closes_a_major_and_a_grouped_bump_too(title, branch, default):
+    assert prd.classify(_pr(title, branch=branch)).action == default
+    assert prd.classify(_pr(title, branch=branch), close_pip=True).action == "close-pip"
+
+
+# The title's scope is a commit prefix. `include: scope` writes a dependency type
+# there, so `chore(deps)` on an npm branch was planned as a pip close.
+@pytest.mark.parametrize("branch,eco", [
+    ("dependabot/npm_and_yarn/functions/node-forge-1.4.0", "npm"),
+    ("dependabot/npm-and-yarn/node-forge-1.4.0", "npm"),  # `word-separator: "-"`
+    ("DEPENDABOT/NPM_AND_YARN/NODE-FORGE-1.4.0", "npm"),
+    ("dependabot-npm_and_yarn-node-forge-1.4.0", "npm"),
+    ("dependabot-npm-and-yarn-node-forge-1.4.0", "npm"),
+    ("dependabot_npm_and_yarn_node-forge-1.4.0", "npm"),
+    ("dependabot/npm_and_yarn/multi-57637e47fe", "npm"),
+    ("dependabot/npm_and_yarn/docs-514fb8296e", "npm"),  # a group's own name and hash
+    ("dependabot/github_actions/actions/checkout-6", "github-actions"),
+    ("dependabot-github_actions-actions-checkout-6", "github-actions"),
+    ("dependabot-github-actions-actions-checkout-6", "github-actions"),
+    ("dependabot_github_actions_actions_checkout-6", "github-actions"),
+    ("dependabot/docker/python-3.12.2", "docker"),
+    ("dependabot_docker_python-3.12.2", "docker"),
+    ("dependabot_docker_compose_python-3.12.2", "docker_compose"),
+    ("dependabot-docker-compose-python-3.12.2", "docker_compose"),
+    ("dependabot_bun_lodash-4.17.21", "bun"),
+    ("dependabot/pip/idna-3.15", "pip"),
+    ("dependabot-pip-idna-3.15", "pip"),
+    ("dependabot_pip_idna-3.15", "pip"),
+    ("dependabot/go_modules/golang.org/x/net-0.40.0", "go_modules"),
+    ("dependabot/uv/idna-3.15", "uv"),
+])
+@pytest.mark.parametrize("scope", ["deps", "deps-dev"])
+def test_the_branch_names_the_ecosystem_of_a_deps_title(branch, eco, scope):
+    pkg = {"npm": "node-forge", "github-actions": "actions/checkout", "pip": "idna",
+           "docker": "python", "docker_compose": "python", "bun": "lodash", "uv": "idna",
+           "go_modules": "golang.org/x/net"}[eco]
+    p = prd.classify(_pr(f"chore({scope}): bump {pkg} from 1.0.0 to 1.0.1", branch=branch),
+                     close_pip=True)
+    assert p.ecosystem == eco
+    assert (p.action == "close-pip") == (eco == "pip")
+
+
+@pytest.mark.parametrize("branch,title,eco", [
+    ("dependabot/github_actions/docker/github-builder/dot-github/workflows/bake.yml-1.21.0",
+     "chore(deps): bump docker/github-builder/.github/workflows/bake.yml from 1.20.0 to 1.21.0",
+     "github-actions"),
+    ("dependabot/npm_and_yarn/apps/dot-web/x-1.0.1",
+     "chore(deps): bump x from 1.0.0 to 1.0.1 in /apps/.web", "npm"),
+])
+def test_dependabots_dot_rewrite_is_undone(branch, title, eco):
+    """Dependabot writes `/.` as `/dot-` in a branch name."""
+    p = prd.classify(_pr(title, branch=branch))
+    assert (p.ecosystem, p.action) == (eco, "merge")
+
+
+# `pull-request-branch-name.template` can drop the package manager, so a directory or a
+# package sits where the ecosystem goes. None of these may reach a merge or a pip close.
+@pytest.mark.parametrize("branch,title", [
+    ("dependabot-docker-7.1.0", "chore(deps): bump docker from 7.0.0 to 7.1.0"),
+    ("dependabot/docker/requests-2.32.1",
+     "chore(deps): bump requests from 2.32.0 to 2.32.1 in /docker"),
+    ("dependabot-docker-practice-actions-setup-1.1.0",
+     "chore(deps): bump docker-practice/actions-setup from 1.0.0 to 1.1.0"),
+    ("dependabot/pip/lodash-4.17.21", "chore(deps): bump lodash from 4.17.20 to 4.17.21 in /pip"),
+    ("dependabot/npm_and_yarn/y-123456789", "chore(deps): bump x from 1.0.0 to 1.0.1"),
+    ("dependabot/npm_and_yarn/y-0123456789", "chore(deps): bump x from 1.0.0 to 1.0.1 in /docs"),
+    ("dependabot/npm_and_yarn/y-0123456789-z", "chore(deps): bump x from 1.0.0 to 1.0.1"),
+])
+def test_a_branch_that_only_looks_like_an_ecosystem_is_not_believed(branch, title):
+    p = prd.classify(_pr(title, branch=branch), close_pip=True)
+    assert p.action == "surface" and p.ecosystem == "deps"
+
+
+@pytest.mark.parametrize("scope,branch", [
+    ("npm", "dependabot/pip/x-1.0.1"),
+    ("pip", "dependabot/npm_and_yarn/x-1.0.1"),
+    ("actions", "dependabot/docker/x-1.0.1"),
+    ("docker", "dependabot/docker_compose/x-1.0.1"),
+])
+def test_a_scope_and_a_branch_that_disagree_are_left_for_a_person(scope, branch):
+    p = prd.classify(_pr(f"chore({scope}): bump x from 1.0.0 to 1.0.1", branch=branch), close_pip=True)
+    assert p.action == "surface"
+    assert "the title says" in p.reason and "the branch says" in p.reason
+
+
+@pytest.mark.parametrize("scope,eco,action", [
+    ("npm", "npm", "merge"), ("docker", "docker", "merge"), ("pip", "pip", "close-pip"),
+    ("actions", "github-actions", "surface"),
+])
+def test_an_explicit_scope_names_the_ecosystem_when_the_branch_does_not(scope, eco, action):
+    p = prd.classify(_pr(f"chore({scope}): bump x from 1.0.0 to 1.0.1", branch="renamed/x"),
+                     close_pip=True)
+    assert (p.ecosystem, p.action) == (eco, action)
+
+
+@pytest.mark.parametrize("branch,pkg,eco,action,reason", [
+    ("dependabot/npm_and_yarn/functions/node-forge-1.4.0", "node-forge", "npm", "merge", "npm"),
+    ("dependabot/github_actions/actions/checkout-1.4.0", "actions/checkout",
+     "github-actions", "merge", "trusted publisher"),
+    ("dependabot/github_actions/someone/tool-1.4.0", "someone/tool",
+     "github-actions", "surface", "untrusted publisher"),
+    ("dependabot/go_modules/x-1.4.0", "x", "go_modules", "surface", "unrecognized ecosystem"),
+])
+def test_a_deps_title_takes_its_branch_ecosystems_policy(branch, pkg, eco, action, reason):
+    p = prd.classify(_pr(f"chore(deps): bump {pkg} from 1.3.3 to 1.4.0", branch=branch),
+                     close_pip=True)
+    assert (p.ecosystem, p.action) == (eco, action) and reason in p.reason
+
+
+@pytest.mark.parametrize("branch", ["", None, "feature/x", "dependabot/newthing/x-1.0.1",
+                                    "dependabot/pip-x-1.0.1", "y/dependabot/pip/x-1.0.1"])
+def test_a_deps_scope_alone_never_names_pip(branch):
+    """Without a readable branch, a dependency type closes nothing."""
+    p = prd.classify(_pr("chore(deps): bump x from 1.0.0 to 1.0.1", branch=branch), close_pip=True)
+    assert p.action == "surface" and p.ecosystem == "deps"
 
 
 def test_classify_trusted_action_patch_merges():
@@ -243,12 +369,64 @@ def test_mark_superseded_distinct_dirs_not_duplicates():
     assert all(p.action == "merge" for p in plans)
 
 
+def test_mark_superseded_groups_surfaced_pip_twins_across_their_scopes():
+    """A surfaced pip PR follows the rule every surfaced PR does: the older closes."""
+    plans = [
+        prd.classify(_pr("chore(deps): bump tornado from 6.5.10 to 6.6", number=7,
+                         branch="dependabot/pip/tornado-6.6")),
+        prd.classify(_pr("chore(deps-dev): bump tornado from 6.5.10 to 6.6.1", number=8,
+                         branch="dependabot/pip/tornado-6.6.1")),
+    ]
+    prd.mark_superseded(plans)
+    assert {p.number: p.action for p in plans} == {7: "close-superseded", 8: "surface"}
+
+
+def test_an_unknown_or_disputed_ecosystem_supersedes_nothing():
+    """Two packages of one name can sit in two ecosystems."""
+    plans = prd.build_plans([
+        _pr("chore(deps): bump redis from 4.6.0 to 4.7.0", number=1, branch="renamed/a"),
+        _pr("chore(deps): bump redis from 5.1.0 to 5.2.0", number=2, branch="renamed/b"),
+        _pr("chore(npm): bump x from 1.0.0 to 1.0.1", number=3,
+            branch="dependabot/npm_and_yarn/x-1.0.1"),
+        _pr("chore(pip): bump x from 1.0.0 to 1.0.2", number=4,
+            branch="dependabot/npm_and_yarn/x-1.0.2"),
+    ])
+    assert {p.number: p.action for p in plans} == {
+        1: "surface", 2: "surface", 3: "merge", 4: "surface"}
+
+
+def test_one_package_name_in_two_ecosystems_is_not_a_duplicate():
+    plans = prd.build_plans([
+        _pr("chore(deps): bump redis from 4.6.0 to 4.7.0", number=1,
+            branch="dependabot/npm_and_yarn/redis-4.7.0"),
+        _pr("chore(deps): bump redis from 5.1.0 to 5.2.0", number=2,
+            branch="dependabot/pip/redis-5.2.0"),
+    ])
+    assert {p.number: p.action for p in plans} == {1: "merge", 2: "surface"}
+
+
+def test_a_held_major_supersedes_a_major_and_nothing_smaller():
+    prs = [("2.1.0", "2.1.1", 1), ("2.1.0", "3.0.0", 2), ("2.1.0", "4.0.0", 3)]
+    plans = [prd.classify(_pr(f"chore(npm): bump foo from {a} to {b}", number=n))
+             for a, b, n in prs]
+    prd.mark_superseded(plans)
+    assert {p.number: p.action for p in plans} == {1: "merge", 2: "close-superseded", 3: "hold"}
+
+
+def test_the_same_bump_on_two_base_branches_is_not_a_duplicate():
+    plans = [prd.classify(_pr("chore(npm): bump foo from 1.0.0 to 1.0.1", number=n, base=b))
+             for n, b in ((1, "main"), (2, "develop"))]
+    prd.mark_superseded(plans)
+    assert [p.action for p in plans] == ["merge", "merge"]
+    assert "baseRefName" in prd.PR_FIELDS and "headRefName" in prd.PR_FIELDS
+
+
 def test_mark_superseded_excludes_closed_actions():
     # A pip close + an npm bump of an unrelated pkg never group.
     plans = prd.build_plans([
-        _pr("chore(deps): bump idna from 3.13 to 3.15", number=158),
+        _pr("chore(deps): bump idna from 3.13 to 3.15", number=158, branch=_PIP_BRANCH),
         _pr("chore(npm): bump idna from 3.13 to 3.15 in /frontend", number=159),
-    ])
+    ], close_pip=True)
     by_num = {p.number: p for p in plans}
     assert by_num[158].action == "close-pip"
     assert by_num[159].action == "merge"   # different ecosystem, not superseded
@@ -313,7 +491,8 @@ def test_execute_skips_merge_when_ci_pending():
 
 
 def test_execute_close_pip_calls_gh_close_without_resolving():
-    p = prd.classify(_pr("chore(deps): bump idna from 3.13 to 3.15", number=1))
+    p = prd.classify(_pr("chore(deps): bump idna from 3.13 to 3.15", number=1,
+                         branch=_PIP_BRANCH), close_pip=True)
     assert p.action == "close-pip"
     with mock.patch("pr_dependabot._resolve_mergeable") as mock_resolve, \
          mock.patch("pr_dependabot._gh") as mock_gh:
@@ -523,6 +702,49 @@ def test_validate_does_not_probe(capsys):
     rc, _, calls = _run(["--validate"], _graphql(True), capsys)
     assert rc == 0
     assert _probe_calls(calls) == []
+
+
+def test_skill_step1_refuses_an_older_scripts_pip_close():
+    """An older script closes pip PRs unasked, and the table beside its plan would be false."""
+    step1 = _section(_SKILL.read_text(encoding="utf-8"), "Step 1: Dry-run first — always")
+    assert ("A `close-pip` row when `--close-pip` was not passed, or an `unrecognized "
+            "arguments: --close-pip` error, comes from an older `pr_dependabot.py`") in step1
+    assert "do not run `--execute`" in step1
+
+
+def test_skill_passes_close_pip_only_from_the_human():
+    text = _SKILL.read_text(encoding="utf-8")
+    assert ("Pass it only when the human did: never infer it from the repo."
+            in _section(text, "Step 0: Parse Arguments"))
+    for line in ("pr_dependabot.py [--close-pip] [--repo", "pr_dependabot.py --execute [--close-pip] [--repo"):
+        assert text.count(line) == 1
+
+
+# ── --close-pip ──────────────────────────────────────────────────
+
+_PIP_PRS = [
+    {"number": 5, "title": "chore(deps-dev): bump mcp from 1.28.1 to 1.30.0",
+     "url": "https://github.com/o/n/pull/5", "state": "OPEN", "statusCheckRollup": [],
+     "mergeable": "UNKNOWN", "headRefName": "dependabot/pip/mcp-1.30.0"},
+]
+
+
+@pytest.mark.parametrize("argv,closed", [
+    (["--execute"], False), (["--execute", "--close-pip"], True), (["--close-pip"], False),
+])
+def test_a_pip_pr_closes_only_on_execute_and_close_pip(argv, closed, capsys):
+    rc, _, calls = _run(argv, _graphql(False), capsys, _PIP_PRS)
+    closes = [a for a, _ in calls if a[:2] == ["pr", "close"]]
+    assert rc == 0 and bool(closes) is closed
+    # The comment is public, so it says only what the flag said.
+    assert all("does not take pip updates from Dependabot" in a[-1] for a in closes)
+
+
+def test_validate_scores_a_pip_close_under_the_flag(capsys):
+    prs = [dict(_PIP_PRS[0], state="CLOSED")]
+    for argv, part in ((["--validate"], "matches: 0"), (["--validate", "--close-pip"], "matches: 1")):
+        rc, out, _ = _run(argv, _graphql(True), capsys, prs)
+        assert rc == 0 and part in out
 
 
 # ── SKILL.md routes on the reading ───────────────────────────────

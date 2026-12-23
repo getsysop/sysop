@@ -79,13 +79,11 @@ PLAN_REVIEW = SKILLS_DIR / "plan-review" / "SKILL.md"
 GUIDE = DOCS_DIR / "WORKFLOW_GUIDE.md"
 
 
-def _flat(text: str) -> str:
-    """Collapse whitespace so a wrapped clause is not invisible to a line-scoped regex.
-
-    Phase 173's scout found `"at the repo\\nroot"` hiding from its own sweep this way and
-    reported 2 sites where there were 5. Every pattern here runs against flattened text.
-    """
-    return re.sub(r"\s+", " ", text)
+# Collapse whitespace so a wrapped clause is not invisible to a line-scoped regex.
+#
+# Phase 173's scout found `"at the repo\nroot"` hiding from its own sweep this way and
+# reported 2 sites where there were 5. Every pattern here runs against flattened text.
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 # ============================================================ 1. verbatim disposition pins

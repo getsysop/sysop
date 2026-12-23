@@ -57,9 +57,8 @@ def _text() -> str:
     return text_of(REVIEW_CLOSE)
 
 
-def _flat(text: str) -> str:
-    """Whitespace-normalised, so reflowing a paragraph never reds a pin."""
-    return re.sub(r"\s+", " ", text)
+# Whitespace-normalised, so reflowing a paragraph never reds a pin.
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 # ===========================================================================

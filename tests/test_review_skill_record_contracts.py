@@ -302,11 +302,19 @@ def test_no_seeded_rule_matches_an_amend(mode):
 def test_step_9b_commits_with_a_command_a_seeded_rule_names(skill, mode):
     body = _slice(skill, "## Step 9b:")
     fences = re.findall(r"```bash\n(.*?)```", body, re.S)
-    commits = [ln.strip() for f in fences for ln in f.splitlines()
-               if ln.strip().startswith("git commit")]
+    # Since Phase 526 (`Q-804`) the commit is chained after the staged-index check, which
+    # must bind a seeded rule in this mode too, or `dontAsk` denies the whole line.
+    check = 'python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && '
+    lines = [ln.strip() for f in fences for ln in f.splitlines()]
+    commits = [ln.removeprefix(check) for ln in lines
+               if ln.removeprefix(check).startswith("git commit")]
     assert len(commits) == 1, f"{skill}: expected one git commit in Step 9b, found {commits}"
     assert "--amend" not in commits[0]
     rules = _full_allow() if mode == "full" else _loop_allow()
+    assert any(ln.startswith(check + "git commit") for ln in lines), (
+        f"{skill}: Step 9b's commit is not chained after the staged-index check")
+    assert any(binds(r, check.removesuffix(" && ")) for r in rules if r.startswith("Bash(")), (
+        f"{skill}/{mode}: no seeded rule admits the staged-index check")
     # Phase 420 measured the matcher (`Q-079`): quotes are part of the compared text, and a
     # message split over lines never binds, so the commit must be one line that a seeded rule
     # admits as written. `_bash_rule_match` encodes the probes.

@@ -515,9 +515,11 @@ class TestTheRefusalShapes:
                 signal.signal(sig, h)
 
     def test_a_failed_write_is_not_reported_as_a_rival(self, tmp_path):
-        """EEXIST on a path that does not exist is a dangling symlink: the write
-        failed and no rival holds anything. Naming a rival sends the operator
-        hunting for a process that is not there."""
+        """EEXIST on a path that is there but does not resolve is a dangling symlink:
+        the write failed and no rival holds anything. Naming a rival sends the
+        operator hunting for a process that is not there. (EEXIST with nothing at
+        the path afterwards is a holder that released, and is retried instead:
+        `test_tracker_write_mutex.py` § TestAHolderThatReleasesIsNotAWriteFault.)"""
         locks = tmp_path / "sysop" / "runtime" / "locks"
         locks.parent.mkdir(parents=True)
         _mutex(tmp_path).symlink_to(tmp_path / "nowhere" / "x")
@@ -526,7 +528,8 @@ class TestTheRefusalShapes:
              "import sys; sys.path.insert(0, sys.argv[1]); import archive_review_tasks as a; "
              "sys.exit(0 if a._tracker_lock_acquire(sys.argv[2], 'x') else 3)",
              str(SCRIPTS), str(locks)],
-            capture_output=True, text=True, env=_env(SYSOP_TRACKER_LOCK_WAIT="5"))
+            capture_output=True, text=True, env=_env(SYSOP_TRACKER_LOCK_WAIT="5"),
+            timeout=60)
         assert r.returncode == 3, r.stderr
         assert "no rival holder" in r.stderr
         assert "locked by another Sysop process" not in r.stderr

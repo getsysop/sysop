@@ -423,8 +423,6 @@ def test_a_branch_already_on_main_verifies_without_a_target(tmp_path):
     ("# P\n\n## Merge policy\n\ndirect\n", "merge target: 'main' (§ Merge policy: direct)"),
     ("# P\n\n## Merge policy\n\npr\n", "merge target: UNRESOLVED (§ Merge policy: pr)"),
     ("# P\n\n## Merge policy\n\nPR\n", "merge target: UNRESOLVED (§ Merge policy: pr)"),
-    ("# P\n\n## Merge policy\n\npr — main is protected\n",
-     "merge target: UNRESOLVED (§ Merge policy: pr)"),
     # A fenced template is an ILLUSTRATION, not the setting. `WORKFLOW.md` ships this exact
     # block, so a consumer quoting it must not thereby configure `pr`; since Phase 484 a fenced
     # `pr` with no section that agrees refuses (below), and a fenced `direct` reads `direct`.
@@ -453,6 +451,9 @@ def test_the_policy_reader_resolves_the_target(tmp_path, claude_md, expected):
     "# P\n\n```markdown\n## Merge policy\n\npr\n```\n\n## Merge policy\n\ndirect\n",
     "# P\n\n~~~markdown\n## Merge policy\n\npr\n~~~\n",
     "# P\n\n  ```markdown\n  ## Merge policy\n\n  pr\n  ```\n",
+    # Phase 522 (Wade's ruling): the line under the heading is one word. This read `pr` until
+    # then, and a first word of `Direct` in a sentence read `direct`.
+    "# P\n\n## Merge policy\n\npr — main is protected\n",
 ])
 def test_a_policy_the_reader_refuses_stops_the_run_without_a_target(tmp_path, claude_md):
     """Phase 388: the policy is read by `close_arms.py read-policy`, the reader `/review-close`

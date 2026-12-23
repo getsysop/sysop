@@ -49,7 +49,8 @@ INVOCATIONS = [
     ("review-close", 'python3 sysop/scripts/smoke_detect.py --branches "<default branch>" "<approved branch>" "<approved branch>"'),
     ("review-close", 'python3 sysop/scripts/pending_doc_collect.py collect "<worktree-path>" "<branch name>"'),
     ("review-close", 'python3 sysop/scripts/pending_doc_collect.py rollback "<worktree-path>" "<branch name>"'),
-    ("review-close", 'python3 sysop/scripts/close_index.py "<roadmap id>" "<roadmap id>"'),
+    # Phase 524 (`Q-767`): item 4 names the branch its script commits on.
+    ("review-close", 'python3 sysop/scripts/close_index.py --merge-target "<merge target>" "<roadmap id>" "<roadmap id>"'),
     ("claim-task", 'python3 sysop/scripts/claim_record.py "<CLAIM_ID>" "<RUN_ID>" "<BODY_PATH>" '
                    "'<TEST_DECISION>'"),
     ("review-close", 'python3 sysop/scripts/feature_branch.py landed "<branch>" "<default branch>"'),
@@ -62,16 +63,17 @@ INVOCATIONS = [
     ("review-close", 'python3 sysop/scripts/workspace_locate.py "<branch name>"'),  # Phase 422: one operand
     ("review-close", 'python3 sysop/scripts/smoke_record.py "<the doc the KEY line names>" '
                      '"<the KEY\'s 16 hex>" "<confirmed or unrunnable>"'),
-    ("review-close", 'python3 sysop/scripts/pr_head_check.py "<branch>" "<merge target>"'),
-    ("review-close", 'python3 sysop/scripts/close_check.py'),
+    ("review-close", 'python3 sysop/scripts/pr_head_check.py "<branch>" "<merge target>" '
+                     '"<default branch>" "<base>"'),  # Phase 539: Step 2's base
+    ("review-close", 'python3 sysop/scripts/close_check.py "<routed doc>.md" "<routed doc>.md"'),  # Phase 557: #1110
     ("codebase-review", 'python3 sysop/scripts/round_receipt.py "<ROUND_MARKER path from Pre-flight>"'),
     ("security-audit", 'python3 sysop/scripts/round_receipt.py "<ROUND_MARKER path from Pre-flight>"'),
 ]
 SCRIPTS = sorted({name for name, _ in FORMER_HEREDOCS})
 LOOP_SHIPPED = {"round_receipt.py"}
 # A script the skill runs with no arguments is seeded as the exact command, as
-# `validate_tasks.py`'s bare form is.
-NO_ARGS = {"close_check.py"}
+# `validate_tasks.py`'s bare form is. Empty since Phase 557, when `close_check.py` took names.
+NO_ARGS: set = set()
 
 # `Q-665`, Phase 380's round: 9,990 characters admitted, 10,010 denied.
 DONTASK_LIMIT = 9_990

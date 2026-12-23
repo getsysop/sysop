@@ -1126,13 +1126,22 @@ class TestClaimOrder:
             while not ready():
                 assert time.time() < deadline and a.poll() is None, "claim A never reached its window"
                 time.sleep(0.05)
-            b = subprocess.Popen(["bash", str(BATCH_WORK), "7"], cwd=str(repo), env=env,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                 start_new_session=True)
-            time.sleep(1.0)
+            b_err = tmp_path / "b.err"
+            with open(b_err, "w") as err:
+                b = subprocess.Popen(["bash", str(BATCH_WORK), "7"], cwd=str(repo), env=env,
+                                     stdout=subprocess.PIPE, stderr=err, text=True,
+                                     start_new_session=True)
+            # Release A once B is waiting on the tracker mutex A holds (its notice comes after
+            # 3 s), or has exited. A fixed 1 s let a loaded run (the Phase 546 suite) start B
+            # after A's flip had landed, so B took the re-attach arm and exited 0.
+            deadline = time.time() + 30
+            while (b.poll() is None and time.time() < deadline
+                   and "Waiting for the tracker lock" not in b_err.read_text()):
+                time.sleep(0.05)
             go.touch()
             ao, ae = a.communicate(timeout=60)
-            bo, be = b.communicate(timeout=60)
+            bo, _ = b.communicate(timeout=60)
+            be = b_err.read_text()
         finally:
             go.touch()
             for p in (a, b):
@@ -1415,6 +1424,12 @@ def claim_id_problems(text=None):
     return problems
 
 
+# The operation that puts the batch lock in place: since `Q-802` a rename of the
+# whole body written beside it (it was `cat > "$lock_file"`, and a guard keyed on
+# that shape went vacuous when the shape changed: `test_the_lock_write_is_found`).
+_WRITES_LOCK = re.compile(r'mv -f "\$tmp_file" "\$lock_file"')
+
+
 def forced_ordering_problems(write=None, close=None, release=None):
     """The write must not exist without both removal paths. Structural: each
     check looks for the operation, not for prose describing it."""
@@ -1423,7 +1438,7 @@ def forced_ordering_problems(write=None, close=None, release=None):
     close = close if close is not None else CLOSE_BATCH.read_text(encoding="utf-8")
     release = release if release is not None else write
 
-    writes_lock = re.search(r'cat > "\$lock_file"', write) is not None
+    writes_lock = _WRITES_LOCK.search(write) is not None
     if not writes_lock:
         return problems  # no write, so nothing to require a removal for
 
@@ -1486,6 +1501,11 @@ class TestProseGuards:
 
     def test_forced_ordering_holds(self):
         assert forced_ordering_problems() == []
+
+    def test_the_lock_write_is_found(self):
+        """`forced_ordering_problems` returns nothing when it finds no write, so a
+        reshaped write would turn every check above into a pass."""
+        assert _WRITES_LOCK.search(BATCH_WORK.read_text(encoding="utf-8"))
 
     def test_guard_catches_a_deleted_close_removal(self):
         close = CLOSE_BATCH.read_text(encoding="utf-8")
@@ -1945,6 +1965,15 @@ def _commit_claim_block(text=None):
     return m.group(1)
 
 
+def _index_status_commit_fn(text=None):
+    """`claim_task.sh`'s `index_status_commit` function, which builds the claim and release
+    commits from HEAD (Phase 526, `Q-804`): from its definition to the closing brace."""
+    text = text if text is not None else CLAIM_TASK.read_text(encoding="utf-8")
+    m = re.search(r"^index_status_commit\(\) \{$(.*?)^\}$", text, re.M | re.S)
+    assert m, "index_status_commit is gone from claim_task.sh"
+    return m.group(1)
+
+
 def entry_state_problems(text=None, claim_task_text=None):
     """Returns a list of problems; empty means clean.
 
@@ -2094,26 +2123,34 @@ def entry_state_problems(text=None, claim_task_text=None):
             "--commit-claim no longer takes the tracker write mutex, so two "
             "concurrent claims can interleave over tasks/index.yml"
         )
-    #  (b) idempotence, staged, and against `$CC_REL` — the path the WRITER says it
-    #      wrote, never the literal `tasks/index.yml`. Phase 261's round found that
-    #      probing and committing the tracked literal, with no `git add`, reported
-    #      "nothing to commit" and exited 0 over an uncommitted flip whenever the
-    #      index was a symlink or untracked. Both halves are pinned: the `git add`
-    #      (the only thing that stages an untracked index at all) and the staged
-    #      probe on the same variable.
-    if not re.search(r'git -C "\$MAIN_REPO_ROOT" add -- "\$CC_REL"', cc):
+    #  (b) idempotence, and against the path the WRITER says it wrote, never the literal
+    #      `tasks/index.yml`. Phase 261's round found that probing and committing the
+    #      tracked literal reported "nothing to commit" and exited 0 over an uncommitted
+    #      flip whenever the index was a symlink or untracked. Since Phase 526 (`Q-804`)
+    #      the commit is built from HEAD by `index_status_commit`, so the same two
+    #      properties are pinned there: the block calls it, it commits at the path
+    #      resolved from `$CC_INDEX`, and "nothing to commit" is only HEAD already
+    #      reading the task as the status wanted.
+    if not re.search(r'^\s*index_status_commit in_progress "claim: mark \$\{TASK_ID\} as in-progress"\s*$',
+                     cc, re.M):
         problems.append(
-            "--commit-claim no longer stages the written path, so an untracked or "
+            "--commit-claim no longer commits through index_status_commit, so the claim "
+            "commit never runs or takes the whole disk index again"
+        )
+    ic = _index_status_commit_fn(claim_task_text)
+    if 'INDEX_PATH="$CC_INDEX"' not in ic or not re.search(
+            r'^rel = os\.path\.relpath\(os\.path\.realpath\(os\.environ\["INDEX_PATH"\]\), root\)$',
+            ic, re.M):
+        problems.append(
+            "--commit-claim no longer commits at the written path, so an untracked or "
             "symlinked index commits nothing and still exits 0"
         )
-    if not re.search(
-        r'git -C "\$MAIN_REPO_ROOT" diff --cached --quiet -- "\$CC_REL"', cc
-    ):
+    if not re.search(r'if cur == want:\n\s*done\(f"NOTHING:HEAD already reads', ic):
         problems.append(
-            "--commit-claim lost the staged-diff test on the written path, so either "
+            "--commit-claim lost the HEAD-status test on the written path, so either "
             "a resume's empty commit aborts or the claim commit never runs"
         )
-    if re.search(r'diff --(cached --)?quiet (HEAD )?-- tasks/index\.yml', cc):
+    if "tasks/index.yml" in ic:
         problems.append(
             "--commit-claim probes the literal tasks/index.yml rather than the path "
             "the writer resolved; a symlinked index reads as unchanged"
@@ -2276,22 +2313,37 @@ class TestEntryStateProseGuards:
         assert softened != text
         assert any("Rule A" in p for p in entry_state_problems(claim_task_text=softened))
 
-    def test_guard_catches_a_commit_claim_that_stops_staging(self):
+    def test_guard_catches_a_commit_claim_that_stops_using_the_written_path(self):
         text = CLAIM_TASK.read_text(encoding="utf-8")
-        softened = text.replace('git -C "$MAIN_REPO_ROOT" add -- "$CC_REL"',
-                                'true "$CC_REL"', 1)
+        softened = text.replace('INDEX_PATH="$CC_INDEX"', 'INDEX_PATH="tasks/index.yml"', 1)
         assert softened != text
-        assert any("no longer stages the written path" in p
+        assert any("no longer commits at the written path" in p
                    for p in entry_state_problems(claim_task_text=softened))
 
     def test_guard_catches_a_probe_repointed_at_the_tracked_literal(self):
-        """HIGH-1's shape: probing `tasks/index.yml` rather than the resolved path."""
+        """HIGH-1's shape: reading `tasks/index.yml` rather than the resolved path."""
         text = CLAIM_TASK.read_text(encoding="utf-8")
         softened = text.replace(
-            'git -C "$MAIN_REPO_ROOT" diff --cached --quiet -- "$CC_REL"',
-            'git -C "$MAIN_REPO_ROOT" diff --cached --quiet -- tasks/index.yml', 1)
+            'rc, ls = git("ls-tree", head, "--", rel)',
+            'rc, ls = git("ls-tree", head, "--", "tasks/index.yml")', 1)
         assert softened != text
         assert any("probes the literal tasks/index.yml" in p
+                   for p in entry_state_problems(claim_task_text=softened))
+
+    def test_guard_catches_a_nothing_arm_that_ignores_head(self):
+        text = CLAIM_TASK.read_text(encoding="utf-8")
+        softened = text.replace("        if cur == want:\n", "        if True:\n", 1)
+        assert softened != text
+        assert any("HEAD-status test" in p
+                   for p in entry_state_problems(claim_task_text=softened))
+
+    def test_guard_catches_a_commit_claim_that_skips_the_commit(self):
+        text = CLAIM_TASK.read_text(encoding="utf-8")
+        softened = text.replace(
+            'index_status_commit in_progress "claim: mark ${TASK_ID} as in-progress"',
+            'IC_SENTINEL="NOTHING:skipped"', 1)
+        assert softened != text
+        assert any("no longer commits through index_status_commit" in p
                    for p in entry_state_problems(claim_task_text=softened))
 
     def test_the_step4d_guard_is_not_satisfied_by_a_prose_mention(self):

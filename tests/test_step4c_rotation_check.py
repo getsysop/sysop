@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -32,6 +33,7 @@ SKILL = REPO_ROOT / "core" / "skills" / "review-close" / "SKILL.md"
 # Item 5's check was a heredoc until Phase 387 (`Q-409` P3); it is `close_check.py`, run as a file.
 CHECK_SCRIPT = invoked_script_containing(SKILL, "KEEP, TRIGGER = ")
 CHECK = CHECK_SCRIPT.read_text(encoding="utf-8")
+INVOCATION = 'python3 sysop/scripts/close_check.py "<routed doc>.md" "<routed doc>.md"'
 
 FURNITURE = [
     "(Older entries rotated to changelog.md)",
@@ -75,9 +77,21 @@ def _repo(tmp_path: Path, files: dict) -> Path:
     return repo
 
 
-def _run(repo: Path, cwd: Optional[Path] = None, **extra: str) -> tuple[int, str]:
-    r = subprocess.run([sys.executable, str(CHECK_SCRIPT)], cwd=cwd or repo, capture_output=True,
-                       text=True, env={**_env(), **extra})
+def _docs(repo: Path, n: int) -> list[str]:
+    """*n* routed docs waiting in the main checkout, untracked as `/document-work` leaves them."""
+    pend = repo / "sysop" / "runtime" / "pending-docs"
+    pend.mkdir(parents=True, exist_ok=True)
+    names = [f"branch-{i}.md" for i in range(1, n + 1)]
+    for name in names:
+        (pend / name).write_text("---\nbranch: b\nsummary: s\n---\n")
+    return names
+
+
+def _run(repo: Path, cwd: Optional[Path] = None, docs: int = 1, **extra: str) -> tuple[int, str]:
+    """*docs* is how many docs the close routed: one, unless the test writes another count."""
+    names = _docs(repo, docs)
+    r = subprocess.run([sys.executable, str(CHECK_SCRIPT), *names], cwd=cwd or repo,
+                       capture_output=True, text=True, env={**_env(), **extra})
     assert "Traceback" not in r.stderr, r.stderr
     return r.returncode, r.stdout
 
@@ -101,6 +115,17 @@ def _rotate(text: str, new: str, keep_old: int) -> tuple[str, list[str]]:
 CHANGELOG = "# Project Changelog\n\n## [Unreleased]\n\n### Fixed\n- **X**: y (2026-09-01)\n"
 
 
+def _write_entry(repo: Path) -> None:
+    """The one §6 entry a one-doc close writes, for a test about something else. The file is
+    created when the repository has none, as item 4 does."""
+    p = repo / "PROJECT_STATUS.md"
+    if not p.exists():
+        p.write_text("# Project status\n\n## 6. Recent Major Updates\n\n" + _new() + "\n")
+        return
+    text = p.read_text()
+    p.write_text(_rotate(text, _new(), keep_old=len(_entry_lines(text)))[0])
+
+
 def _problems(out: str) -> list[str]:
     return [l for l in out.splitlines() if l.startswith("PROBLEM: ")]
 
@@ -110,7 +135,7 @@ def _problems(out: str) -> list[str]:
 
 def test_the_check_is_the_script_the_skill_runs():
     assert CHECK_SCRIPT.name == "close_check.py"
-    assert "python3 sysop/scripts/close_check.py\n" in text_of(SKILL)
+    assert INVOCATION + "\n" in text_of(SKILL)
     assert "def split6" in CHECK and CHECK.rstrip().endswith("sys.exit(1 if problems else 0)")
 
 
@@ -161,10 +186,303 @@ def test_a_new_entry_below_a_lead_in_line_passes(tmp_path):
     assert code == 0, out
 
 
-def test_neither_file_present_is_nothing_to_check(tmp_path):
+def test_an_absent_changelog_is_nothing_to_check_on_a_narrow_close(tmp_path):
+    repo = _repo(tmp_path, {"README.md": "x\n"})
+    _write_entry(repo)
+    code, out = _run(repo)
+    assert code == 0 and "CHANGELOG: absent — nothing to check" in out, out
+
+
+# ── #1110: the writes the routed docs owe ───────────────────────────────────
+
+
+def test_a_write_that_never_happened_stops(tmp_path):
+    """The report: the write died before it touched the file, the check printed `added 0` and
+    `RESULT: ok`, and item 6 then deleted the untracked doc that held the text."""
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(6), "CHANGELOG.md": CHANGELOG})
+    code, out = _run(repo)
+    assert code == 1 and "RESULT: STOP" in out and "OWED: 1 from 1 routed doc(s)" in out, out
+    assert _problems(out) == ["PROBLEM: §6 gained 0 entries; the 1 routed doc(s) owe 1"], out
+
+
+@pytest.mark.parametrize("docs,wrote,code", [(2, 1, 1), (2, 2, 0), (1, 2, 1), (4, 4, 0), (4, 1, 1), (4, 3, 1)])
+def test_a_narrow_close_owes_one_entry_per_doc(tmp_path, docs, wrote, code):
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(2)})
+    text = (repo / "PROJECT_STATUS.md").read_text()
+    for i in range(wrote):
+        text = _rotate(text, _new().replace("TASK-900", f"TASK-90{i}"), keep_old=2 + i)[0]
+    (repo / "PROJECT_STATUS.md").write_text(text)
+    got, out = _run(repo, docs=docs)
+    assert got == code, out
+    assert _problems(out) == ([] if code == 0 else
+                              [f"PROBLEM: §6 gained {wrote} entries; the {docs} routed doc(s) owe {docs}"]), out
+
+
+def test_a_first_close_whose_status_file_was_never_created_stops(tmp_path):
+    """Item 4 creates an absent `PROJECT_STATUS.md`, so its absence here is a write that failed."""
     repo = _repo(tmp_path, {"README.md": "x\n"})
     code, out = _run(repo)
-    assert code == 0 and "PROJECT_STATUS.md absent" in out and "CHANGELOG: absent" in out, out
+    assert code == 1, out
+    assert _problems(out) == [
+        "PROBLEM: PROJECT_STATUS.md is absent, and 1 routed doc(s) owe it 1 entry line(s)"], out
+
+
+def _wide(repo: Path, bullets: int, extra: str = "") -> None:
+    """A close of five docs: one §6 line, and *bullets* changelog bullets."""
+    text = (repo / "PROJECT_STATUS.md").read_text()
+    line = "2026-09-30: 5 branches merged in one close: a, b, c, d, e — per-branch detail in CHANGELOG.md"
+    text, gone = _rotate(text, line, keep_old=5 if len(_entry_lines(text)) > 7 else 9)
+    (repo / "PROJECT_STATUS.md").write_text(text)
+    rotated = "".join(f"- {g[12:].replace(' Complete', '')} ({g[:10]})\n" for g in gone)
+    (repo / "CHANGELOG.md").write_text(
+        CHANGELOG + "".join(f"- **T{i}**: detail {i} (2026-09-30)\n" for i in range(bullets))
+        + "\n### Changed\n" + rotated + extra)
+
+
+@pytest.mark.parametrize("before", [2, 8])
+@pytest.mark.parametrize("bullets,code", [(5, 0), (4, 1), (0, 1)])
+def test_a_wide_close_owes_one_entry_and_a_bullet_per_doc(tmp_path, before, bullets, code):
+    """More than four docs: §6 gets one line and the bullets are the docs' only other copy. With
+    eight entries before, three rotate out, and their bullets do not stand in for a doc's."""
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(before), "CHANGELOG.md": CHANGELOG})
+    _wide(repo, bullets)
+    got, out = _run(repo, docs=5)
+    assert got == code and "OWED: 1 from 5 routed doc(s)" in out, out
+    assert _problems(out) == ([] if code == 0 else [
+        f"PROBLEM: CHANGELOG.md gained {bullets} new bullet(s) besides the rotated entries'; a close of 5 docs"
+        " writes one for each"]), out
+
+
+def test_a_wide_close_with_one_entry_per_doc_stops(tmp_path):
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(1), "CHANGELOG.md": CHANGELOG})
+    _wide(repo, 5)
+    text = (repo / "PROJECT_STATUS.md").read_text()
+    (repo / "PROJECT_STATUS.md").write_text(_rotate(text, _new(), keep_old=2)[0])
+    code, out = _run(repo, docs=5)
+    assert code == 1 and _problems(out) == ["PROBLEM: §6 gained 2 entries; the 5 routed doc(s) owe 1"], out
+
+
+def test_a_wide_close_with_no_changelog_stops(tmp_path):
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(1)})
+    _write_entry(repo)
+    code, out = _run(repo, docs=5)
+    assert code == 1 and _problems(out) == [
+        "PROBLEM: CHANGELOG.md is absent, and a close of 5 docs writes each one's detail there"], out
+
+
+@pytest.mark.parametrize("args", [[], ["nope.md"], ["branch-1.md", "nope.md"], ["<routed doc>.md"],
+                                  ["../pending-docs/branch-1.md"], ["branch-1"], [""],
+                                  ["held.md"], ["convention-candidates.md"]])
+def test_a_run_that_names_no_waiting_doc_checks_nothing(tmp_path, args):
+    """No `RESULT:` line, which the exit arm reads as a check that did not run: never `ok`, and
+    never the `UNCHECKED` that continues after a read by hand."""
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(3)})
+    _write_entry(repo)
+    _docs(repo, 1)
+    pend = repo / "sysop" / "runtime" / "pending-docs"
+    (pend / "held.md").write_text("---\nbranch: h\nhold: waits on a person\n---\n")
+    (pend / "convention-candidates.md").write_text("# Candidates\n")
+    r = subprocess.run([sys.executable, str(CHECK_SCRIPT), *args], cwd=repo, capture_output=True,
+                       text=True, env=_env())
+    assert r.returncode == 2 and "RESULT:" not in r.stdout, (r.stdout, r.stderr)
+    assert r.stderr.startswith("ERROR: ") and "Nothing was checked" in r.stderr, r.stderr
+
+
+def test_a_doc_named_twice_is_owed_once(tmp_path):
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(3)})
+    _write_entry(repo)
+    name = _docs(repo, 1)[0]
+    r = subprocess.run([sys.executable, str(CHECK_SCRIPT), name, name], cwd=repo,
+                       capture_output=True, text=True, env=_env())
+    assert r.returncode == 0, r.stdout
+
+
+def _wide_with(tmp_path, old: list[str], bullets: list[str], before: str = CHANGELOG) -> tuple[int, str]:
+    """A five-doc close that rotates out the last three of *old* (oldest last), writing *bullets*."""
+    repo = _repo(tmp_path, {"CHANGELOG.md": before, "PROJECT_STATUS.md":
+                            "# S\n\n## 6. Recent Major Updates\n\n" + "\n".join(old) + "\n"})
+    line = "2026-09-30: 5 branches merged in one close: a, b, c, d, e — per-branch detail in CHANGELOG.md"
+    (repo / "PROJECT_STATUS.md").write_text(
+        "# S\n\n## 6. Recent Major Updates\n\n" + "\n".join([line] + old[:-3]) + "\n")
+    (repo / "CHANGELOG.md").write_text(before + "\n".join(bullets) + "\n")
+    code, out = _run(repo, docs=5)
+    assert "ROTATED: 3" in out, out
+    return code, out
+
+
+KEPT = [_entry(i) for i in range(1, 6)]
+DOCS5 = [f"- **NEW-{i} — T**: detail {i} text (2026-09-30)" for i in range(5)]
+TYPED = [f"2026-09-0{9 - i}: FEAT-{i} Complete (feature): the summary of feature {i}" for i in range(3)]
+LETTERS = [f"2026-09-0{9 - i}: TECH-{n}-AUDIT, FIX-{n} Complete (tech): the summary of audit {n}"
+           for i, n in enumerate(["ALPHA", "BETA", "GAMMA"])]
+HYPHEN = [f"2026-09-0{9 - i}: FEAT-{i} Complete - the summary of feature {i}" for i in range(3)]
+DASHED = [f"2026-09-0{9 - i}: FEAT-{i} Complete — the summary of feature {i}" for i in range(3)]
+NO_IDS = [f"2026-09-0{9 - i}: the summary of change {i}, which names no task" for i in range(3)]
+
+
+def _own(entries: list[str]) -> list[str]:
+    """The bullets item 4's Rotation check writes for *entries*."""
+    out = []
+    for e in entries:
+        date, said = e[:10], e[12:]
+        out.append("- " + re.sub(r" Complete(?: \(\w+\))?(?::| —| -) ", ": ", said) + f" ({date})")
+    return out
+
+
+@pytest.mark.parametrize("old,reworded", [(TYPED, False), (TYPED, True), (DASHED, False), (DASHED, True),
+                                          (LETTERS, False), (LETTERS, True), (HYPHEN, True),
+                                          (NO_IDS, False)])  # reworded with no id: nothing to match
+@pytest.mark.parametrize("wrote", [5, 4])
+def test_a_rotated_entrys_bullet_never_stands_in_for_a_docs(tmp_path, old, reworded, wrote):
+    """A consumer's `Complete (feature):` lines, and a bullet the runner reworded but kept the
+    task id and date of, are still the rotated entries' (Phase 557's round)."""
+    own = _own(old)
+    if reworded:
+        own = [re.sub(r": the summary of", ": in other words,", b) for b in own]
+    code, out = _wide_with(tmp_path, KEPT + old, DOCS5[:wrote] + own)
+    assert code == (0 if wrote == 5 else 1), out
+
+
+@pytest.mark.parametrize("doc_says", ["fix the import order in the loader", "FEAT-0 again: a follow-up"])
+def test_a_docs_bullet_that_holds_a_rotated_entrys_text_or_id_still_counts(tmp_path, doc_says):
+    """Each rotated entry accounts for one bullet, its own, whatever else repeats its words."""
+    old = ["2026-09-09: FEAT-0 Complete: fix the import"] + TYPED[1:]
+    code, out = _wide_with(tmp_path, KEPT + old, [f"- **NEW-9**: {doc_says} (2026-09-30)"] + DOCS5[:4] + _own(old))
+    assert code == 0, out
+
+
+def test_a_doc_dated_like_a_rotated_entry_counts_when_the_dedupe_dropped_its_bullet(tmp_path):
+    """The dedupe may drop all three rotated bullets. Docs' bullets carry the work's date, not
+    always the close's, so a shared date alone never discounts one."""
+    docs = [b.replace("2026-09-30", "2026-09-09") for b in DOCS5]
+    already = CHANGELOG + "\n".join(_own(TYPED)) + "\n"
+    code, out = _wide_with(tmp_path, KEPT + TYPED, docs, before=already)
+    assert code == 0, out
+
+
+def test_a_docs_bullet_naming_a_rotated_task_counts_when_the_dedupe_dropped_its_bullet(tmp_path):
+    """A follow-up names the older task; only that task's date with its id is its own bullet."""
+    docs = ["- **NEW-9**: follows FEAT-0 (2026-09-30)"] + DOCS5[:4]
+    code, out = _wide_with(tmp_path, KEPT + TYPED, docs, before=CHANGELOG + "\n".join(_own(TYPED)) + "\n")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("wrote", [5, 4])
+def test_an_id_that_starts_another_id_claims_only_its_own_bullet(tmp_path, wrote):
+    """`FEAT-1` is inside `FEAT-10` and `XFEAT-1`: a substring match took the wrong bullet."""
+    old = [f"2026-09-09: {i} Complete: the summary of {i}" for i in ("FEAT-1", "FEAT-10", "FEAT-1-B")]
+    own = [f"- {i}: in other words (2026-09-09)" for i in ("FEAT-1-B", "FEAT-10", "FEAT-1")]
+    code, out = _wide_with(tmp_path, KEPT + old, own + DOCS5[:wrote])
+    assert code == (0 if wrote == 5 else 1), out
+
+
+def test_two_rotated_entries_never_claim_one_bullet(tmp_path):
+    """Both entries' words are in the first bullet; the second must still take the other one."""
+    old = ["2026-09-09: FEAT-0 Complete: repair the importer", "2026-09-09: FEAT-1 Complete: repair the importer"]
+    code, out = _wide_with(tmp_path, KEPT + old + TYPED[2:], _own(old) + _own(TYPED[2:]) + DOCS5[:4])
+    assert code == 1, out
+
+
+def test_an_old_entry_with_no_text_does_not_stop_a_close(tmp_path):
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(2).replace(
+        " TASK-002 Complete: summary number 2", "")})
+    _write_entry(repo)
+    code, out = _run(repo)
+    assert code == 0, out
+
+
+def test_a_doc_that_cannot_be_read_is_refused_without_a_traceback(tmp_path):
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(2)})
+    _write_entry(repo)
+    doc = repo / "sysop" / "runtime" / "pending-docs" / _docs(repo, 1)[0]
+    doc.chmod(0)
+    try:
+        if os.access(doc, os.R_OK):
+            pytest.skip("this user reads a mode-000 file")
+        r = subprocess.run([sys.executable, str(CHECK_SCRIPT), doc.name], cwd=repo,
+                           capture_output=True, text=True, env=_env())
+    finally:
+        doc.chmod(0o600)
+    assert r.returncode == 2 and r.stderr.startswith("ERROR: "), r.stderr
+
+
+def test_a_long_run_of_spaces_in_an_entry_is_read_in_time(tmp_path):
+    """The split was quadratic in a run of spaces: 40,000 of them took about 5 s."""
+    odd = "2026-09-09: x" + " " * 50_000 + "Complete" + " " * 50_000 + "y"
+    start = time.monotonic()
+    _wide_with(tmp_path, KEPT + [odd] + TYPED[1:], DOCS5 + _own(TYPED[1:]))
+    assert time.monotonic() - start < 5
+
+
+def test_a_short_rotated_summary_claims_no_docs_bullet(tmp_path):
+    old = ["2026-09-09: detail"] + TYPED[1:]
+    code, out = _wide_with(tmp_path, KEPT + old, DOCS5 + _own(TYPED[1:]))
+    assert code == 0, out
+
+
+def test_a_kept_entrys_text_in_a_docs_bullet_still_counts(tmp_path):
+    kept = ["2026-09-29: TASK-1 Complete: detail 1 text"] + KEPT[1:]
+    code, out = _wide_with(tmp_path, kept + TYPED, DOCS5 + _own(TYPED))
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("extra,code", [
+    ("- another record of detail 9 (2026-09-30)\n- and one more (2026-09-30)", 0),  # more is not a stop
+    ("", 1), ("  - a nested point under it", 1), (DOCS5[0], 1), (DOCS5[0] + "  ", 1),
+    ("-  ", 1)])
+def test_a_wide_close_counts_top_level_bullets_once_each(tmp_path, extra, code):
+    bullets = DOCS5[:4] + _own(TYPED) + ([extra] if extra else [])
+    got, out = _wide_with(tmp_path, KEPT + TYPED, bullets)
+    assert got == code, out
+
+
+@pytest.mark.parametrize("wrote,code", [(5, 0), (4, 1)])
+def test_an_old_bullet_whose_trailing_spaces_changed_is_not_a_docs(tmp_path, wrote, code):
+    """The lost-line check ignores trailing spaces, so this one does (agy's review of the PR)."""
+    before = CHANGELOG + "- an older record  \n"
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(2), "CHANGELOG.md": before})
+    _wide(repo, wrote, extra="- an older record\n")
+    got, out = _run(repo, docs=5)
+    assert got == code, out
+
+
+@pytest.mark.parametrize("mark", ["*", "+"])
+def test_a_wide_closes_bullets_may_use_any_marker(tmp_path, mark):
+    code, out = _wide_with(tmp_path, KEPT + TYPED, [mark + b[1:] for b in DOCS5 + _own(TYPED)])
+    assert code == 0, out
+
+
+@pytest.mark.parametrize("second,says", [
+    (_new(), "§6 gained the same entry twice"), ("2026-09-30:", "§6 gained an entry with no text"),
+    ("2026-09-30: TASK-901 Complete:", "§6 gained an entry with no text")])
+def test_an_entry_written_twice_or_empty_does_not_cover_another_docs(tmp_path, second, says):
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(2)})
+    _write_entry(repo)
+    p = repo / "PROJECT_STATUS.md"
+    p.write_text(_rotate(p.read_text(), second, keep_old=3)[0])
+    code, out = _run(repo, docs=2)
+    assert code == 1 and [l for l in _problems(out) if l.startswith(f"PROBLEM: {says}")] == _problems(out), out
+
+
+def test_a_problem_found_before_an_unreadable_changelog_still_stops(tmp_path):
+    """Exit 2 continues after a read by hand, so a missing entry must not leave as one."""
+    repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(2), "CHANGELOG.md": b"\xff\xfe\n"})
+    code, out = _run(repo)
+    assert code == 1 and _problems(out) == ["PROBLEM: §6 gained 0 entries; the 1 routed doc(s) owe 1"], out
+    assert "RESULT: STOP" in out and "went unchecked" in out, out
+
+
+def test_the_wide_threshold_is_the_consolidation_clauses():
+    assert "**If `<N>` is more than 4**" in text_of(SKILL)
+    assert re.search(r"^WIDE = 4\b", CHECK, re.M)
+
+
+def test_each_owed_problem_has_a_row_in_the_exit_arm():
+    """The runner reads its remedy off the `PROBLEM:` line's words."""
+    arm = (SKILL.parent / "steps" / "4c-check-exit.md").read_text(encoding="utf-8")
+    for words in ("§6 gained", "new bullet(s)", "is absent", "§6 holds",
+                  "the same entry twice", "an entry with no text"):
+        assert words in CHECK and f"`{words}`" in arm, words
 
 
 # ── §6: each arm alone ──────────────────────────────────────────────────────
@@ -196,6 +514,7 @@ def test_furniture_lost_from_the_status_file_alone_stops(tmp_path):
     repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(3)})
     t = (repo / "PROJECT_STATUS.md").read_text()
     (repo / "PROJECT_STATUS.md").write_text(t.replace(FURNITURE[1] + "\n\n", "", 1))
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 1, out
     assert _problems(out) == [
@@ -205,6 +524,7 @@ def test_furniture_lost_from_the_status_file_alone_stops(tmp_path):
 def test_furniture_copied_into_the_changelog_alone_stops(tmp_path):
     repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(3), "changelog.md": CHANGELOG})
     (repo / "changelog.md").write_text(CHANGELOG + f"- summary number 3 {FURNITURE[2]} (2026-09-27)\n")
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 1, out
     assert _problems(out) == [
@@ -251,6 +571,7 @@ def test_a_heading_this_close_forked_stops(tmp_path):
     repo = _repo(tmp_path, {"changelog.md": CHANGELOG + "\n### Changed\n- b (2)\n"})
     (repo / "changelog.md").write_text(
         CHANGELOG + "\n### Changed\n- b (2)\n\n### Fixed\n- **NEW**: x (2026-09-30)\n")
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 1, out
     assert _problems(out) == [
@@ -262,6 +583,7 @@ def test_a_fork_the_file_already_had_only_warns(tmp_path):
               "\n### Changed\n- d (4)\n\n## August 2026\n\n### Changed\n- e\n")
     repo = _repo(tmp_path, {"changelog.md": forked})
     (repo / "changelog.md").write_text(forked.replace("### Fixed\n", "### Fixed\n- **NEW**: x (9)\n", 1))
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 0 and not _problems(out), out
     assert ("WARN: '### Changed' appears 2 times under [Unreleased] (lines 9, 12) — the file "
@@ -272,6 +594,7 @@ def test_a_fork_the_file_already_had_only_warns(tmp_path):
 def test_a_second_unreleased_section_this_close_made_stops(tmp_path):
     repo = _repo(tmp_path, {"CHANGELOG.md": CHANGELOG})
     (repo / "CHANGELOG.md").write_text(CHANGELOG + "\n## [Unreleased]\n\n### Added\n- n (1)\n")
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 1, out
     assert _problems(out) == ["PROBLEM: CHANGELOG.md has 2 '## [Unreleased]' sections"], out
@@ -309,6 +632,7 @@ def test_a_prose_mention_of_the_section_is_not_its_heading(tmp_path):
     status = _numbered_status(2).replace(
         "6. Recent Major Updates\n\n", "6. Recent Major Updates\n\nRecent Major Updates are listed newest first.\n\n")
     repo = _repo(tmp_path, {"PROJECT_STATUS.md": status})
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 0 and "S6_ENTRIES: before 2" in out, out
 
@@ -409,6 +733,7 @@ def test_a_heading_inside_a_code_fence_is_not_a_heading(tmp_path):
            "```markdown\n### Fixed\n```\n")
     repo = _repo(tmp_path, {"changelog.md": log})
     (repo / "changelog.md").write_text(log + "\n### Fixed\n- **N**: new (2026-09-30)\n")
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 0 and not _problems(out) and "WARN" not in out, out
 
@@ -531,6 +856,7 @@ def test_damage_the_changelog_already_had_is_not_this_closes(tmp_path):
     log = CHANGELOG + f"- old {FURNITURE[2]} (2026-08-01)\n"
     repo = _repo(tmp_path, {"PROJECT_STATUS.md": _numbered_status(3), "changelog.md": log})
     (repo / "changelog.md").write_text(log + "- **N**: new (2026-09-30)\n")
+    _write_entry(repo)
     assert _run(repo)[0] == 0
 
 
@@ -562,6 +888,7 @@ def test_a_duplicate_unreleased_the_file_already_had_warns(tmp_path):
     log = CHANGELOG + "\n## [Unreleased]\n\n### Added\n- n (1)\n"
     repo = _repo(tmp_path, {"CHANGELOG.md": log})
     (repo / "CHANGELOG.md").write_text(log.replace("- **X**", "- **N**: new (9)\n- **X**", 1))
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 0 and "WARN: CHANGELOG.md has 2 '## [Unreleased]' sections" in out, out
 
@@ -581,6 +908,7 @@ def test_two_tracked_changelogs_are_unchecked(tmp_path):
                           text=True, env=_env(), check=True).stdout.strip()
     subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"100644,{blob},changelog.md"],
                    cwd=repo, check=True, env=_env())
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 2 and "more than one tracked changelog" in out, out
 
@@ -638,7 +966,7 @@ def test_a_non_utf8_locale_does_not_crash_the_report(tmp_path):
     """Round 1 (lens 1): `·`, `—` and `§` raised on an ASCII stdout, and the traceback's exit 1
     read as STOP."""
     repo = _lossy(tmp_path)
-    r = subprocess.run([sys.executable, str(CHECK_SCRIPT)], cwd=repo, capture_output=True,
+    r = subprocess.run([sys.executable, str(CHECK_SCRIPT), *_docs(repo, 1)], cwd=repo, capture_output=True,
                        env={**_env(), "LC_ALL": "en_US.US-ASCII", "LANG": "en_US.US-ASCII",
                             "PYTHONIOENCODING": "ascii", "PYTHONUTF8": "0"})
     assert b"Traceback" not in r.stderr, r.stderr
@@ -690,6 +1018,7 @@ def test_trimmed_trailing_spaces_in_the_changelog_are_not_a_loss(tmp_path):
     log = CHANGELOG.replace("(2026-09-01)", "(2026-09-01)   ")
     repo = _repo(tmp_path, {"changelog.md": log})
     (repo / "changelog.md").write_text(CHANGELOG + "- **N**: n (9)\n")
+    _write_entry(repo)
     assert _run(repo)[0] == 0
 
 
@@ -744,6 +1073,7 @@ def test_a_fence_closes_only_on_its_own_kind(tmp_path):
            "### Fixed\n````\n")
     repo = _repo(tmp_path, {"CHANGELOG.md": log})
     (repo / "CHANGELOG.md").write_text(log + "\n### Fixed\n- **N**: new (9)\n")
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == 0 and "WARN" not in out, out
 
@@ -787,6 +1117,7 @@ def test_a_later_sections_line_in_a_new_bullet_is_not_s6_furniture(tmp_path):
     status = _numbered_status(3) + "\n7. Releases\n\nThe release train leaves on Fridays.\n"
     repo = _repo(tmp_path, {"PROJECT_STATUS.md": status, "changelog.md": CHANGELOG})
     (repo / "changelog.md").write_text(CHANGELOG + "- **N**: The release train leaves on Fridays. (9)\n")
+    _write_entry(repo)
     assert _run(repo)[0] == 0
 
 
@@ -840,6 +1171,7 @@ def test_each_commonmark_fence_rule(tmp_path, why, fenced, want):
     log = _TOP + fenced
     repo = _repo(tmp_path, {"CHANGELOG.md": log})
     (repo / "CHANGELOG.md").write_text(_TOP + _NEW_FIXED.lstrip("\n") + "\n" + fenced)
+    _write_entry(repo)
     code, out = _run(repo)
     assert code == want, f"{why}: {out}"
 
@@ -888,11 +1220,12 @@ def test_the_check_runs_after_every_write_and_before_cleanup_and_staging():
     lo, hi = R._step_4c_bounds(lines)
     # The check's invocation line: it was the heredoc's `KEEP, TRIGGER = ` line until Phase 387
     # (`Q-409` P3) moved the program into `close_check.py`.
-    code = _only_line_with(lines, "python3 sysop/scripts/close_check.py", lo, hi)
+    code = _only_line_with(lines, INVOCATION, lo, hi)
     for writer in ("**Rotation check**:", "**CHANGELOG.md** (bugfix type only",
                    "**UI_Iterations.md** (ui-iteration type only)",
-                   # Phase 422 (`Q-665`): the validator is its own call, its stop in the prose after it.
-                   "the validator rejected the index; stop the close"):
+                   # Phase 524 (`Q-767`): the validator runs inside item 4's script, whose exit
+                   # line is the step's stop.
+                   "**Its exit must be 0**: anything else means the rows above are incomplete"):
         assert _only_line_with(lines, writer, lo, hi) < code, f"{writer} runs after the check"
     assert code < _only_line_with(lines, "**Clean up pending-docs**", lo, hi), (
         "the check must run before the pending-docs are deleted: a doc is its entry's only other copy")

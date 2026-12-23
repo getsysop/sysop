@@ -491,7 +491,7 @@ def test_the_read_back_block_executes(
     # is `git_check.py file "<path>" && grep … "<path>"`, so the path appears twice and
     # both are substituted; it runs from a directory where `sysop/scripts/` resolves, as
     # it does in a consumer.
-    placeholder = '"<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>"'
+    placeholder = '"<WORKTREE_PATH>/<BODY_PATH_FROM_REPO_ROOT>"'
     assert block.count(placeholder) == 2, (
         "auto-build's read-back block no longer names the body path twice (the check, then "
         "the grep), so this test cannot point it at a fixture. Update the substitution "
@@ -506,6 +506,37 @@ def test_the_read_back_block_executes(
         f"the shipped read-back returned {proc.returncode}, expected {expected_exit} "
         f"-- {why}\nstdout: {proc.stdout!r}\nstderr: {proc.stderr!r}"
     )
+
+
+@pytest.mark.parametrize("body_value", ["open/TECH-0004.md", "tasks/open/TECH-0004.md"])
+def test_the_read_back_finds_a_real_body_from_its_index_value(
+    tmp_path: Path, body_value: str
+) -> None:
+    """The two placeholders filled apart, as an executor fills them.
+
+    The test above substitutes the whole joined string, so it could not see that the
+    text defined the second one as the `body:` value, which is relative to `tasks/`:
+    the join named `<worktree>/open/…` and the read-back stopped on every canonical body.
+    """
+    worktree = tmp_path / "wt"
+    (worktree / "tasks" / "open").mkdir(parents=True)
+    (worktree / "tasks" / "open" / "TECH-0004.md").write_text(
+        "# T\n\n## Test decision\nno test because docs\n", encoding="utf-8")
+    text = " ".join(BUILD.read_text(encoding="utf-8").split())
+    rule = ("`<BODY_PATH_FROM_REPO_ROOT>` is the task's `body:` value from `tasks/index.yml` "
+            "with `tasks/` in front (`open/<TASK_ID>.md` becomes `tasks/open/<TASK_ID>.md`), "
+            "or as it is when it already starts with `tasks/`.")
+    assert text.count(rule) == 1, "item 3-record no longer defines the path it reads back"
+    from_root = body_value if body_value.startswith("tasks/") else "tasks/" + body_value
+
+    block = _read_back_block()
+    assert "<BODY_PATH_FROM_REPO_ROOT>" in block
+    filled = (block.replace("<WORKTREE_PATH>", str(worktree))
+              .replace("<BODY_PATH_FROM_REPO_ROOT>", from_root))
+    proc = subprocess.run(["/bin/bash", "-c", filled], capture_output=True, text=True,
+                          timeout=60, cwd=_consumer_root(tmp_path))
+    assert proc.returncode == 0 and "## Test decision" in proc.stdout, (
+        proc.returncode, proc.stdout, proc.stderr)
 
 
 def _consumer_root(tmp_path: Path) -> Path:

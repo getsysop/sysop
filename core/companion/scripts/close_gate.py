@@ -344,6 +344,7 @@ def _unescape_commonmark(text: str) -> str:
 
 _MAX_CUT_PREFIX_LEN = 4096
 _MAX_CUTS_PER_TOKEN = 64
+_MAX_GLUED_AT = 64
 _OVERLONG_ENTITY_RE = re.compile(r"&#(?:[xX][0-9a-fA-F]{17,}|[0-9]{17,})")
 
 
@@ -400,6 +401,23 @@ def _add_single_candidate(
         if c and c not in seen:
             seen.add(c)
             out.append(c)
+
+
+def _glued_tokens(tok: str, over_limit: list[str] | None = None) -> list[str]:
+    """<tok>, then the text after each `@` inside it: Claude Code imports an `@path` written
+    straight after an include, as in `@[x](a.md)@docs/s.md`, and the raw pattern reads the
+    whole run as one token. Past `_MAX_GLUED_AT` inner `@`s the token is reported over-limit."""
+    out = [tok]
+    at = tok.find("@")
+    while at >= 0:
+        if len(out) > _MAX_GLUED_AT:
+            if over_limit is not None:
+                over_limit.append(tok[:60])
+            break
+        if at + 1 < len(tok):
+            out.append(tok[at + 1:])
+        at = tok.find("@", at + 1)
+    return out
 
 
 def _add_import_candidates(
@@ -652,7 +670,13 @@ def _scan_agy_imports_full(text: str) -> tuple[list[str], list[str], list[tuple[
     unparseable: list[str] = []
     over_limit_spans: list[tuple[int, int, str]] = []
     offset = 0
-    for raw_line in text.splitlines(keepends=True):
+    # Antigravity ends an include's line at "\n" alone; "\r", "\x0b", "\x0c", "\x1c"-"\x1e",
+    # "\x85", U+2028 and U+2029, where `splitlines` also breaks, are read as part of the path.
+    pieces = text.split("\n")
+    for i, piece in enumerate(pieces):
+        raw_line = piece + "\n" if i < len(pieces) - 1 else piece
+        if not raw_line:
+            continue
         line = raw_line.rstrip("\r\n")
         _scan_agy_line(
             line,
@@ -698,7 +722,8 @@ def import_tokens(text: str) -> list[str]:
     seen: set[str] = set()
     for pattern in (RAW_IMPORT, RAW_IMPORT_JS):
         for m in pattern.finditer(text):
-            _add_import_candidates(m.group(1), out, seen)
+            for tok in _glued_tokens(m.group(1)):
+                _add_import_candidates(tok, out, seen)
     agy_targets, _ = scan_agy_imports(text)
     for c in agy_targets:
         if c not in seen:
@@ -799,7 +824,8 @@ def import_problems(root: Path, tip: str, cls: dict, rows: list[tuple[str, str]]
                     cov_idx += 1
                 is_covered = cov_idx < n_cov and over_limit_spans[cov_idx][0] < end
                 raw_ol: list[str] | None = None if is_covered else []
-                _add_import_candidates(m.group(1), toks, tok_seen, over_limit=raw_ol)
+                for tok in _glued_tokens(m.group(1), over_limit=raw_ol):
+                    _add_import_candidates(tok, toks, tok_seen, over_limit=raw_ol)
                 if raw_ol:
                     pass_ol.append((start, end, raw_ol[0]))
             over_limit_spans = _merge_over_limit_spans(over_limit_spans, pass_ol)

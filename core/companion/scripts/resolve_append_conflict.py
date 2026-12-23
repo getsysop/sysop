@@ -3,14 +3,16 @@
 from the merge stages, as one command a seeded rule admits.
 
     python3 sysop/scripts/resolve_append_conflict.py index
-    python3 sysop/scripts/resolve_append_conflict.py index --since "<ref>" "<branch>"
     python3 sysop/scripts/resolve_append_conflict.py notes
 
 Run from the top level of the checkout where the merge or rebase stopped, while the file is
 conflicted. Stage 1 is the merge base (the replayed commit's parent during a rebase), stage 2
 the merge target, stage 3 the branch being replayed. Each subcommand writes the resolved file
-through `mkstemp` and `os.replace` and never stages it: the step stages it and, for
-`tasks/index.yml`, runs `validate_tasks.py` before it continues.
+through `mkstemp` and `os.replace`. `notes` never stages it: the step stages it. `index` stages
+the text it wrote itself, as git's stage-0 entry (which resolves the conflict), and the step
+runs `validate_tasks.py --staged` before it continues: a `git add` of the disk copy after the
+write would also take an edit another writer made there since, such as a claim's Step 4a flip,
+into the merge commit (`Q-804`).
 
 `index` starts from stage 2's text and changes only the entries the branch changed, comparing
 entries by parsed value and splicing each one as text, so the target's file keeps its order,
@@ -20,10 +22,7 @@ target left it as stage 1 had it; an entry the branch removed is removed when th
 it as stage 1 had it; an entry the target removed stays out. A reformat that parses to the same
 value is not a change, and is not carried; neither is an order change, and a comment above an
 entry the branch removed stays. An empty `tasks: []`, which the installer seeds, is a list with no
-entries. Before it writes, it checks that the spliced file parses to exactly the expected entries. `--since "<ref>" "<branch>"` (Step 4a item 2's
-published arm, when a recorded PR head contains the branch's claim commits) reads what the
-branch changed since its merge base with `<ref>` instead of from stage 1, and prints a
-`TARGET SIDE:` line for each status it resolved to the target's side, for Step 8.
+entries. Before it writes, it checks that the spliced file parses to exactly the expected entries.
 
 `notes` resolves `tasks/notes.md`, a flat list of one-line notes, as a three-way line merge:
 stage 2's lines, less the lines the branch deleted, plus the lines it added that the target
@@ -37,7 +36,7 @@ a branch change outside `tasks:`, and any conflicted body file under `tasks/`; `
 A stage that lacks the file (one side deleted it) is refused too. Exit 4 `STOP: …` (`index`): two
 actors moved one task's status; it prints both values and writes nothing. Exit 2 `STOP: …`: it
 could not be measured (the file is not conflicted here, PyYAML or git failed, the entries could not
-be mapped to the text, or `--since`'s ref already holds the whole branch); nothing was written. Exit 3 `STOP: …`: an operand is empty or still a `<placeholder>`.
+be mapped to the text, or a subcommand was given an operand); nothing was written.
 
 It replaced `steps/4a-append.md`'s two stage-extraction blocks (`mktemp -d`, `>` redirects and
 `comm … <(sort …)`), each denied under `dontAsk` (`Q-665`), and the by-hand resolver a close
@@ -112,7 +111,6 @@ INDEX = "tasks/index.yml"
 NOTES = "tasks/notes.md"
 GIT_ENV = {k: v for k, v in os.environ.items()
            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
-PLACEHOLDER = re.compile(r"<[^<>]*>")
 
 
 class Refused(Exception):
@@ -129,13 +127,12 @@ def git(*args: str) -> tuple[int, str]:
     return p.returncode, p.stdout
 
 
-def stage_text(n: int | str, path: str) -> str | None:
-    """The file at stage `n` (1-3), or at commit `n`; None when that side has no such file.
+def stage_text(n: int, path: str) -> str | None:
+    """The file at stage `n` (1-3); None when that side has no such file.
 
     Read as bytes: `text=True` reads with universal newlines, which turned a CRLF file into LF and
     rewrote every line of it on a one-entry append (Phase 425's round, lens A)."""
-    spec = f":{n}:{path}" if isinstance(n, int) else f"{n}:{path}"
-    p = subprocess.run(["git", "show", spec], capture_output=True, env=GIT_ENV)
+    p = subprocess.run(["git", "show", f":{n}:{path}"], capture_output=True, env=GIT_ENV)
     if p.returncode != 0:
         return None
     try:
@@ -322,7 +319,7 @@ def reindent(lines: list[str], src: Index, dst: Index) -> list[str]:
 
 def classify(base: Index, ours: Index, theirs: Index):
     """Per id, what the branch did and what to do with it."""
-    ops, refused, status, target_side = [], [], [], []
+    ops, refused, status = [], [], []
     for key in sorted(set(base.doc) | set(theirs.doc), key=str):
         if key != "tasks" and base.doc.get(key) != theirs.doc.get(key):
             refused.append(f"the branch changed {key}: outside tasks:")
@@ -336,9 +333,6 @@ def classify(base: Index, ours: Index, theirs: Index):
             continue
         b = base.by_id[tid]
         if t == b:
-            o = ours.by_id.get(tid)
-            if o is not None and o.get("status") != t.get("status"):
-                target_side.append((tid, o.get("status"), t.get("status")))
             continue
         if tid not in ours.by_id:
             refused.append(f"the target removed {tid} and the branch edited it")
@@ -364,7 +358,7 @@ def classify(base: Index, ours: Index, theirs: Index):
             ops.append(("remove", tid))
         else:
             refused.append(f"the branch removed {tid} and the target edited it")
-    return ops, refused, status, target_side
+    return ops, refused, status
 
 
 def splice(ours: Index, theirs: Index, ops) -> str:
@@ -430,37 +424,12 @@ def normal(doc: dict) -> dict:
 
 
 def cmd_index(args: list[str]) -> None:
-    since = None
     if args:
-        if len(args) != 3 or args[0] != "--since":
-            say(2, 'STOP: usage: index [--since "<ref>" "<branch>"]')
-        ref, branch = args[1], args[2]
-        for op in (ref, branch):
-            if not op.strip() or PLACEHOLDER.search(op):
-                say(3, f"STOP: write the operand out, not {op!r}; nothing was written")
-        code, ref_sha = git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
-        if code != 0:
-            say(2, f"STOP: {ref} names no commit; nothing was written")
-        code, br_sha = git("rev-parse", "--verify", "--end-of-options",
-                           f"refs/heads/{branch}^{{commit}}")
-        if code != 0:
-            say(2, f"STOP: refs/heads/{branch} does not exist; nothing was written")
-        code, mb = git("merge-base", ref_sha.strip(), br_sha.strip())
-        if code != 0:
-            say(2, f"STOP: {ref} and {branch} have no merge base; nothing was written")
-        if mb.strip() == br_sha.strip():
-            # Step 4a item 1's `REPLAY 0`: the ref holds the whole branch, so there is nothing
-            # to read past it, and reading from it would drop the branch's edits (lens A).
-            say(2, f"STOP: {ref} already contains refs/heads/{branch}; it should not be merged "
-                   "(Step 4a item 1's REPLAY 0); nothing was written")
-        since = (ref, mb.strip())
+        say(2, "STOP: usage: index")
     preflight(INDEX)
     texts = {"stage 2 (the merge target)": stage_text(2, INDEX),
-             "stage 3 (the branch)": stage_text(3, INDEX)}
-    if since:
-        texts["the merge base with " + since[0]] = stage_text(since[1], INDEX)
-    else:
-        texts["stage 1 (the merge base)"] = stage_text(1, INDEX)
+             "stage 3 (the branch)": stage_text(3, INDEX),
+             "stage 1 (the merge base)": stage_text(1, INDEX)}
     missing = [k for k, v in texts.items() if v is None]
     if missing:
         say(1, f"REFUSED: {INDEX} is absent from {' and '.join(missing)}; nothing was written; "
@@ -468,13 +437,12 @@ def cmd_index(args: list[str]) -> None:
     try:
         ours = Index(texts["stage 2 (the merge target)"] or "", "stage 2 (the merge target)")
         theirs = Index(texts["stage 3 (the branch)"] or "", "stage 3 (the branch)")
-        blabel = next(k for k in texts if k.startswith(("stage 1", "the merge base")))
-        base = Index(texts[blabel] or "", blabel)
+        base = Index(texts["stage 1 (the merge base)"] or "", "stage 1 (the merge base)")
     except Unmappable as e:
         say(2, f"STOP: {e}; nothing was written")
     except Refused as e:
         say(1, f"REFUSED: {e}; nothing was written; abort and 4a-SKIP the branch")
-    ops, refused, status, target_side = classify(base, ours, theirs)
+    ops, refused, status = classify(base, ours, theirs)
     bodies = [p for p in unmerged() if p.startswith("tasks/") and p.endswith(".md") and p != NOTES]
     for p in bodies:
         refused.append(f"{p} is conflicted too: a body file both sides changed needs a person")
@@ -495,7 +463,21 @@ def cmd_index(args: list[str]) -> None:
         say(2, f"STOP: the spliced file failed its own check ({e}); nothing was written")
     if normal(got.doc) != normal(expected(ours, theirs, ops)):
         say(2, "STOP: the spliced file does not parse to the expected entries; nothing was written")
+    # Stored before the write, staged after it, both from `text`: the blob is what this run
+    # resolved, whatever another writer does to the disk copy in between (`Q-804`). `--path`
+    # applies the file's filters, as `git add` would; the mode is the merge target's.
+    p = subprocess.run(["git", "hash-object", "-w", "--path", INDEX, "--stdin"],
+                       input=text.encode("utf-8"), capture_output=True, env=GIT_ENV)
+    blob = p.stdout.decode("utf-8", "replace").strip()
+    if p.returncode != 0 or not blob:
+        say(2, f"STOP: git could not store the resolved {INDEX}; nothing was written")
+    _, ls = git("ls-files", "-s", "--", INDEX)
+    mode = next((ln.split()[0] for ln in ls.splitlines() if ln.split()[2:3] == ["2"]), "100644")
     write_atomic(Path(INDEX), text)
+    if subprocess.run(["git", "update-index", "--add", "--cacheinfo", f"{mode},{blob},{INDEX}"],
+                      capture_output=True, env=GIT_ENV).returncode != 0:
+        say(2, f"STOP: {INDEX} was written but git could not stage it, so nothing was staged; "
+               "do not `git add` it, which would take another writer's disk edit with it")
     words = {"append": "APPENDED: {} (the branch filed it)",
              "replace": "APPLIED: {} (the branch's edit)",
              "remove": "REMOVED: {} (the branch removed it)"}
@@ -504,11 +486,8 @@ def cmd_index(args: list[str]) -> None:
     for tid in base.ids:
         if tid in theirs.by_id and tid not in ours.by_id:
             print(f"KEPT OUT: {tid} (the target removed it)")
-    if since:
-        for tid, o, t in target_side:
-            print(f"TARGET SIDE: {tid} status {o} (the branch's {t} predates {since[0]})")
-    say(0, f"RESOLVED: {INDEX} written from stage 2 with {len(ops)} change(s); "
-           "stage it and run validate_tasks.py")
+    say(0, f"RESOLVED: {INDEX} written from stage 2 with {len(ops)} change(s) and staged; "
+           "run validate_tasks.py --staged")
 
 
 # --- tasks/notes.md ----------------------------------------------------------------------------

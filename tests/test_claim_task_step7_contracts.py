@@ -101,10 +101,9 @@ def _text() -> str:
     return SKILL.read_text(encoding="utf-8")
 
 
-def _flat(text: str) -> str:
-    """Whitespace-collapsed, so reflowing a paragraph keeps a pin green while changing its
-    words does not (`test_review_close_record_revision.py`'s primitive)."""
-    return re.sub(r"\s+", " ", text)
+# Whitespace-collapsed, so reflowing a paragraph keeps a pin green while changing its
+# words does not (the primitive `test_review_close_record_revision.py` used, now the shared `flat`).
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 SECTIONS: dict[str, tuple[str, str | None]] = {

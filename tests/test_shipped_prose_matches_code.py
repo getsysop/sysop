@@ -98,8 +98,7 @@ def test_the_runner_output_reader_skips_comments_and_docstrings() -> None:
     assert "is missing" not in emitted and "not available" not in emitted
 
 
-def _flat(text: str) -> str:
-    return " ".join(text.split())
+from _prose_guard_helpers import flat_stripped as _flat  # noqa: E402
 
 
 def test_adversarial_reviews_phase_326_clauses_hold() -> None:

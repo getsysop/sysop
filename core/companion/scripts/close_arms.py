@@ -28,19 +28,25 @@ cannot hold a tab or a newline (`git check-ref-format`), so they fit a field.
 
 Subcommands (each prints one line per fact):
 
-    begin <flags> <arm-id>...
+    begin <flags> scripts=<digest> <arm-id>...
         Before the flag sections and Step 1, from the main checkout's top level. `<flags>` is
         one argument: the invocation's flags, each with its value, space-separated, or empty.
-        The arm ids are every arm the skill's `SKILL.md` marks. Prints `CLOSE: <close-id>`,
+        `scripts=<digest>` is the stamp of the scripts the skill shipped with, and must be
+        `SCRIPTS_DIGEST`. The arm ids are every arm the skill's `SKILL.md` marks. Prints `CLOSE: <close-id>`,
         then `ARM: prepare-resume` when the flags hold `--prepare` or `--resume`,
         `ARM: request-review-land` when they hold `--request-review` or `--land`, and
         `ARM: 4d-pr` as well under `--land`, which runs Step 4d's `pr` commands without
         reaching Step 4d; each is recorded `required`. With none of those, `ARM: none`.
+        Then one `KEPT: <path>` line per script the main checkout's `.claude/sysop.lock`
+        lists under `kept_behind_upstream`: an update kept the consumer's edited copy while
+        upstream's copy differs from the one the edit was based on, so the copy may not take
+        what this skill passes it.
         Under `--land` it also records the `pr` policy it has just read, since a land runs no
         Step 4-pre and its Step 6 runs `arm`.
         Exit 2, creating nothing: a flag it does not know, a flag without its value or given
         twice, a combination the skill does not run (`FLAG_SETS`), `--request-review`,
-        `--land` or `--agent` under a merge policy other than `pr`, arms that are not the ones this script
+        `--land` or `--agent` under a merge policy other than `pr`, a missing or different
+        `scripts=` stamp or arms that are not the ones this script
         knows (the skill and `sysop/scripts/` are from different versions), or a merge policy
         `policy` would refuse. Each stops the close before any step that changes a worktree.
         Also removes receipts
@@ -57,12 +63,17 @@ Subcommands (each prints one line per fact):
         policy is recorded by `begin`.
         The read: fenced lines skipped (a fence closes on a bare marker of its character at
         least as long, indented at most three columns past its opener, and a backtick run with
-        a backtick after it opens none); the first word of the first non-blank line after the
-        heading, split on spaces and tabs, backticks and emphasis marks dropped, lower-cased;
-        `direct` when the file, the section or its word is absent. It refuses a word other
-        than `direct` or `pr`, and any other heading that starts with the words
-        (`## Merge policy: pr`, `### Merge Policy`, `## Merge policy — pr`, and an unrelated
-        `### Merge policy history`, which the message says to rename).
+        a backtick after it opens none; a leading byte-order mark dropped); the first non-blank
+        line after the heading, which must be one word (split on spaces and tabs, backticks and
+        emphasis marks dropped, lower-cased); `direct` when the file or the section is absent,
+        or the section is empty (that line is a level-1 or level-2 heading, or there is none).
+        It refuses a word other than `direct` or `pr`, a line of more than one word, a deeper
+        heading as that line, or one whose text is empty, `direct` or `pr` (`## pr`), and any other heading that starts with the words, whatever marks
+        or separators surround them, numbered, in a quote or list item, or behind a character
+        a Markdown reader does not show (`## Merge policy: pr`, `### Merge Policy`,
+        `## Merge policy — pr`, `## Merge-policy`, `## **Merge policy**`, a setext
+        `Merge policy` above a line of `-` or `=`, and an unrelated `### Merge policy history`,
+        which the message says to rename).
         A fence reader can pair fences wrongly, so the answer must also be unambiguous: every
         line shaped like those headings is read again with fences ignored, each giving the
         word under it the same way (fence-marker lines skipped; a heading other than exactly
@@ -98,7 +109,8 @@ Subcommands (each prints one line per fact):
         it. Records `refs/heads/<branch>`'s commit as the one this close reviews and prints
         `REVIEWED: <branch> <sha>`. The latest record for a branch is the one `tip` compares.
         A resume records the prepare's commits with `close_run.py reviewed` instead.
-        `--own-commit`: after Step 2a step 3a commits an ignored file to the branch. Records the
+        `--own-commit`: after Step 2a step 3a commits ignored files to the branch, or Step 2b's
+        `2b-fix` arm commits its fix. Records the
         new commit only when its only parent is the commit recorded last, so neither a commit
         someone else made beneath it nor a merge is taken in; otherwise prints `NOT RECORDED: <branch> …` and exits 1,
         recording nothing, and Step 4a's `tip` shows the commits.
@@ -121,14 +133,15 @@ Subcommands (each prints one line per fact):
         branch is empty, a placeholder or not a local branch, or git could not compare.
     exited <close-id> <arm-id> <code>
         Where an arm's trigger is a command's exit code, run after that command with the code
-        written out. Today nine steps' fifteen arms (`EXIT_ARMS`): Step 1b's tracked-file
+        written out. Today nine steps' sixteen arms (`EXIT_ARMS`): Step 1b's tracked-file
         check (`1b-dirty-primary`, on any non-zero exit of `git_check.py tracked-clean`); Step 2a's ignored-file
         check (`2a-ignored-refs`, on any non-zero exit, and the resume, with a literal `1`,
         when a Step 2a step 3a question is recorded); Step 2b's conventions
-        measure (`2b-no-conventions`, on a `TOTAL` of `0`), its map program check (`2b-map`,
-        on `convention_map.py check`'s exit 3, written out), its security gate (`2b-twin-spawn`, on
-        `SPAWN`) and its leak assertion (`2b-leak`, any of the five commands printing other
-        than its clean line), each run with a literal `1`; Step
+        measure (`2b-no-conventions`, on a `TOTAL` of `0`), its map copy check (`2b-map`,
+        on `convention_map.py check`'s exit 3, a declared program or the built-in cut, written out), its security gate (`2b-twin-spawn`, on
+        `SPAWN`), its leak assertion (`2b-leak`, any of the five commands printing other
+        than its clean line) and its blocked targets (`2b-fix`, when step 4 found a
+        `VERDICT: BLOCKED` or a void verdict), each run with a literal `1`; Step
         3b's collect (`3b-collect-exit`) and its `git worktree remove` (`3b-rollback`); Step
         3c's smoke detection (`3c-signals`, on `SMOKE_REQUIRED`, and the resume when a Step 3c
         question is recorded), run with a literal `1`; Step 4a's published arm
@@ -166,6 +179,7 @@ Exit 2 also covers a malformed close id, a missing receipt, and not being in a r
 """
 import datetime
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -175,11 +189,17 @@ import time
 from pathlib import Path
 
 # The arms this script knows. `begin` refuses a skill that marks any other set.
-ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map", "2b-no-conventions",
+ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-fix", "2b-leak", "2b-map", "2b-no-conventions",
                   "2b-twin-spawn", "3b-collect-exit", "3b-rollback", "3c-signals", "4-pre-pr",
                   "4a-append", "4a-fix", "4a-moved", "4a-post-failure", "4a-post-prescan",
                   "4a-published", "4b-batches", "4c-check-exit", "4c-unmerged", "4d-direct", "4d-pr", "6-direct",
                   "6-pr-cleanup", "6-pr-gate", "prepare-resume", "request-review-land"})
+# The digest of the scripts this file shipped with: every tracked file in Sysop's
+# `core/companion/scripts/`, this line's value left out. The skill's `begin` line carries the
+# same value as `scripts=<digest>`, so a skill and scripts from different Sysop commits meet
+# here and stop, instead of a later step passing an old script text it does not read.
+# `python3 tests/_scripts_stamp.py --write` refreshes both.
+SCRIPTS_DIGEST = "d7cd7d3135e55961"
 # Step 4-pre's two `pr` shapes: `policy` records it due when it reads `pr`.
 POLICY_ARM = "4-pre-pr"
 # (step, recorded policy) -> the arms that step runs, in the order `arm` prints them.
@@ -220,11 +240,14 @@ MOVED_ARM = "4a-moved"
 TIP_LOG_MAX = 20
 # The arms `exited` makes due: each one's trigger is a command's non-zero exit, or a value a
 # command printed that the core compares with a literal and passes on as `1`.
-EXIT_ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-leak", "2b-map",
+EXIT_ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-fix", "2b-leak", "2b-map",
                        "2b-no-conventions", "2b-twin-spawn", "3b-collect-exit", "3b-rollback", "3c-signals",
                        "4a-post-failure", "4a-post-prescan", "4a-published", "4b-batches",
                        "4c-check-exit", "4c-unmerged"})
 ID = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{4}")
+# How many ids `begin` draws before it refuses: each draw that meets an existing receipt is a
+# 1-in-65,536 collision, so running out means something else is filling the directory.
+ID_DRAWS = 16
 LOADED_LINE = re.compile(r"close_arms\.py loaded ")
 # `resolve_skill_models.py` rewrites the pin on a line carrying this marker (`_model_roles.py`
 # `_PIN_MARKER_RE`), so the digest cannot include it or a consumer's role override would make
@@ -281,9 +304,10 @@ def receipt(close_id: str, must_exist: bool = True, root: "Path | None" = None) 
 
 
 def append(p: Path, *fields: str) -> None:
-    # Only begin creates a receipt. A reviewer may finish after its close was pruned.
+    # Only begin creates a receipt, and only a new one: FileExistsError means another close
+    # drew the same id, and `begin` draws again. A reviewer may finish after its close was pruned.
     def opener(path, flags):
-        return os.open(path, flags if fields[0] == "begin" else flags & ~os.O_CREAT, 0o666)
+        return os.open(path, flags | os.O_EXCL if fields[0] == "begin" else flags & ~os.O_CREAT, 0o666)
 
     try:
         with open(p, "a", encoding="utf-8", opener=opener) as f:
@@ -325,8 +349,62 @@ def records(p: Path) -> list:
 # Any heading that starts with the words. Narrowing it to the forms that name the setting was
 # tried in Phase 388 and its third round found `## Merge policy — pr` read as no section, so
 # `direct`: a refusal is loud and a wrong `direct` pushes `main`. An unrelated heading such as
-# `### Merge policy history` is refused too, and the message says to rename it.
-HEADING = re.compile(r"[ \t]{0,3}#{1,6}[ \t]*merge[ \t]+policy\b", re.I)
+# `### Merge policy history` is refused too, and the message says to rename it. Marks or
+# other separators around the words (`## Merge-policy`, a non-breaking space,
+# `## **Merge policy**`), numbered (`## 6.1 Merge policy`), inside a quote or a list item, or
+# behind a character a Markdown reader does not show (a byte-order mark past the file's first, a
+# zero-width, non-breaking or other Unicode space) are the heading written another way, and are
+# refused the same way, at any indent (four spaces make it code; refusing that is loud).
+# Letters that only look Latin (a Cyrillic `М`) are not recognised.
+#: Format characters `shaped` removes before it matches, so one inside a word hides nothing.
+INVISIBLE = re.compile("[\u00ad\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
+#: Any Unicode space, then container markers (a quote's `>`, a list item's `-`, `*`, `+`, `1.`
+#: or `1)`) each followed by spaces. Each repeat must take a marker, which no `\s` matches, so
+#: the match is linear: a pattern of adjacent optional runs over overlapping classes took
+#: seconds on a line of 1,000 non-breaking spaces.
+PREFIX = re.compile(r"\s*(?:(?:>|[-*+](?=\s)|\d{1,9}[.)](?=\s))\s*)*")
+#: A section number or letter before the words: `6.`, `6.1`, `A)`.
+NUMBER = r"(?:(?:\d+(?:\.\d+)*|[A-Za-z]{1,3})(?:[.)][\W_]*|[\W_]+))?"
+#: Matched from where `PREFIX` ends.
+HEADING_AT = re.compile(r"#{1,6}[\W_]*" + NUMBER + r"merge[\W_]*policy\b", re.I)
+#: A setext heading (`Merge policy` above a line of `-` or `=`) is shaped too: `shaped`.
+SETEXT_TEXT = re.compile(r"[\W_]*" + NUMBER + r"merge[\W_]*policy\b", re.I)
+SETEXT_RULE = re.compile(r"[ \t]{0,3}(?:=+|-+)[ \t]*")
+#: An ATX heading; at level 1 or 2 it ends `## Merge policy`, deeper it sits inside it. Indented
+#: by spaces only: a tab is four columns, so a tab-indented `#` line is code, not a heading.
+ATX = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
+
+
+def shaped(lines: list, i: int) -> bool:
+    """True when line `i` is merge-policy-shaped: an ATX heading that starts with the words,
+    or the text line of a setext heading that does."""
+    line = INVISIBLE.sub("", lines[i])
+    at = PREFIX.match(line).end()
+    if HEADING_AT.match(line, at):
+        return True
+    return (i + 1 < len(lines) and bool(SETEXT_TEXT.match(line, at))
+            and bool(SETEXT_RULE.fullmatch(lines[i + 1])))
+
+
+def value_of(line: str) -> tuple:
+    """The first non-blank line under `## Merge policy`, read as `(kind, value)`: `("word",
+    w)` when the line is one word (`w` with backticks and emphasis marks dropped, lower-cased),
+    `("empty", "")` for a level-1 or level-2 heading, which ends the section, `("sub", line)`
+    for a deeper one or one whose text is empty, `direct` or `pr`, and `("line", line)` for
+    more than one word. Only a `word` of `direct`
+    or `pr` is a setting; `empty` is the documented default `direct`; the rest refuse."""
+    m = ATX.match(line)
+    if m:
+        # A level-1 or level-2 heading ends the section, unless its own text is empty or is
+        # one of the two words: `## pr` under the heading means `pr`, not an empty section.
+        text = re.sub(r"[`*_]", "", line[m.end():].strip().rstrip("#").strip()).lower()
+        if len(m.group(1)) <= 2 and text not in ("", "direct", "pr"):
+            return "empty", ""
+        return "sub", line.strip()
+    words = [w for w in re.split(r"[ \t]+", line) if w]
+    if len(words) > 1:
+        return "line", line.strip()
+    return "word", re.sub(r"[`*_]", "", words[0]).lower()
 
 
 def fence_mark(line: str):
@@ -370,11 +448,11 @@ def fenced_read(lines: list) -> tuple:
     that never closes hides a merge-policy-shaped line or the section's word, so this read
     cannot decide; `policy` is then "direct" and means nothing."""
     fence, at, hidden, found = None, 0, False, False
-    for ln in lines:
+    for i, ln in enumerate(lines):
         if fence:
             if fence_closes(ln, fence, at):
                 fence = None
-            elif HEADING.match(ln):
+            elif shaped(lines, i):
                 hidden = True
             continue
         if fence_mark(ln):
@@ -382,17 +460,25 @@ def fenced_read(lines: list) -> tuple:
             continue
         words = [w for w in re.split(r"[ \t]+", ln) if w]
         if found and words:
-            word = re.sub(r"[`*_]", "", words[0]).lower()
-            if word in ("direct", "pr"):
-                return word, "declared in CLAUDE.md ## Merge policy", False
-            if words[0].startswith("#"):
+            kind, value = value_of(ln)
+            if kind == "word" and value in ("direct", "pr"):
+                return value, "declared in CLAUDE.md ## Merge policy", False
+            if kind == "empty":
                 return "direct", "## Merge policy in CLAUDE.md is empty; default direct", False
+            if kind == "sub":
+                return "", (f"## Merge policy in CLAUDE.md is followed by the heading {value!r}: "
+                            "write `direct` or `pr` on the first line under `## Merge policy` "
+                            "itself, with no heading between"), False
+            if kind == "line":
+                return "", (f"## Merge policy in CLAUDE.md holds {value!r}: write only `direct` "
+                            "or `pr` on the first line under the heading, and put any note on "
+                            "a later line"), False
             return "", f"## Merge policy in CLAUDE.md holds {words[0]!r}, not direct or pr", False
         if found:
             continue
         if re.fullmatch(r"## Merge policy[ \t]*", ln):
             found = True
-        elif HEADING.match(ln):
+        elif shaped(lines, i):
             return "", (f"CLAUDE.md has the heading {ln.strip()!r}. If it is the merge policy, "
                         "write the heading as exactly `## Merge policy` with `direct` or `pr` "
                         "below it; if it is about something else, rename it so it does not start "
@@ -406,13 +492,14 @@ def fenced_read(lines: list) -> tuple:
 
 def shaped_words(lines: list) -> list:
     """`(line number, word)` for every merge-policy-shaped line, fences not read: the word is
-    the first word of the next line that is neither blank nor a fence marker, the section
-    rule's way, and `direct` when that line is a heading or there is none. A shaped line that
-    is not exactly `## Merge policy` has no word, as the section rule refuses it: it gets
-    `the heading '<line>'`, which is never one of the two."""
+    the next line that is neither blank nor a fence marker, read by `value_of` as the section
+    rule reads it, and `direct` when that line ends the section or there is none. A line the
+    section rule refuses (a sub-heading, more than one word) gets `the heading '<line>'` or
+    `the line '<line>'`, and so does a shaped line that is not exactly `## Merge policy`:
+    neither is ever one of the two."""
     out = []
     for i, ln in enumerate(lines):
-        if not HEADING.match(ln):
+        if not shaped(lines, i):
             continue
         if not re.fullmatch(r"## Merge policy[ \t]*", ln):
             out.append((i + 1, f"the heading {ln.strip()!r}"))
@@ -421,8 +508,11 @@ def shaped_words(lines: list) -> list:
         for nxt in lines[i + 1:]:
             words = [w for w in re.split(r"[ \t]+", nxt) if w]
             if words and not fence_mark(nxt):
-                if not words[0].startswith("#"):
-                    word = re.sub(r"[`*_]", "", words[0]).lower()
+                kind, value = value_of(nxt)
+                if kind == "word":
+                    word = value
+                elif kind != "empty":
+                    word = f"the {'heading' if kind == 'sub' else 'line'} {value!r}"
                 break
         out.append((i + 1, word))
     return out
@@ -437,6 +527,9 @@ def read_policy(root: Path) -> tuple:
         text = f.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         return "direct", "no readable CLAUDE.md"
+    # A byte-order mark is not part of the first line: unstripped, a first-line
+    # `## Merge policy` is no heading.
+    text = text[1:] if text.startswith("\ufeff") else text
     lines = re.split(r"\r\n|\r|\n", text)   # CommonMark's line endings
     policy, why, undecided = fenced_read(lines)
     if not policy and not undecided:
@@ -453,7 +546,7 @@ def read_policy(root: Path) -> tuple:
             return word, "declared in CLAUDE.md ## Merge policy"
         if word == policy:
             return policy, why
-    where = ", ".join(f"line {n}: {w if w.startswith('the heading ') else repr(w)}"
+    where = ", ".join(f"line {n}: {w if w.startswith(('the heading ', 'the line ')) else repr(w)}"
                       for n, w in shaped)
     if undecided:
         how = ", and a code fence that never closes hides one of them"
@@ -576,15 +669,39 @@ def receipt_harness(recs: list) -> str:
     return "claude"
 
 
+def require_receipt_harness(p: Path, harness: str) -> None:
+    """Refuse unless the close whose receipt is *p* was begun under *harness* (``codex`` or ``agy``)."""
+    try:
+        recorded = receipt_harness(records(p))
+    except Vanished as e:
+        raise Refuse(f"receipt {p.name} was removed") from e
+    if recorded != harness:
+        held = HARNESS_LABELS.get(recorded, "Claude Code")
+        raise Refuse(f"close {p.stem} was begun under {held}, not {HARNESS_LABELS[harness]}: "
+                     f"run its reviews under {held}, or begin a new close with "
+                     f"{HARNESS_ENV_VARS[harness]}=1 set")
+
+
 def cmd_begin(args: list) -> int:
     if not args:
         raise Refuse("usage: begin <flags> <arm-id>...")
-    if args[0] in ARMS:
+    if args[0] in ARMS or args[0].startswith("scripts="):
         raise Refuse("begin takes the flags first, as one argument (\"\" for none), then the "
                      "arm ids. If the skill's `begin` line has `\"<flags>\"`, write it out; if it "
                      "has none, the skill and sysop/scripts/ are from different versions: run "
                      "sysop/scripts/sysop-update.sh (with --yes in a non-interactive shell), then the close")
-    flags, arms = parse_flags(args[0]), args[1:]
+    stamp = args[1] if len(args) > 1 and args[1].startswith("scripts=") else ""
+    if stamp != f"scripts={SCRIPTS_DIGEST}":
+        held = f"`{stamp}`" if stamp else "no `scripts=` stamp"
+        raise Refuse(f"the skill's begin line carries {held} and sysop/scripts/ holds "
+                     f"`scripts={SCRIPTS_DIGEST}`: the skill and sysop/scripts/ are from different "
+                     "versions. Run sysop/scripts/sysop-update.sh (with --yes in a non-interactive "
+                     "shell); if the stamps still differ, update the Sysop plugin, or run the "
+                     "/review-close the installer copied into .claude/skills/. Then the close. A copy of "
+                     "this skill you made yourself takes the installed skill's begin line. A "
+                     "close_arms.py the update kept for your edits keeps its old stamp: take "
+                     "upstream's with --accept-upstream sysop/scripts/close_arms.py")
+    flags, arms = parse_flags(args[0]), args[2:]
     harness, source = active_harness()
     if harness != "claude" and set(flags) - {"--dry-run", "--prepare", "--resume"}:
         label = HARNESS_LABELS[harness]
@@ -600,11 +717,14 @@ def cmd_begin(args: list) -> int:
         raise Refuse(f"--request-review, --land and --agent need `## Merge policy` `pr` in CLAUDE.md, "
                      f"and it reads {policy} ({why})")
     due = list(dict.fromkeys(arm for flag, arm in FLAG_ARMS if flag in flags))
-    close_id = f"{utc()}-{secrets.token_hex(2)}"
-    p = receipt(close_id, must_exist=False)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    root = main_root()
+    d = receipts(root)
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise Refuse(f"cannot create the receipts directory {d} ({type(e).__name__}: {e})") from e
     now = time.time()
-    for old in sorted(p.parent.glob("*.tsv")):
+    for old in sorted(d.glob("*.tsv")):
         try:
             if (now - old.stat().st_mtime) / 86400 < PRUNE_DAYS:
                 continue
@@ -614,7 +734,21 @@ def cmd_begin(args: list) -> int:
             old.unlink()
         except (OSError, Refuse, Vanished):
             continue
-    append(p, "begin", utc())
+    # Two closes in one second can draw the same four hex digits; sharing a receipt would
+    # hand the second close the first's `required`, `policy` and harness records.
+    for _ in range(ID_DRAWS):
+        close_id = f"{utc()}-{secrets.token_hex(2)}"
+        p = receipt(close_id, must_exist=False, root=root)
+        try:
+            append(p, "begin", utc())
+            break
+        except FileExistsError:
+            continue
+        except OSError as e:
+            raise Refuse(f"cannot create the receipt {p} ({type(e).__name__}: {e})") from e
+    else:
+        raise Refuse(f"{ID_DRAWS} close ids in a row were already taken in {d}: "
+                     "read what is writing receipts there before starting a close")
     if harness != "claude":
         mode = "prepare" if "--prepare" in flags else "dry-run" if "--dry-run" in flags else "merge"
         append(p, harness, mode, utc())
@@ -626,7 +760,37 @@ def cmd_begin(args: list) -> int:
     print(f"CLOSE: {close_id}")
     for arm in due or ["none"]:
         print(f"ARM: {arm}")
+    for line in kept_scripts(root):
+        print(f"KEPT: {line}")
     return 0
+
+
+def kept_scripts(root: Path) -> list:
+    """The scripts `.claude/sysop.lock` records as kept with the consumer's edits while
+    upstream's copy differs from the one the edits were based on. A warning, never a refusal: a consumer may keep a patch on purpose.
+    No lock, or no such key, is none; a lock that cannot be read says so rather than none."""
+    lock = root / ".claude" / "sysop.lock"
+    try:
+        data = json.loads(lock.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError, RecursionError) as e:
+        return [f"{lock} could not be read ({type(e).__name__}), so the scripts an update kept "
+                "with your edits are unknown"]
+    if not isinstance(data, dict):
+        return [f"{lock} is not a JSON object, so the scripts an update kept with your edits "
+                "are unknown"]
+    kept = data.get("kept_behind_upstream")
+    if kept is None:
+        return []
+    if not isinstance(kept, list) or not all(
+            isinstance(k, str) and k.startswith("sysop/scripts/") and k.isprintable() for k in kept):
+        return [f"{lock}'s kept_behind_upstream is not a list of paths, so the scripts an "
+                "update kept with your edits are unknown"]
+    return [f"{k} (an update kept your edited copy while upstream's copy differs from the one "
+            "your edit was based on, so it may not do "
+            f"what this release's skills expect; sysop/scripts/sysop-update.sh --accept-upstream {k} "
+            "takes upstream's, then re-apply your edit)" for k in kept]
 
 
 def close_harness_hint(recs):

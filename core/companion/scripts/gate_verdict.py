@@ -11,13 +11,15 @@ The key is a sha256 over, in order:
     gate       convention | security
     tip        the target's commit: the branch tip, or `HEAD` for `unpushed-main`
     base       for a branch, its newest common ancestor with either `<default branch>` or
-               `origin/<default branch>` (`branch_base`); for `unpushed-main`, the merge-base
+               `origin/<default branch>`, or, when a usable recorded PR head holds part of it,
+               where that head and the branch meet (`branch_base`); for `unpushed-main`, the merge-base
                with `origin/<default branch>`: the two ends of the diff basis
     sources    sha256 of what the agent can be handed: for `convention`, the whole of
                `CLAUDE.md`, the section names (given, or else derived by `convention_size.py`'s
                `derive`, the set Step 2b hands the agent), and the convention map and its overlay
-               (Step 2b's `TOTAL` 0 arm hands the map), and the convention-map program
-               `## Convention sections` declares, when it does; for `security`, the security map and
+               (Step 2b hands a cut of them), and the convention-map program
+               `## Convention sections` declares, when it does, or else, when a convention map
+               exists, `convention_map.py` and the two scripts below, which cut it; for `security`, the security map and
                its overlay, and `security_map_filter.py` and `security_partition.py` beside
                this script, which cut the target's copy of them (`Q-666`). An absent file is hashed as absent. Whole files, not sections:
                a section cut by heading ends early at a fenced `## ` line, misses a heading
@@ -83,6 +85,8 @@ SOURCES = {
 # The security agent is handed the target's copy of the maps, which the filter cuts with the
 # heading pattern it imports.
 FILTER = tuple(Path(__file__).resolve().with_name(n) for n in ("security_map_filter.py", "security_partition.py"))
+# With no program declared, `convention_map.py` cuts the convention maps itself, with `FILTER`'s cut.
+BUILTIN_CUT = (Path(__file__).resolve().with_name("convention_map.py"),) + FILTER
 FIELDS = ("gate", "tip", "base", "sources", "template", "model", "effort")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -146,23 +150,77 @@ def ends(target: str, default: str) -> tuple:
     return tip, branch_base(tip, default)
 
 
+HEADS = "refs/sysop/merged-pr-heads/"
+
+
+def recorded_head(run, ref: str, excludes: list) -> tuple:
+    """`pr_head_check.py`'s rule, shared with `branch_base` so Step 2 and Step 4a pick a head
+    the same way: of the recorded PR heads, the one holding the most of the branch's own
+    commits (`ref` less every ref in `excludes`), the first on a tie. `run(*args)` runs one git
+    command and returns its output split on whitespace. Returns `(head, skip, replay, extra)`:
+    `head` is `""` when none holds any; `skip` the own commits it holds; `replay` what
+    `--onto <head>` would replay; `extra` the replayed commits that are not the branch's own,
+    which make the head not usable."""
+    heads = run("for-each-ref", "--format=%(refname)", HEADS)
+    not_ = ["^" + e for e in excludes]
+    own = run("rev-list", ref, *not_)
+    # One walk first: a branch none of whose own commits any head holds (the usual case) skips
+    # the walk per head, which costs a second a close on a consumer with sixty heads.
+    if not heads or set(own) <= set(run("rev-list", ref, *not_, "--not", f"--glob={HEADS}*")):
+        return "", [], [], set()
+    best, skip = "", []
+    for head in heads:
+        rest = set(run("rev-list", ref, *not_, "^" + head))
+        stale = [c for c in own if c not in rest]
+        if len(stale) > len(skip):
+            best, skip = head, stale
+    if not best:
+        return "", [], [], set()
+    replay = run("rev-list", ref, "^" + best)
+    return best, skip, replay, set(replay) - set(own)
+
+
+def _words(*args: str) -> list:
+    p = subprocess.run(["git", *args], capture_output=True, env=GIT_ENV)
+    if p.returncode != 0:
+        err = os.fsdecode(p.stderr).strip().splitlines()
+        raise Refuse(f"`git {' '.join(args)}` failed: {err[-1] if err else 'exit ' + str(p.returncode)}")
+    return os.fsdecode(p.stdout).split()
+
+
 def branch_base(tip: str, default: str) -> str:
     """A feature branch's diff base: its newest common ancestor with either the local
     `<default>` or `origin/<default>`. Local `<default>` alone is wrong when it is behind
     `origin`: upstream work the branch was cut over then reads as the branch's own. `origin`
     alone is wrong for a branch cut from a local-only commit, which the unpushed-main group
-    already reviews. With no `origin/<default>` the local branch is the only side."""
+    already reviews. With no `origin/<default>` the local branch is the only side.
+
+    A branch a recorded PR head holds part of starts where that head and the branch last
+    met, the range Step 4a then merges: from the fork point, the commits the
+    head's squash landed read as the branch's own. Only for a usable head with commits past
+    it; a landed branch (none past it) keeps the fork point."""
     local = git("rev-parse", "--verify", f"refs/heads/{default}^{{commit}}")
     remote = f"refs/remotes/origin/{default}"
     has_remote = subprocess.run(["git", "show-ref", "--verify", "--quiet", remote],
                                 capture_output=True, env=GIT_ENV).returncode == 0
+    sides = [local]
     if has_remote:
         origin = git("rev-parse", "--verify", f"{remote}^{{commit}}")
+        sides.append(origin)
         bases = git("merge-base", "--all", tip, local, origin).split()
         # More than one (a branch holding a local-only commit that merged `origin` in): take
         # origin's, so only local-only commits, which the unpushed-main group reviews, can show.
-        return bases[0] if len(bases) == 1 else git("merge-base", tip, origin)
-    return git("merge-base", tip, local)
+        base = bases[0] if len(bases) == 1 else git("merge-base", tip, origin)
+    else:
+        base = git("merge-base", tip, local)
+    head, _, replay, extra = recorded_head(_words, tip, sides)
+    if not head or extra or not replay:
+        return base
+    met = _words("merge-base", "--all", head, tip)
+    # Past the fork point by construction: every commit of the tip the head lacks is the
+    # branch's own, so the head holds the fork point. Two meeting points (a criss-cross) keep
+    # the wider range.
+    return met[0] if len(met) == 1 else base
 
 
 def top_level() -> Path:
@@ -215,8 +273,10 @@ def sources(gate: str, sections: list) -> str:
 
 def map_program() -> str:
     """The bytes of the convention-map program `## Convention sections` declares, when it does:
-    a changed program cuts a different copy, so a verdict on the old one is not reused. Empty when
-    nothing is declared, so a key without a program is the key it was before."""
+    a changed program cuts a different copy, so a verdict on the old one is not reused. With none
+    declared, the bytes of the built-in cut's code, `convention_map.py` and `FILTER`, when a
+    convention map exists for it to cut (`convention_map.py check`'s `MAP: built-in`). Empty when
+    the project has neither, so that key is the key it was before."""
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         with contextlib.redirect_stdout(io.StringIO()):
@@ -230,7 +290,10 @@ def map_program() -> str:
     except Unreadable as e:
         raise Refuse(str(e)) from e
     if not value:
-        return ""
+        if not any((top_level() / rel).is_file() for rel in SOURCES["convention"][1:]):
+            return ""
+        cut = ",".join("absent" if d is None else sha256(d) for d in map(read_bytes, BUILTIN_CUT))
+        return f":map:built-in:{cut}"
     program = top_level() / value.split()[0]
     data = read_bytes(program)
     return f":map:{'absent' if data is None else sha256(data)}"

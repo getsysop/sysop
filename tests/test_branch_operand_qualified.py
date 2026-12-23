@@ -124,14 +124,17 @@ def test_the_recorded_head_check_reads_the_branch(repo):
     (repo / "work.py").write_text("work.py\n", encoding="utf-8")
     _g(repo, "add", "work.py")
     _g(repo, "commit", "-qm", "squash of PR 12")
-    r = subprocess.run([sys.executable, str(SCRIPTS / "pr_head_check.py"), "dup", "main"],
+    base = _g(repo, "merge-base", "refs/heads/dup", "refs/heads/main")
+    r = subprocess.run([sys.executable, str(SCRIPTS / "pr_head_check.py"), "dup", "main", "main", base],
                        cwd=repo, capture_output=True, text=True, env=_ENV)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "RECORDED HEAD: refs/sysop/merged-pr-heads/12" in r.stdout, r.stdout
 
 
 def test_the_recorded_head_check_refuses_a_name_with_no_local_branch(repo):
-    r = subprocess.run([sys.executable, str(SCRIPTS / "pr_head_check.py"), "onlytag", "main"],
+    # A real commit as Step 2's base (Phase 539), so the stop is the branch's.
+    main = _g(repo, "rev-parse", "refs/heads/main")
+    r = subprocess.run([sys.executable, str(SCRIPTS / "pr_head_check.py"), "onlytag", "main", "main", main],
                        cwd=repo, capture_output=True, text=True, env=_ENV)
     assert r.returncode == 3 and "STOP" in r.stdout, r.stdout
 
@@ -263,18 +266,25 @@ CENSUS_FILES = (sorted(p for p in (_CORE / "skills").rglob("*.md") if p.name != 
 # `--no-pager`, a long option with a quoted value), then a command that takes a revision.
 _GLOBAL = (r"""(?:\s+(?:-C\s+(?:<[^<>]*>|"[^"]*"|'[^']*'|\S+)|-c\s+\S+|-[pP](?![\w-])"""
            r"""|--[\w-]+(?:=\S+|\s+(?:"[^"]*"|'[^']*'))?))*""")
+# `git`, or the read-only wrapper `git_ro.py <checkout>`, which runs the git command after it
+# (Phase 523's round: Step 4-pre's condition-3 count ran through it, unseen).
+_TOKEN = r"""(?:<[^<>]*>|"[^"]*"|'[^']*'|[^\s`&|;]+)"""
+_GIT = r"(?:\bgit|\bgit_ro\.py\s+" + _TOKEN + r")"
 _REVISION = re.compile(
-    r"\bgit" + _GLOBAL + r"\s+(rev-list|rev-parse|log|diff|show|cherry|merge-base|merge"
-    r"|for-each-ref|push|fetch|cat-file|ls-tree|reset|range-diff|format-patch|cherry-pick|revert"
+    _GIT + _GLOBAL + r"\s+(rev-list|rev-parse|log|diff|show|cherry|merge-base|merge"
+    r"|for-each-ref|push|fetch|pull|cat-file|ls-tree|reset|range-diff|format-patch|cherry-pick|revert"
     r"|restore)\b")
 # A branch placeholder in any spelling (`<branch>`, `<target branch>`, `<BRANCH_NAME>`,
 # `<feature_branch>`, …) or a branch variable (`$branch`, `${BRANCH}`, `$APPROVED_BRANCH`), not
-# already behind `refs/heads/`, `origin/` or another path segment. `<…default branch>` and
-# `$DEFAULT_BRANCH` are the default branch, outside `Q-686`'s population (`Q-703`); a `…tip`
-# is a commit.
+# already behind `refs/heads/`, `origin/` or another path segment. The default branch is one
+# (`<default branch>`, `<resolved default branch>`, `$DEFAULT_BRANCH`): a tag named like it is
+# read first, so its operands are qualified too (`Q-703`, Phase 523). So are `<merge target>`
+# (the default branch under `direct`), `<target>` and `<default>`, which name a branch without
+# the word (Phase 523's round: Step 4a rebased onto a same-named tag ahead of `main` and
+# fast-forwarded its commit onto `main`). A `…tip` is a commit.
 _BARE = re.compile(
-    r"(?<![\w/])(<(?![^<>]*branch_tip)(?![^<>]*default branch)[^<>]*[bB][rR][aA][nN][cC][hH][^<>]*>"
-    r"|\$\{?(?![A-Za-z_]*(?:TIP|tip|DEFAULT|default))[A-Za-z_]*(?:branch|BRANCH)[A-Za-z_]*\}?(?!\w))")
+    r"(?<![\w/])(<(?![^<>]*branch_tip)[^<>]*[bB][rR][aA][nN][cC][hH][^<>]*>|<(?:merge )?target>|<default>"
+    r"|\$\{?(?![A-Za-z_]*(?:TIP|tip))[A-Za-z_]*(?:branch|BRANCH)[A-Za-z_]*\}?(?!\w))")
 # Exact spans that QUOTE a command as history or as an illustration, each with its reason; removed
 # before matching, so a bare operand elsewhere on the same line is still read.
 _EXEMPT_SPANS = {
@@ -316,11 +326,45 @@ def _span(line: str, i: int) -> str:
     return line[i:j]
 
 
+# `checkout -b <new> <start-point>` and `switch -c …`: the start-point is a revision too (Phase 523,
+# Step 4-pre's integration branch). `<new>` is a name, read by the stay-bare check below.
+# The round added `branch <new> <start>` and `worktree add -b <new> <path> <start>`, and the
+# tree-ish of `checkout <tree-ish> -- <path>`, which git also resolves tag-first.
+_START_OPERAND = re.compile(
+    _GIT + _GLOBAL + r"\s+(?:checkout(?:\s+-[-\w=]+)*?\s+-[bB]|switch(?:\s+-[-\w=]+)*?\s+(?:-[cC]|--(?:force-)?create)"
+    r"|branch(?:\s+-[fF])?|worktree\s+add\s+-[bB]\s+"
+    + _TOKEN + r")\s+(?!-)" + _TOKEN + r"\s+(" + _TOKEN + r")")
+_TREE_ISH = re.compile(_GIT + _GLOBAL + r"\s+checkout\s+(?!-)(" + _TOKEN + r")\s+--(?=\s)")
+# `rebase [--onto <newbase>] <upstream> [<branch>]`: the first two are revisions, `<branch>` a
+# name (Phase 523's round: the stay-bare check had read every `refs/heads/` after `rebase` as one).
+_REBASE = re.compile(_GIT + _GLOBAL + r"\s+rebase\b")
+
+
+def _rebase_operands(line: str) -> tuple[list[str], list[str]]:
+    revisions, names = [], []
+    for m in _REBASE.finditer(line):
+        cmd = re.split(r"\s(?:&&|\|\|)\s", _span(line, m.end()))[0]
+        toks, positional, i = re.findall(_TOKEN, cmd), [], 0
+        while i < len(toks):
+            if toks[i] == "--onto" and i + 1 < len(toks):
+                revisions.append(toks[i + 1])
+                i += 2
+                continue
+            if not toks[i].startswith("-"):
+                positional.append(toks[i])
+            i += 1
+        revisions += positional[:1]
+        names += positional[1:2]
+    return revisions, names
+
+
 def _bare_operands(line: str) -> list[str]:
     line = line.replace("\\\n", " ")
-    hits = []
+    revisions = [m.group(1) for r in (_START_OPERAND, _TREE_ISH) for m in r.finditer(line)]
+    revisions += _rebase_operands(line)[0]
+    hits = [b.group(1) for tok in revisions for b in _BARE.finditer(tok)]
     for m in _REVISION.finditer(line):
-        cmd = _span(line, m.start())
+        cmd = _span(line, m.start(1))       # the operands: `-C <dir>` names a directory
         if m.group(1) in ("merge", "cherry-pick", "revert"):
             cmd = re.sub(r'-m\s+"[^"]*"', "", cmd)   # a commit message (`log -m` takes none)
         hits += [b.group(1) for b in _BARE.finditer(cmd)]
@@ -387,6 +431,37 @@ def test_every_exempt_span_is_live_and_exempts_one_operand():
     "git format-patch <default branch>..<branch>",
     "git restore --source=<branch> -- x",
     'git diff \\\n  <default branch>...<branch> --stat',
+    # The default branch alone (`Q-703`, Phase 523): each spelling and position it ran in.
+    "git fetch origin <default branch>",
+    'git fetch origin "<default branch>"',
+    'git push origin "<SHA>:<default branch>"',
+    "git push origin <default branch>",
+    'git rev-parse "<default branch>"',
+    "git diff --name-only <resolved default branch>...HEAD",
+    'git log "$DEFAULT_BRANCH"..refs/heads/x',
+    "git diff ${DEFAULT_BRANCH}...HEAD",
+    "git diff <default branch>...refs/heads/<branch>",
+    'git diff --name-only "$(git merge-base <default branch> HEAD)"',
+    'git rev-list "<PUSHED FROM>..<default branch>" ^"origin/<default branch>"',
+    "git merge <default branch>",
+    'git checkout -b "merge/review-close-<close-id>" <default branch>',
+    'git switch -c x "$DEFAULT_BRANCH"',
+    # The round's additions: the rebase's upstream and newbase, a wrapper, `pull`, the other
+    # start-points and a tree-ish, and placeholders that name a branch without the word.
+    'git checkout <branch> && git rebase "<merge target>"',
+    'git rebase --onto "<merge target>" "<ref>" <branch>',
+    'git rebase <default branch>',
+    'python3 sysop/scripts/git_ro.py . rev-list --count origin/<default branch>..<default branch> --not "refs/heads/x"',
+    'git pull --ff-only origin <default branch>',
+    'git branch x <default branch>',
+    'git worktree add -b x p <default branch>',
+    'git checkout <default branch> -- f',
+    'git merge-base --is-ancestor refs/heads/<batch branch> <merge target>',
+    'git log refs/heads/<branch> --not <default> origin/<default>',
+    'git checkout -q -b x <default branch>',
+    'git checkout --no-track -b x <default branch>',
+    'git switch --create x <default branch>',
+    "git checkout -B x <branch>",
 ])
 def test_the_census_sees_a_bare_operand(line):
     """The vacuity control: each shape this phase fixed or a round evaded with, written bare."""
@@ -396,10 +471,15 @@ def test_the_census_sees_a_bare_operand(line):
 @pytest.mark.parametrize("line", [
     'git merge --no-ff -m "merge <branch> (x)" refs/heads/<branch>',
     'PIN=$(git rev-parse --verify "refs/heads/<target branch>^{commit}") || { echo "STOP: <target branch>"; }',
-    "git diff <default branch>...refs/heads/<branch>",
+    "git diff refs/heads/<default branch>...refs/heads/<branch>",
     "git rev-list --count <branch_tip>..refs/heads/<branch>",
-    'git log "$DEFAULT_BRANCH"..refs/heads/x',
-    "git checkout <branch> && git rebase <merge target>",
+    'git log "refs/heads/$DEFAULT_BRANCH"..refs/heads/x',
+    'git fetch origin "refs/heads/<default branch>"',
+    'git push origin "<SHA>:refs/heads/<default branch>"',
+    "git rev-list --count origin/<default branch>..refs/heads/<default branch>",
+    "git diff --name-only refs/heads/<resolved default branch>...HEAD",
+    'git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>',
+    'git checkout <branch> && git rebase "refs/heads/<merge target>"',
     'git fetch origin "+refs/heads/<branch>:refs/remotes/origin/<branch>"',
 ])
 def test_the_census_passes_a_qualified_operand(line):
@@ -415,7 +495,9 @@ SHORT_HEAD_KNOWN = {
     # Phase 421 (`Q-710`): Rule A's templates and the claim-task, document-work and release
     # asserts became `git_check.py`, which compares `refs/heads/<name>`. Phase 422 (`Q-665`):
     # Rule B's assert, Step 4's HARD RULE, 3c's stop check and 4d-pr's comment did too.
-    "core/companion/docs/WORKFLOW.md": 2,          # prose
+    # Phase 523 (`Q-703`): § 4.4's Rule A sentence still named the retired assert; it names
+    # `git_check.py head-is` now.
+    "core/companion/docs/WORKFLOW.md": 1,          # prose
 }
 
 
@@ -436,8 +518,25 @@ def test_the_short_head_census_sees_each_spelling():
 
 
 _QUALIFIED_NAME_POSITION = re.compile(
-    r"git" + _GLOBAL + r"\s+(?:checkout|switch|branch\s+-[dD](?:\s+--)?|worktree\s+add\s+\S+|rebase)"
+    r"git" + _GLOBAL + r"\s+(?:checkout|switch|branch\s+-[dD](?:\s+--)?|worktree\s+add\s+\S+)"
     r"(?:\s+[^\s`&|;]+)*?\s+[\"']?refs/heads/")
+# `checkout -b <new> <start-point>` and `switch -c <new> <start-point>`: the start-point is a
+# revision, qualified like any other (`Q-703`, Phase 523: Step 4-pre cuts the integration branch
+# from `refs/heads/<default branch>`, where a bare name met a same-named tag with
+# `fatal: ambiguous object name`). Masked before the check, so `<new>` is still read.
+_START_POINT = re.compile(
+    r"(git" + _GLOBAL + r"\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+(?:<[^<>]*>|\"[^\"]*\"|'[^']*'|[^\s`&|;]+)\s+)"
+    r"[\"']?refs/heads/")
+
+
+def _name_positions(line: str) -> list[str]:
+    masked = _START_POINT.sub(r"\1<start-point>", line)
+    for rev in (_START_OPERAND, _TREE_ISH):   # each revision operand, masked where it stands
+        masked = rev.sub(lambda m: m.group(0)[:m.start(1) - m.start()] + "<revision>"
+                         + m.group(0)[m.end(1) - m.start():], masked)
+    hits = [m.group(0) for m in _QUALIFIED_NAME_POSITION.finditer(masked)]
+    return hits + [f"rebase … {n}" for n in _rebase_operands(line)[1]
+                   if n.strip("\"'").startswith("refs/heads/")]
 
 
 def test_branch_name_positions_stay_bare():
@@ -445,18 +544,31 @@ def test_branch_name_positions_stay_bare():
     `git branch -D refs/heads/x` fails."""
     text = "\n".join(line for _, _, line in _skill_lines())
     assert "git checkout <branch> && git rebase" in text
-    assert 'git rebase --onto "<merge target>" "<ref>" <branch>' in text
+    assert 'git rebase --onto "refs/heads/<merge target>" "<ref>" <branch>' in text
     assert "git branch -D <branch>" in text and "git branch -d <branch>" in text
-    hits = [m.group(0) for line in text.splitlines() for m in _QUALIFIED_NAME_POSITION.finditer(line)]
+    assert 'git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>' in text
+    hits = [h for line in text.splitlines() for h in _name_positions(line)]
     assert not hits, hits
 
 
 @pytest.mark.parametrize("line", [
     "git checkout -q refs/heads/x", "git -C d checkout refs/heads/x", "git checkout 'refs/heads/x'",
     "git branch -D -- refs/heads/x", "git worktree add p refs/heads/x", "git rebase main refs/heads/x",
-    "git switch refs/heads/x"])
+    "git switch refs/heads/x", "git checkout -b refs/heads/x", "git switch -c refs/heads/x main",
+    "git checkout -b x refs/heads/main && git checkout refs/heads/y"])
 def test_the_stay_bare_check_sees_a_qualified_name_position(line):
-    assert _QUALIFIED_NAME_POSITION.search(line), line
+    assert _name_positions(line), line
+
+
+@pytest.mark.parametrize("line", [
+    'git checkout -b "merge/review-close-<close-id>" refs/heads/<default branch>',
+    "git switch -c x refs/heads/main", "git -C d checkout -B x 'refs/heads/main'",
+    'git checkout <branch> && git rebase "refs/heads/<merge target>"',
+    'git rebase --onto "refs/heads/<merge target>" "<ref>" <branch>',
+    "git checkout refs/heads/main -- f", "git branch x refs/heads/main",
+    "git worktree add -b x p refs/heads/main"])
+def test_the_stay_bare_check_passes_a_qualified_start_point(line):
+    assert not _name_positions(line), line
 
 
 def test_enumerations_print_the_branch_name_not_the_short_refname():

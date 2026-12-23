@@ -74,7 +74,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def begin(cwd: Path) -> str:
-    p = arms(cwd, "begin", "", *sorted(close_arms.ARMS))
+    p = arms(cwd, "begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS))
     assert p.returncode == 0, p.stderr
     return re.search(r"^CLOSE: (\S+)$", p.stdout, re.M).group(1)
 
@@ -402,6 +402,14 @@ def run_script(cwd: Path, *args: str) -> subprocess.CompletedProcess:
                           capture_output=True, text=True, env=ENV)
 
 
+def base_line(repo: Path, run_id: str) -> str:
+    """The `BASE:` line `reviewed` prints after its records: the base `begin` recorded."""
+    mp = repo / "sysop" / "runtime" / "close" / run_id / "manifest.json"
+    base = json.loads(mp.read_text(encoding="utf-8"))["branches"]["feat"]["base"]
+    assert re.fullmatch(r"[0-9a-f]{40}", base), base
+    return f"BASE: feat {base}\n"
+
+
 def finished_run(repo: Path, record: bool = True) -> str:
     """A prepare: `close_run.py begin`, the prepare's own receipt with Step 2a step 1's record
     of `feat` (unless `record` is false), and `finish` carrying it."""
@@ -426,7 +434,7 @@ def test_a_resume_records_the_commit_the_prepare_reviewed(repo):
     now = on_feat(repo, "late.py", "pushed between the prepare and the resume")
     cid = begin(repo)
     r = run_script(repo, "reviewed", run_id, cid)
-    assert r.returncode == 0 and r.stdout == f"REVIEWED: feat {was}\n", r.stdout + r.stderr
+    assert r.returncode == 0 and r.stdout == f"REVIEWED: feat {was}\n" + base_line(repo, run_id), r.stdout + r.stderr
     t = arms(repo, "tip", cid, "feat")
     assert t.stdout.startswith(f"MOVED: feat was {was} at review and is {now}"), t.stdout
 
@@ -450,7 +458,7 @@ def test_a_branch_that_moved_after_begin_and_back_is_not_merged_unasked(repo):
     assert run_script(repo, "check", out["RUN"], "main").stdout.strip() == "CURRENT"
     cid = begin(repo)
     r = run_script(repo, "reviewed", out["RUN"], cid)
-    assert r.stdout == f"REVIEWED: feat {y}\n", r.stdout + r.stderr
+    assert r.stdout == f"REVIEWED: feat {y}\n" + base_line(repo, out["RUN"]), r.stdout + r.stderr
     t = arms(repo, "tip", cid, "feat")
     assert t.stdout.startswith(f"REWRITTEN: feat was {y} at review and is {x}"), t.stdout
     assert t.stdout.endswith("ARM: 4a-moved\n")
@@ -460,7 +468,7 @@ def test_a_branch_the_prepare_did_not_record_is_not_reviewed(repo):
     run_id = finished_run(repo, record=False)
     cid = begin(repo)
     r = run_script(repo, "reviewed", run_id, cid)
-    assert r.returncode == 0 and r.stdout == "NOT REVIEWED: feat\n", r.stdout + r.stderr
+    assert r.returncode == 0 and r.stdout == "NOT REVIEWED: feat\n" + base_line(repo, run_id), r.stdout + r.stderr
     assert arms(repo, "tip", cid, "feat").stdout.startswith("UNRECORDED: feat is at ")
 
 
@@ -502,7 +510,7 @@ def test_a_run_an_older_finish_wrote_records_nothing(repo):
     del m["reviewed"]
     mp.write_text(json.dumps(m), encoding="utf-8")
     cid = begin(repo)
-    assert run_script(repo, "reviewed", run_id, cid).stdout == "NOT REVIEWED: feat\n"
+    assert run_script(repo, "reviewed", run_id, cid).stdout == "NOT REVIEWED: feat\n" + base_line(repo, run_id)
 
 
 @pytest.mark.parametrize("bad", ["20990101T000000Z-0000", "not-a-close"])
@@ -523,8 +531,7 @@ def test_a_consumed_run_is_refused(repo):
 
 # ── where the skill runs each command ─────────────────────────────────────────────────────
 
-def flat(text: str) -> str:
-    return " ".join(text.split())
+from _prose_guard_helpers import flat_stripped as flat  # noqa: E402
 
 
 def test_step_2a_records_the_commit_before_reading_the_branch():

@@ -71,8 +71,7 @@ def _read(p: Path) -> str:
 _BULLET = re.compile(r"[-*+] ")
 
 
-def _norm(s: str) -> str:
-    return " ".join(s.split())
+from _prose_guard_helpers import flat_stripped as _norm  # noqa: E402
 
 
 def _list_items(block: str) -> list[str]:

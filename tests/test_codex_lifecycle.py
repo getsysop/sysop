@@ -524,9 +524,9 @@ def pinned_review(tmp_path):
 
 
 def begin_review(repo):
-    from close_arms import ARMS
+    from close_arms import ARMS, SCRIPTS_DIGEST
 
-    result = subprocess.run([sys.executable, str(SOURCE / "close_arms.py"), "begin", "", *sorted(ARMS)],
+    result = subprocess.run([sys.executable, str(SOURCE / "close_arms.py"), "begin", "", f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS)],
                             cwd=repo, env=dict(os.environ, SYSOP_CODEX_LIFECYCLE="1"),
                             capture_output=True, text=True, check=True)
     return result.stdout.split()[1]
@@ -571,6 +571,33 @@ def test_review_requires_existing_close_receipt(pinned_review, pruned):
     result = run_review(repo, pin, sha, dict(env, SYSOP_TEST_RESULT=final), cid)
     assert result.returncode == 2 and "no receipt" in result.stderr
     assert not result.stdout and not log.exists()
+
+
+@pytest.mark.parametrize("selector", [{"SYSOP_CODEX_LIFECYCLE": "0"}, {"SYSOP_AGY_LIFECYCLE": "1"}])
+def test_review_refuses_a_close_another_harness_began(pinned_review, selector):
+    """A Codex review on a Claude Code or Antigravity close's receipt is refused before Codex
+    runs, and the receipt gains no `codex-review` row."""
+    from close_arms import ARMS, SCRIPTS_DIGEST, receipt, records
+
+    repo, pin, sha, env = pinned_review
+    plain = {k: v for k, v in os.environ.items()
+             if k not in ("SYSOP_CODEX_LIFECYCLE", "SYSOP_AGY_LIFECYCLE", "CODEX_THREAD_ID", "CLAUDECODE")}
+    begun = subprocess.run([sys.executable, str(SOURCE / "close_arms.py"), "begin", "", f"scripts={SCRIPTS_DIGEST}",
+                            *sorted(ARMS)], cwd=repo, env=dict(plain, **selector), capture_output=True, text=True)
+    assert begun.returncode == 0, begun.stderr
+    cid = begun.stdout.split()[1]
+    held = "Antigravity" if "SYSOP_AGY_LIFECYCLE" in selector else "Claude Code"
+    final = f"{sha}\nROUTING:\nVERDICT: APPROVED\nNOTES: none\n"
+    marker = repo.parent / "codex-never-ran"  # the fake deletes SYSOP_TEST_PRUNE_RECEIPT's path when it runs
+    marker.write_text("x")
+    result = run_review(repo, pin, sha, dict(env, SYSOP_TEST_RESULT=final, SYSOP_TEST_PRUNE_RECEIPT=str(marker)), cid)
+    assert result.returncode == 2
+    assert f"close {cid} was begun under {held}, not Codex" in result.stderr
+    assert not result.stdout and marker.exists()
+    assert [r for r in records(receipt(cid, root=repo)) if r[0] == "codex-review"] == []
+    # The check comes before the pin's: a pin that does not exist still gets the harness refusal.
+    early = run_review(repo, repo.parent / "no-pin", sha, dict(env, SYSOP_TEST_RESULT=final), cid)
+    assert early.returncode == 2 and f"close {cid} was begun under {held}, not Codex" in early.stderr
 
 
 def test_fix_recheck_writes_no_review_row(pinned_review):
@@ -693,7 +720,7 @@ def test_codex_cannot_read_or_write_claude_verdict_cache(tmp_path):
 
 
 def test_codex_merge_approval_is_required_per_close(tmp_path):
-    from close_arms import ARMS, append, receipt
+    from close_arms import ARMS, SCRIPTS_DIGEST, append, receipt
 
     repo = _consumer(tmp_path, {"CLAUDE.md": "# Project\n\n## Merge policy\n\ndirect\n"})
     env = dict(os.environ, SYSOP_CODEX_LIFECYCLE="1")
@@ -703,7 +730,7 @@ def test_codex_merge_approval_is_required_per_close(tmp_path):
         return subprocess.run([*script, *args], cwd=repo, env=env, text=True, capture_output=True)
 
     def begin(flags):
-        result = arms("begin", flags, *sorted(ARMS))
+        result = arms("begin", flags, f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS))
         assert result.returncode == 0, result.stderr
         return result.stdout.splitlines()[0].removeprefix("CLOSE: ")
 
@@ -750,7 +777,7 @@ def test_codex_approval_binds_the_latest_reviewed_commits(tmp_path):
     """Phase 512's round (lens A): six gate mutants survived the suite. The approval must bind
     each branch's latest reviewed SHA, the latest approval alone counts, and only an open
     merge close can be approved."""
-    from close_arms import ARMS, append, receipt, utc
+    from close_arms import ARMS, SCRIPTS_DIGEST, append, receipt, utc
 
     repo = _consumer(tmp_path, {"CLAUDE.md": "# Project\n\n## Merge policy\n\ndirect\n"})
     env = dict(os.environ, SYSOP_CODEX_LIFECYCLE="1")
@@ -760,7 +787,7 @@ def test_codex_approval_binds_the_latest_reviewed_commits(tmp_path):
         return subprocess.run([*script, *args], cwd=repo, env=env, text=True, capture_output=True)
 
     def begin(flags):
-        result = arms("begin", flags, *sorted(ARMS))
+        result = arms("begin", flags, f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS))
         assert result.returncode == 0, result.stderr
         return result.stdout.splitlines()[0].removeprefix("CLOSE: ")
 
@@ -810,7 +837,7 @@ def test_codex_approval_binds_the_latest_reviewed_commits(tmp_path):
 def test_unpushed_main_record_refuses_a_branch_that_moved_after_its_pin(tmp_path):
     """Finding 1 of the 9a29cbd review: the reviewers read X, main advanced to Y, and the
     record took Y. The record now names the pinned commit and refuses a moved branch."""
-    from close_arms import ARMS, append, receipt, records
+    from close_arms import ARMS, SCRIPTS_DIGEST, append, receipt, records
 
     repo = _consumer(tmp_path, {"CLAUDE.md": "# Project\n\n## Merge policy\n\ndirect\n"})
     env = dict(os.environ, SYSOP_CODEX_LIFECYCLE="1")
@@ -825,7 +852,7 @@ def test_unpushed_main_record_refuses_a_branch_that_moved_after_its_pin(tmp_path
     (repo / "README.md").write_text("reviewed change\n")
     _git(repo, "commit", "-qam", "reviewed change")
     pinned = _git(repo, "rev-parse", "HEAD").stdout.strip()
-    opened = arms("begin", "", *sorted(ARMS))
+    opened = arms("begin", "", f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS))
     assert opened.returncode == 0, opened.stderr
     cid = opened.stdout.splitlines()[0].removeprefix("CLOSE: ")
     log = receipt(cid, root=repo)
@@ -842,7 +869,7 @@ def test_unpushed_main_record_refuses_a_branch_that_moved_after_its_pin(tmp_path
 
     # A Claude Code close never records the checked-out branch this way, and is unchanged.
     plain = {k: v for k, v in env.items() if k not in ("SYSOP_CODEX_LIFECYCLE", "CODEX_THREAD_ID")}
-    other = arms("begin", "", *sorted(ARMS), env=plain)
+    other = arms("begin", "", f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS), env=plain)
     assert other.returncode == 0, other.stderr
     other_id = other.stdout.splitlines()[0].removeprefix("CLOSE: ")
     assert arms("reviewed", other_id, "main", env=plain).returncode == 0

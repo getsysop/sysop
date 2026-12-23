@@ -84,17 +84,15 @@ HEADLINE_SITES = [
 ]
 
 
-def _flat(s: str) -> str:
-    """Whitespace-insensitive haystack.
-
-    The battery's N02 control — reflowing the ledger's reading note across a
-    different line break — was a FALSE KILL against the first version of these
-    patterns, which spelled the wrap with `\\s+` in some gaps and a literal space
-    in others. A markdown reflow is an ordinary edit; a guard that reddens on it
-    is the over-strictness direction rule 1 calls the one that hides. Flatten
-    once here instead of threading `\\s+` through every pattern.
-    """
-    return re.sub(r"\s+", " ", s)
+# Whitespace-insensitive haystack.
+#
+# The battery's N02 control — reflowing the ledger's reading note across a
+# different line break — was a FALSE KILL against the first version of these
+# patterns, which spelled the wrap with `\s+` in some gaps and a literal space
+# in others. A markdown reflow is an ordinary edit; a guard that reddens on it
+# is the over-strictness direction rule 1 calls the one that hides. Flatten
+# once here instead of threading `\s+` through every pattern.
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 @pytest.mark.parametrize("label,reader,pattern",

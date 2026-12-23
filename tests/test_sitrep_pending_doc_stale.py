@@ -398,6 +398,8 @@ def test_the_recommendation_is_document_work_with_the_evidence():
     rec = ss._recommended_next(_survey([t]))
     assert rec.command == "/document-work FEAT-1", rec
     assert "stale" in rec.reason and rec.detail_lines == t.notes
+    # `Q-674` #938 (Phase 540): the re-run rewrites the doc, not `branch_tip` alone.
+    assert "rewrites its branch_tip and summary" in rec.reason, rec.reason
 
 
 def test_the_rank_sits_right_after_docs_pending_and_above_in_progress():

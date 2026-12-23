@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-fix adba7d46ef2311c8 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-fix 2b10bf61020ac29c "<skill directory>"
 ```
 
 It prints `LOADED: 4a-fix`. **Exit 2**: stop and show its stderr.
@@ -9,16 +9,17 @@ It prints `LOADED: 4a-fix`. **Exit 2**: stop and show its stderr.
 1. **Set aside the notes on a target that did not merge** — rejected, SKIP or 4a-SKIP. Report each as `not acted on — <target> did not merge`.
 
 2. **Give every other note one of three outcomes**, the rule `/document-work` Step 3 states:
-   - **Fix it here** only when all four hold:
+   - **Fix it here** only when all five hold:
      - every file the fix edits is in this close's merged diff — the command `4a-post` item 2 runs — apart from the test that pins a behaviour fix:
 
        ```bash
        git rev-parse --verify origin/<default branch> >/dev/null 2>&1 \
-         && git diff --name-only origin/<default branch>...HEAD \
+         && git diff --name-only --no-renames origin/<default branch>...HEAD \
          || echo "NO_ORIGIN_MAIN"
        ```
 
        `NO_ORIGIN_MAIN` means no note qualifies: file them all;
+     - it does not edit `tasks/index.yml`: a note that needs an index change is filed;
      - it is not a migration, a production write, or auth or payment logic;
      - no file it edits matches a glob in `.claude/security_map.md` or `.claude/security_map.project.md`;
      - a fix that changes behaviour adds the test that pins it, in the same commit.
@@ -32,11 +33,13 @@ It prints `LOADED: 4a-fix`. **Exit 2**: stop and show its stderr.
 3. **Make every fix in ONE commit, and print its SHA.** Skip items 3–5 when nothing qualified.
 
    ```bash
-   python3 sysop/scripts/git_check.py head-is "<merge target>" && git add -- <each file the fixes edited> && git commit -m "docs: review-close fix at close — <N> note(s)"
+   python3 sysop/scripts/git_check.py head-is "<merge target>" && python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git add -- <each file the fixes edited> && git commit -m "docs: review-close fix at close — <N> note(s)"
    git rev-parse HEAD
    ```
 
    Write the printed SHA out as `<fix-sha>` below. It is a literal, because no variable survives to the next block. Use the message exactly as shown: the `docs: ` prefix is what the seeded `Bash(git commit -m "docs: *)` rule matches, and note text never goes into a shell string, where a backtick or `$` in it would run. Step 8 carries the notes.
+
+   A `STOP:` line from either check means nothing was committed. `STOP: tasks/index.yml has staged changes` is another writer's staged edit, such as a person's `git add` or a flip an older `--commit-claim` left staged: stop the close and report it, as Step 4c item 7 does.
 
 4. **Re-check the fix commit with one agent.** First re-run Step 2b step 2's baseline, `python3 sysop/scripts/review_pins.py baseline`: the tree has moved since, and the baseline must precede the spawn. Then place its checkout, as Step 2b step 3 does:
 
@@ -58,7 +61,7 @@ It prints `LOADED: 4a-fix`. **Exit 2**: stop and show its stderr.
      - a `## Notes being fixed` block after `## Diff`, listing verbatim each note the commit claims to fix.
      - the `NOTES:` block and its paragraph are removed. The re-check raises no notes, so fixing at close is one pass.
 
-   `## Project conventions` is what Step 2b sent: the same paste, or the same `sysop/runtime/2b-conventions.md`, whose `READ:` line you check with `review_pins.py receipt` as Step 2b step 4 does; item 5 says what its exit decides here. **Map copies, when the project declares a convention-map program:** for each target whose notes this commit fixes, run `python3 sysop/scripts/convention_map.py path "<target>"` from the main checkout's top level. Exit 0 prints `COPY: <path>`: append to the block the fenced prompt text `steps/2b-map.md` gives, for that file (that text only: run none of that file's commands), and check the agent's `READ:` lines against it with `review_pins.py receipt`, as that arm says; item 5 decides its exit too. Exit 3 (`ABSENT:`): Step 2b cut none for that target. Any other exit: stop and show its output. Spawn no security twin. Record the worktree its result names, as Step 2b step 4 does (`python3 sysop/scripts/review_pins.py own "<path>"`). After the verdict, apply Step 2b's HARD RULE: `python3 sysop/scripts/review_pins.py clean`, then `python3 sysop/scripts/review_pins.py check`.
+   `## Project conventions` is what Step 2b sent: the same paste, or the same `sysop/runtime/2b-conventions.md`, whose `READ:` line you check with `review_pins.py receipt` as Step 2b step 4 does; item 5 says what its exit decides here. **Map copies, when Step 2b cut any (a program the project declares, or the built-in cut):** for each target whose notes this commit fixes, run `python3 sysop/scripts/convention_map.py path "<target>"` from the main checkout's top level. Exit 0 prints `COPY: <path>`: append to the block the fenced prompt text `steps/2b-map.md` gives, for that file (that text only: run none of that file's commands), and check the agent's `READ:` lines against it with `review_pins.py receipt`, as that arm says; item 5 decides its exit too. Exit 3 (`ABSENT:`): Step 2b cut none for that target. Any other exit: stop and show its output. Spawn no security twin. Record the worktree its result names, as Step 2b step 4 does (`python3 sysop/scripts/review_pins.py own "<path>"`). After the verdict, apply Step 2b's HARD RULE: `python3 sysop/scripts/review_pins.py clean`, then `python3 sysop/scripts/review_pins.py check`.
 
 5. **Act on the verdict.** `APPROVED` keeps the commit. `BLOCKED`, a mismatched echo, a void or unchecked receipt (its exit 1 or 2), or no verdict at all drops the whole commit, and every note it carried goes to item 6. Check first, in its own call:
 

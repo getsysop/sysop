@@ -12,7 +12,11 @@ without a real repo. ``import scope_overlap`` resolves via the pyproject
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 from pathlib import Path
+
+import pytest
 
 import scope_overlap as so
 
@@ -292,13 +296,24 @@ class _FakeProc:
         self.stdout = stdout
 
 
-def test_run_git_porcelain_parses_rename_to_new_path(monkeypatch):
-    # `-z` (`Q-612`): a rename is two fields, the NEW path first, then the old one.
+def test_run_git_porcelain_keeps_both_paths_of_a_rename(monkeypatch):
+    # `-z` (`Q-612`): a rename is two fields, the NEW path first, then the old one. Both are
+    # kept (`Q-789`): a candidate keyed on the old path overlaps the move.
     def fake_run(cmd, **kw):
         return _FakeProc(0, b" M src/a.py\0R  src/new.py\0src/old.py\0?? src/u.py\0")
 
     monkeypatch.setattr(so.subprocess, "run", fake_run)
-    assert so._run_git_porcelain("/ws") == ["src/a.py", "src/new.py", "src/u.py"]
+    assert so._run_git_porcelain("/ws") == ["src/a.py", "src/new.py", "src/old.py", "src/u.py"]
+
+
+def test_run_git_porcelain_keeps_a_worktree_side_rename_and_a_short_old_name(monkeypatch):
+    # ` R` is git's shape for a rename in the worktree column (a move then `git add -N`), and
+    # an old name can be shorter than the four bytes an XY entry needs (lens A, Phase 528).
+    def fake_run(cmd, **kw):
+        return _FakeProc(0, b" R lib/new.py\0x\0RM b.py\0a\0")
+
+    monkeypatch.setattr(so.subprocess, "run", fake_run)
+    assert so._run_git_porcelain("/ws") == ["lib/new.py", "x", "b.py", "a"]
 
 
 def test_worktree_changed_paths_unions_committed_and_uncommitted(monkeypatch, tmp_path):
@@ -339,7 +354,7 @@ def test_worktree_changed_paths_diffs_against_the_RESOLVED_default_branch(
 
     monkeypatch.setattr(so.subprocess, "run", fake_run)
     assert so._worktree_changed_paths(ws) == ["src/x.py"]
-    assert calls == ["master...HEAD"]
+    assert calls == ["refs/heads/master...HEAD"]   # qualified: a tag `master` is not it (`Q-703`)
     assert not any(c.startswith("main") or c.startswith("origin/") for c in calls)
 
 
@@ -1313,3 +1328,45 @@ def test_the_reader_ignores_a_hooks_git_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     got = so._worktree_changed_paths(str(ws))
     assert list(got) == ["feature.py", "mine.py"] and got.unreadable == "", (list(got), got.unreadable)
+
+
+# ── a rename's old path, read by real git (`Q-789`) ────────────────────────
+
+
+def _git_env(home: Path) -> dict:
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")
+           and not k.startswith("GIT_CONFIG")}
+    env.update(HOME=str(home), GIT_CONFIG_NOSYSTEM="1",
+               GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+    return env
+
+
+@pytest.mark.parametrize("committed", [True, False], ids=["committed", "staged"])
+def test_a_branch_that_moves_a_file_overlaps_a_candidate_keyed_on_its_old_path(
+        monkeypatch, tmp_path, committed):
+    """A branch that moved `src/a.py` to another directory listed only the new name in both
+    halves, so a candidate whose key file is `src/a.py` graded `none` against it."""
+    home = tmp_path / "home"
+    home.mkdir()
+    env = _git_env(home)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    for k in [k for k in os.environ if k.startswith("GIT_CONFIG") and k != "GIT_CONFIG_NOSYSTEM"]:
+        monkeypatch.delenv(k)
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=env)
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("x = 1\n")
+    for args in (["add", "-A"], ["commit", "-qm", "base"],
+                 ["checkout", "-qb", "feat"], ["mv", "src", "attic"]):
+        subprocess.run(["git", "-C", str(repo), *args], check=True, env=env)
+    if committed:
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", "move"], check=True, env=env)
+    monkeypatch.setattr(so, "_resolve_default_branch_for", lambda c: "main")
+    changed = so._worktree_changed_paths(str(repo))
+    assert not changed.unreadable, changed.unreadable
+    assert "src/a.py" in changed and "attic/a.py" in changed, list(changed)
+    assert so._grade(["src/a.py"], list(changed))[0] == "likely"
+    assert so._grade(["src/a.py"], ["attic/a.py"])[0] == "none", "the paired list's grade"

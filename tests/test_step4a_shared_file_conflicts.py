@@ -39,9 +39,8 @@ SKILL = REPO / "core" / "skills" / "review-close" / "SKILL.md"
 WORKFLOW = REPO / "core" / "companion" / "docs" / "WORKFLOW.md"
 
 
-def _norm(text: str) -> str:
-    """Collapse whitespace so a legitimate reflow stays green."""
-    return re.sub(r"\s+", " ", text)
+# Collapse whitespace so a legitimate reflow stays green.
+from _prose_guard_helpers import flat as _norm  # noqa: E402
 
 
 def _section(text: str, start: str, end: str) -> str:

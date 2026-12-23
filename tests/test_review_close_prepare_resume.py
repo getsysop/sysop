@@ -100,7 +100,8 @@ def test_the_prescribed_commands_run_as_written(repo: Path) -> None:
     run_id = out[0].split(": ", 1)[1]
     run_dir = Path(out[1].split(": ", 1)[1])
     for line in out[2:]:
-        Path(line.split(": ", 1)[1]).write_text("verdict: approve\n", encoding="utf-8")
+        if line.startswith("STATE "):  # `begin` also prints an `ON DISK` line per branch
+            Path(line.split(": ", 1)[1]).write_text("verdict: approve\n", encoding="utf-8")
     (run_dir / "questions.md").write_text("", encoding="utf-8")
 
     def sub(cmd: str) -> str:
@@ -118,7 +119,7 @@ def test_the_prescribed_commands_run_as_written(repo: Path) -> None:
     sys.path.insert(0, str(SCRIPT.parent))
     import close_arms
     arms = " ".join(sorted(close_arms.ARMS))
-    r = _sh(repo, f"python3 sysop/scripts/close_arms.py begin '--prepare' {arms}")
+    r = _sh(repo, f"python3 sysop/scripts/close_arms.py begin '--prepare' scripts={close_arms.SCRIPTS_DIGEST} {arms}")
     assert r.returncode == 0, r.stderr
     prep = r.stdout.split()[1]
     assert _sh(repo, f"python3 sysop/scripts/close_arms.py reviewed {prep} feat/a").returncode == 0
@@ -131,7 +132,7 @@ def test_the_prescribed_commands_run_as_written(repo: Path) -> None:
         assert r.returncode == 0, (name, r.stderr)
     assert r.stdout.strip() == "CURRENT"
     # The resume's receipt, as its `begin` opens one, then the copy of the prepare's records.
-    r = _sh(repo, f"python3 sysop/scripts/close_arms.py begin '--resume {run_id}' {arms}")
+    r = _sh(repo, f"python3 sysop/scripts/close_arms.py begin '--resume {run_id}' scripts={close_arms.SCRIPTS_DIGEST} {arms}")
     assert r.returncode == 0, r.stderr
     cid = r.stdout.split()[1]
     rev = sub(cmds["reviewed"]).replace("<close-id>", cid)
@@ -206,7 +207,7 @@ def test_step_4d_prints_the_sha_after_each_push() -> None:
     for push in ('&& git push origin "refs/heads/<integration branch>"\n', '&& git push origin "refs/heads/<approved branch name>"\n'):
         after = pr[pr.index(push) + len(push):]
         assert after.lstrip().startswith("# 2b. print local <default branch>'s SHA"), push
-        assert after.split("\n")[1] == 'git rev-parse "<default branch>"', push
+        assert after.split("\n")[1] == 'git rev-parse "refs/heads/<default branch>"', push
 
 
 def test_the_prepare_never_reaches_step_3b_and_the_resume_consumes_before_it() -> None:
@@ -223,7 +224,7 @@ def test_the_prepare_never_reaches_step_3b_and_the_resume_consumes_before_it() -
     assert "that is a park, never an answer" in res
     # X16: without a fetch, nothing moves origin before `check`, so `RERUN 3: origin/…` never fires
     chk = res[res.index("**Check what moved.**"):res.index("**Ask the recorded questions**")]
-    assert chk.index('git fetch origin "<default branch>"') < chk.index("close_run.py check")
+    assert chk.index('git fetch origin "refs/heads/<default branch>"') < chk.index("close_run.py check")
     # Round 2 (semantics): a branch the first check marks RERUN must not have its stale recorded
     # questions asked or applied (a smoke driven against changed text).
     assert "- `GONE <branch>: …` — drop the branch:" in chk

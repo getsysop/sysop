@@ -31,8 +31,7 @@ PREPARE = (CLOSE / "steps" / "prepare-resume.md").read_text(encoding="utf-8")
 WORKFLOW = (REPO / "core" / "companion" / "docs" / "WORKFLOW.md").read_text(encoding="utf-8")
 
 
-def flat(text: str) -> str:
-    return " ".join(text.split())
+from _prose_guard_helpers import flat_stripped as flat  # noqa: E402
 
 
 def section(text: str, start: str, end: str) -> str:

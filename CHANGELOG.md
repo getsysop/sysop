@@ -7,6 +7,515 @@ a check that now runs. Each entry is dated by the snapshot's publication and nam
 private development phases it carries. The per-phase journal those phases were recorded in is the
 maintainer's working record and is not in the public tree.
 
+## 2026-12-23 — v0.2.12, private phases 517–560
+
+- **`v0.2.12`.** This snapshot is tagged `v0.2.12`, with a GitHub Release carrying this entry.
+  The next two bullets are what to do; the rest are what changed. `--ref` pins to it as it does to
+  the earlier tags, once the tag is fetched into your clone.
+- **Read this first: run `install.sh --update` together with the plugin update.** With only one of
+  the two updated, `/review-close` stops at its first command, before anything changes, and names
+  the fix. An update from `v0.2.11` exits 0, leaves every script equal to this release's, and adds
+  no Antigravity file and no Codex link you did not ask for (measured on a scratch install).
+- **Then check these. Each has its own entry below.**
+  - **Breaking: `## Merge policy` in `CLAUDE.md` must be one word on its line.**
+    `pr — main is protected` or `pr (squash)` now stops the close. Move the note to a later line.
+  - **`/pr-dependabot` closes pip PRs only with `--close-pip`.** Pass it if another tool owns your
+    Python pins.
+  - **Expect more review at your next close.** Every project's next close re-runs its Step 2b
+    reviews once. A project with a convention map and no `map:` program also gets a larger
+    convention review from now on, because its map now reaches the reviewer.
+  - **If you keep your own copy of `/review-close`, make it again from this release's skill.** The
+    new `begin` line alone is not enough this time: a step file was added and several scripts take
+    different arguments, so an older copy would pass `begin` and stop later in the close.
+  - **If you run closes unattended on Opus 5.6, take this update.** A headless
+    `/review-close --prepare` halted in 2 of 3 runs there; with this release, 3 of 3 finished.
+- **The model table names the models that were tested.** The executor's line in
+  `check_skill_models.py --defaults` said it "matched opus"; it now names the versions, and
+  `docs/configuration.md` adds the one test run on Sonnet 5.6. No default changed.
+- **`claim_task.sh` runs the Python you name in `SYSOP_PYTHON`, and no other.** The script looks
+  for PyYAML in the checkout's own `.venv` first, so a trusted copy of it, run outside a sandbox
+  over a checkout the sandboxed agent can write, still ran a file that agent could replace. Set
+  `SYSOP_PYTHON` to an absolute path and only that interpreter runs, isolated (`-I`), so a module
+  lying in the working directory is not imported either. Name a real interpreter outside the
+  checkout, not a version manager's shim. A value it cannot use refuses every mode
+  before anything is written. It does not cover the hooks and
+  other programs git's configuration names, the Python `/claim-task` runs itself,
+  or the checkout's `validate_tasks.py` that `--release` runs last. Unset, nothing changes. A
+  script changed, so run `install.sh --update` with the plugin update.
+- **`/review-close` stops before it deletes a pending doc whose entry was never written.** Step 4c
+  checks its writes to `PROJECT_STATUS.md` and the changelog before it deletes the pending docs,
+  and that check worked out how many entries to expect from the entries it found. A write that
+  died first left the file unchanged, the check printed `RESULT: ok`, and the next step would have
+  deleted the untracked doc, the only copy of the text. `close_check.py` now takes the routed docs by name and
+  stops when `PROJECT_STATUS.md` did not gain the entries they owe, when it does not exist, or,
+  on a close of more than 4 docs, when the changelog did not gain a bullet for each. The same
+  entry written twice, or one with no text, stops it too. The
+  permission rule is now `Bash(python3 sysop/scripts/close_check.py:*)`; `install.sh --update`
+  adds it. A script and skill text changed together, so run it with the plugin update.
+- **A task a close files keeps its place, and the index keeps its comments.** When the close
+  filed a task and its entry was not the last one in `tasks/index.yml`, the commit rewrote the
+  whole index with the entry at the end: the file's comments were lost, and the copy on disk
+  then differed from the commit, which the close reads as another session's edit. The index is
+  now committed as it was written, wherever the entry was put, unless another edit to it is
+  waiting uncommitted; then the commit is still rebuilt, to leave that edit out.
+- **An executor's check of its `## Test decision` shows the record.** `/claim-task` and
+  `/auto-build` printed one line under the heading, which is a blank line in most task bodies,
+  so an unfilled template looked the same as a record. They print two.
+- **A headless `/review-close --prepare` no longer halts on a read the runner adds itself.** On
+  Opus 5.6 the runner twice went looking for a branch's pending docs with a `find` into
+  the branch worktree. The worktree is outside the project, `dontAsk` denied the call, and a
+  headless prepare halts on any denial before Step 3b: 2 of 3 prepares halted on Opus 5.6 and 0
+  of 3 on Opus 5.5. `close_run.py begin` now prints an `ON DISK <branch>:` line naming the
+  pending docs and locks it found for each branch, the prepare records that line, looks in no
+  branch's workspace for either, and names no workspace in a command or a file read of its
+  own. A branch that is claimed and has no pending doc is reported at the end of the prepare, a
+  night before Step 3b would skip it. With the change, 3 of 3 prepares finished on each model. Until you update,
+  a night started with `--model opus` under `ANTHROPIC_DEFAULT_OPUS_MODEL=claude-opus-5-5` runs
+  on Opus 5.5. A script changed, so
+  run `install.sh --update` with the plugin update.
+- **`/sitrep` routes on the tasks that are ready, not on every open one.** With no active work it
+  counted every `status: open` task, so a queue of one to four tasks that all needed you, were on
+  hold, or sat in another phase was sent to `/auto-build`, which then stopped with "No claimable tasks", and a
+  project with hundreds of open tasks was sent to `/roadmap` while two were ready to build. It
+  now counts what an unnamed `/auto-build` run could batch: 1 to 4 ready tasks go to
+  `/auto-build`, more to `/roadmap`. With none ready it names the task that waits only on your
+  step, with the `clear_user_action.py` command to run once it is done, and otherwise sends you
+  to `/roadmap` with a count of what keeps the open tasks out; the report no longer ends by
+  suggesting `/next-task` when nothing is ready. `--json`'s `open_roadmap_ids` still
+  lists every open task. A script changed, so run `install.sh --update` with the plugin update.
+- **`/pr-dependabot` closes pip PRs only with the new `--close-pip`, and reads a PR's ecosystem
+  from its branch.** If another workflow owns your Python pins (pip-compile, say), pass
+  `--close-pip` from now on: every pip PR then closes, as `deps` and `pip` ones did unasked. Without it, a pip patch or
+  minor is left for you and a major is held. The skill used to assume pip-compile, and nothing in
+  a repository's files shows that reliably. It also read any `chore(deps)` title as pip, though
+  Dependabot's `include: scope` writes `deps` or `deps-dev` for every ecosystem, so an npm or
+  GitHub Actions PR was planned as a pip close. Such a PR now gets its own ecosystem's rule: an
+  npm patch or minor can merge on green CI. When the title's scope and the branch name different
+  ecosystems (`chore(npm)` on a `bun` branch), it is left for you. And a held major no longer
+  closes an open patch or minor of the same package as superseded, nor does a PR into another
+  base branch or of an unrecognised ecosystem. Run `install.sh --update` before the next
+  `--execute`: with the plugin update alone, the older script still closes pip PRs unasked.
+- **`/auto-build`'s executor finds the task body it reads back.** Its check that the
+  `## Test decision` was written joined the index's `open/<ID>.md` onto the worktree without
+  `tasks/`, so it stopped with `no such file` on every body with the usual path.
+- **Two hooks no longer follow an inherited `GIT_DIR` into another repository.** With `GIT_DIR`
+  exported, as it is inside a git hook, the sub-agent envelope hook wrote its files, and deleted
+  week-old diagnostics, in the repository that variable named; the permission-denied hook read
+  its branch and `.venv` from there. Both now use the session's own directory. Scripts changed,
+  so run `install.sh --update` with the plugin update.
+- **`--update` keeps an edited script it does not install, and a script the last install did
+  not list.** An update back to an older release (`--ref`), or a release that dropped a
+  `sysop/scripts/` file, used to delete your edited copy with one `remove:` line. It now keeps
+  it, out of the lock, with a `⚠ keep:` line that says it is yours and to `git rm` it if you do
+  not want it; an unedited copy is still removed. And a `sysop/scripts/` file your last install
+  did not list (such a kept copy, or your own file at a name Sysop later ships) is no longer
+  overwritten when it differs from the update's copy: it is kept the same way, `/review-close`
+  names it with a `KEPT:` line when a close begins, and `--accept-upstream <path>` takes Sysop's
+  copy. Both are listed in a new *kept as yours, no
+  longer managed* block. `--force` removes and overwrites as before, and a full → loop downgrade still
+  removes an edited lifecycle script.
+- **`--update` refuses `--accept-upstream` for a hook template, and shows a kept hook the
+  whole `git-hooks/` change.** Naming `sysop/scripts/hooks/<file>` (either flag, or the old
+  `scripts/hooks/<file>` during the namespace migration) now stops the run with exit 2 before
+  anything is written: the copy it took was the skeleton, which replaced a populated hook and
+  every check in it. A populated hook descends from `core/companion/git-hooks/examples/`, which
+  the installer does not copy, so a kept hook is now read against the whole directory, examples
+  included. When that directory changed since the old install, the hook's row says so and the
+  summary prints one `git diff` to merge by hand. Before, only the skeleton was compared, and an
+  examples-only fix was never shown. Each change is shown once, by the update that brings it,
+  and nothing about a hook is stored in the lock. The fail-closed abort (no reachable ancestor,
+  uncommitted edits) no longer offers `--accept-upstream`, which changes nothing there, and says
+  what lets a re-run through: the stop's own pre-update snapshot has already committed the edits,
+  so a re-run proceeds and overwrites, and the error names that commit to restore them from. A
+  second `--update` before you commit shows a kept hook's change again. Run `install.sh --update` to get it; the plugin update brings
+  only the reworded hook row in the shared promotion-write-target table.
+- **A copy `/review-close` hands a reviewer by path ends on a short `END OF COPY` line.**
+  The reviewer's `READ:` receipt quotes the copy's last line exactly, and a copy whose last
+  convention ran to well over a thousand characters had reviewers shorten it with `...`, which
+  voided correct verdicts at Step 2b and dropped an approved fix commit at the fix re-check. The
+  conventions copy, the convention-map copy (the built-in cut, and a declared map program's copy,
+  whose contract is unchanged) and a security copy handed by path now end on a blank line and
+  `END OF COPY` with twelve hex digits of a digest of the copy's name and text, which differs per
+  copy even when two copies hold the same text. The sizes the
+  scripts print still count the sections alone, and the receipt is still an exact match. Scripts
+  changed, so run `install.sh --update` with the plugin update, and every project's next close
+  re-runs its Step 2b reviews once.
+- **`/claim-task` and `/auto-build` executors run a flat `## Pre-merge verification` list.**
+  WORKFLOW.md § 6.1 allows the section as a plain bullet list, and `/review-close` already read
+  one as the `### Always` list, but both executors skipped the step when neither `### Always` nor
+  `### Ratchet` was present, so a project with a flat list had nothing check the branch in its own
+  worktree. They now run every bullet as the `### Always` list and skip only when the section is
+  missing.
+- **The unattended-close gate reads two include shapes it missed.** Claude Code imports an
+  `@path` written straight after an include, as in `@[x](a.md)@docs/notes.md`, and the gate
+  read that run as one token, so it never checked `docs/notes.md`. And Antigravity ends an
+  include's line only at a newline, where the gate also broke lines at characters such as
+  `\x1c` and U+2028 and refused the include as unparseable. Both are read now; a token with
+  more than 64 glued `@`s is refused as over-limit.
+- **An Antigravity or Codex close review refuses a close another harness began.**
+  `agy_lifecycle.py review` and `codex_lifecycle.py review` now stop before the reviewer runs when
+  the close's receipt was begun under another harness, and write no review row to it. The
+  Antigravity review snapshot also stops refusing a tree that holds two Unicode spellings of one
+  file name, such as its NFC and NFD forms (macOS opens both as one file): the second takes a `-2`
+  suffix and is listed in `NEUTRALIZED_PATHS.txt`. The Antigravity preview notes now say that
+  `search_web` ran for a reviewer and a claim agent, and that no permission agy documents covers it.
+- **Clearing a hold asks whether the pending doc's summary is still true.** Work done off the
+  branch while a doc is held, such as a production load, can make its `summary:` false, and the
+  close copies that summary into the status file. `pending_doc_hold.py clear <ID>` now prints
+  the hold and the summary and changes nothing; answer with `--summary-current` to keep the
+  summary, or with `--summary -` and the new text on stdin to replace it. A task that still has
+  `user_action` set is cleared with `clear_user_action.py` first.
+- **The next `/review-close` finishes a `direct` close that stopped after merging.** When a close
+  merged a branch into `main` and then stopped (a failed merged-tree check, a halt while closing
+  its batch or consolidating its doc, a push that did not go through), the next close rejected the
+  branch for having nothing left to merge. Its review batch had to be closed by hand, the branch
+  stayed until you deleted it, and a stop after the docs were consolidated lost the task's
+  `## After merge` steps. Step 4a now records each merge into the default branch
+  (`refs/sysop/merged-by-close/<branch>`, written by `feature_branch.py merged`), and Step 6
+  removes the record (`feature_branch.py forget`). The next close lands a recorded branch without
+  reviewing it again, closes its batch, prints its `## After merge` steps and deletes it, and
+  `/sitrep` reads such a branch as merged and routes it to the close. A close that stops while pushing, after its
+  docs are consolidated, now prints those steps in its own stop report, since no later close can
+  find them. A branch merged by older scripts has no record
+  and still gets the reject and its recovery commands. Scripts changed, so run
+  `install.sh --update` with the plugin update.
+- **`/review-close` says what to do with a branch that has nothing left to merge.** A `direct`
+  close that merged a branch and then stopped before closing its review batch left the batch
+  `In Progress`, and the next close met a branch with no commits and had no rule for it: if it
+  rejected the branch the batch stayed open, and if it approved it, a claim that had written its
+  doc but made no commit could have its batch marked `Merged`. Step 2a now rejects a branch with
+  no commits past its base. Under `direct`, when the default branch already contains it, its doc
+  is in the main checkout and no worktree holds it, the reason names the batch commands and
+  carries the task's `## After merge` steps. The recovery for a failed merged-tree check under
+  `direct` now names those commands, `review_index.py --list --merged` to find the batch and
+  `close_batch.sh` to close it, and says to delete the branch with `git branch -d` once a close
+  has routed its doc, since no close will. `/sitrep`'s message for such a kept branch says the
+  same. Scripts changed, so run `install.sh --update` with the plugin update.
+- **The claim and batch scripts print the main checkout by its real path.** `claim_task.sh`,
+  `batch_work.sh` and `close_batch.sh` printed the main checkout as you had spelled it, through a
+  symlinked parent folder or in another letter case, where git prints the real path. It was the
+  same folder, so nothing moved, but the paths in messages and run reports disagreed. They now
+  use git's spelling of that folder. `run_checks.sh`, run from a subfolder reached through a
+  symlink or in another letter case, no longer takes the main checkout for a worktree. Scripts
+  changed, so run `install.sh --update` with the plugin update.
+- **`/review-close` and `/sitrep` no longer treat a shipped branch as unshipped in two shapes.**
+  A branch a close merged and held, whose PR squashed before PR heads were recorded, read
+  `NOT LANDED`: the close reviewed it and could merge it again. `feature_branch.py landed` now
+  prints `UNRECORDED SQUASH:` with the commit where the default branch took the branch's files and its
+  PR number (not when the default branch has since lost part of them, as a revert leaves it),
+  and the close asks you to record that PR's head (or review the branch), after showing what
+  the default branch has changed in those files since, or skips the branch when it runs
+  unattended, under `--prepare` or as a dry run. `/sitrep` names the same record step. A PR merged outside a
+  close left its doc in the branch's workspace, where neither reader looked: the close skipped
+  the branch and never closed its task, and `/sitrep` called it planning or stale. Both now read
+  the workspace's doc. Scripts changed, so run `install.sh --update` with the plugin update.
+
+- **A re-stamped pending doc no longer keeps a summary its branch has outgrown.**
+  `/document-work` said to re-stamp `branch_tip:` after a later commit and said nothing about
+  `summary:`. The close's staleness check reads only `branch_tip:`, so an old summary could
+  reach `PROJECT_STATUS.md` §6. A re-stamp now rewrites the doc whole, with a `summary:` written
+  for the new tip, keeping the doc's `hold:`, `manual_smoke:`, `whitelist:` and body. The
+  routes that send a stale doc back to `/document-work` (`/sitrep`, the close's exit 6 and its
+  Step 8 report) now describe that rewrite. Script messages changed, so the scripts stamp moved: run
+  `install.sh --update` with the plugin update, or `/review-close` stops at `begin`.
+
+- **`/review-close` no longer reviews work a squash already landed as a branch's own.** Under
+  `pr`, a branch cut from commits that an earlier close's PR then squash-merged carried them as
+  its own. Step 2's diffs started where the branch left `main`, so the reviewers and the map cuts
+  read the squashed changes as branch work. Step 4a already merged only what was past that PR's
+  recorded head. Step 2's base (`feature_branch.py base`) now starts where the head and the
+  branch meet, when the branch has commits past a usable head, so the review reads what Step 4a
+  merges. Step 4a's `pr_head_check.py` now takes the default branch and that base, and prints
+  `UNREVIEWED:` when its own choice of head would merge commits the review did not show. The
+  branch is then skipped for this close. A `--resume` checks the merge against the base the prepare
+  reviewed, which `close_run.py reviewed` now prints as `BASE: <branch> <sha>`. Scripts changed, so run `install.sh --update` with the
+  plugin update.
+
+- **Committing a gitignored file to a branch during `/review-close` no longer forces a
+  `/document-work` re-run.** At Step 2a, `Commit it to the branch` makes a commit on the branch,
+  which left the branch's pending doc naming the tip before it. Step 3b then skipped the branch
+  as stale, and the only route on was a full `/document-work` run. The commit now re-stamps the
+  doc with `pending_doc_hold.py restamp`, as Step 2b's fix already does. The close shows you the
+  doc's `summary:` and asks whether it still describes the branch, and a no keeps the old route.
+  A branch's `Commit` answers now go in one commit (`feature_branch.py keep-ignored … commit`
+  takes several paths), because the re-stamp moves past exactly one commit. A commit that fails
+  no longer leaves those files staged in the worktree, a path holding `[` or `*` names only that
+  file, and a standalone clone or another repository's worktree is refused, as the step always
+  said. Scripts changed, so run
+  `install.sh --update` with the plugin update.
+
+- **`/review-close` now stops when a PR it recorded as merged was reverted.** Under `pr`, each
+  close records its merged PR's head as `refs/sysop/merged-pr-heads/<PR>`, and later closes read
+  that head's commits as landed. After the PR's squash was reverted on `main`, they still did:
+  Step 4a dropped those commits from a branch that held them, Step 2a approved a held branch as
+  landed, and Step 4c closed its task `done` with the work gone, all at exit 0, unless you had
+  deleted the ref by hand. Step 1-pre now runs `reverted_heads.py` over each recorded head a local
+  branch shares commits with, after fetching `main` when there is one, against `origin/main` and,
+  when your local `main` has commits it lacks and holds the squash (an unpushed revert), against that too. It stops the close on a
+  head whose change is undone and prints the `git update-ref -d` command that clears it, and
+  `/sitrep` shows the same warning without fetching. A head counts as undone when a part of its
+  change that removed a non-blank line or created a file, outside `tasks/` and `sysop/`, is back to how it
+  was before; a later edit next to the PR's lines, or a file the PR created and `main` later
+  moved, does not count. A PR that only added lines to existing files,
+  removed only blank lines, created only empty files, changed only modes, or changed only `tasks/` and `sysop/`, cannot be judged: it is reported as `BLIND`. A revert followed by an edit within three lines of the PR's change, or by a rename of its file, reads as in effect. For both, deleting the ref by hand is still the rule.
+  Scripts changed, so run `install.sh --update` with the plugin update.
+
+- **A branch you had already pushed no longer brings back a task status an earlier close
+  settled.** `/review-close` Step 4a merges a pushed branch instead of rebasing it. Under `pr`, a
+  branch cut before an earlier close's squash still carries that close's claim commits, and the
+  merge worked from the branch's fork point. Where the target had since moved a task back (a
+  release), the merge took the branch's stale claim at exit 0, with no conflict and no line saying
+  so. The same merge re-applied lines the earlier squash landed and the target later removed, put
+  back a task body a later close had archived, and could conflict on shared docs the squash carried.
+  The arm now first merges that close's recorded PR head with `git merge -s ours`, which changes no
+  file, and then the branch, so only the branch's commits past that head count, as on the
+  local-only arm. A status conflict that remains means two actors moved it, and the close stops.
+  The new `published_merge.py flatten` then folds the two merges into one ordinary merge of the
+  branch with the same files, so that merge does not stay in your history and another branch inside
+  the earlier PR head is still held back (`REPLAY 0`) rather than read as merged. One cost: if that earlier
+  squash was reverted on `main`, the branch's commits it held are dropped, as the local-only arm
+  already drops them; the check in the bullet above now stops the close on such a head, unless it
+  reads `BLIND`, where you delete the ref (`git update-ref -d refs/sysop/merged-pr-heads/<PR>`).
+  `resolve_append_conflict.py index` no longer takes `--since`. Scripts changed, so run
+  `install.sh --update` with the plugin update.
+
+- **When `/review-close` Step 2b blocks a target, the close now asks what to do and can fix it
+  on the branch.** Step 2b used to list the violations and stop "until fixed or waived", with no
+  next step. Fixing on the branch then tripped three later gates: Step 2b's own leak check read
+  the fix as another session's work, Step 4a found the branch moved since review, and Step 3b
+  refused the branch's now-stale pending doc. An attended close now asks, per blocked target:
+  **fix it on the branch now**, **hold it out of this close**, **waive it**, or **stop**. A fix is
+  one commit (`feature_branch.py fix-commit`, which refuses `tasks/` paths and stray changes),
+  recorded as the reviewed commit. The pending doc's `branch_tip:` is re-stamped with
+  `pending_doc_hold.py restamp` once you confirm its `summary:` still fits, and the old tip is kept
+  in `branch_tip_was:`. Then Step 2b re-reviews the whole target once, and the reviewer is asked
+  whether each test the fix adds would fail without it. If that re-check blocks too, the question
+  comes back without the fix option. A void verdict, or a security gate that could not run, is
+  never offered the fix. A rejected branch is not asked about, and a `--headless` close stops as
+  before. `--prepare` and `--unattended` closes keep holding the branch as before. Step 8 gains a `2b BLOCKED:` row. Scripts changed, so run `install.sh --update` with the plugin
+  update, and every project's next close re-runs its Step 2b reviews once.
+
+- **The skills now say to brace a variable before a colon in a `git show <rev>:<path>` read.**
+  In zsh, the default shell on macOS, a letter after `$name:` is a modifier even inside double
+  quotes: `"$branch:tasks/…"` applies `:t`, and git is handed `<branch tail>asks/…` and fails.
+  `/review-close` Step 2d told the runner only to quote that operand. It and the reviewer prompts
+  in `/review-close`, `/codebase-review` and `/security-audit` now say to write
+  `"refs/heads/${branch}:tasks/${entry}"` or `"${sha}:${entry}"`. Skill text only; no script
+  changed. Every project's next close re-runs its Step 2b reviews once, because the
+  Step 2b text their recorded verdicts are keyed on changed.
+
+- **A project with a convention map and no `map:` program now has the map in its review.**
+  `/review-close` Step 2b gave a project's path-routed rules (`.claude/convention_map.project.md`
+  and `.claude/convention_map.md`) to the convention reviewer only when `## Convention sections`
+  named a program to cut them. Without one, the map reached no reviewer, and the step's "hand the
+  agent the map" named no file. Step 2b now cuts each target's copy itself, keeping every map
+  section the target's diff may reach by the security map's rule. It hands the copy to the reviewer
+  with a `READ:` receipt, as it hands a program's. Expect a larger convention review (one measured
+  project's copies ran about 23,000 to 27,000 characters) and verdicts on rules it did not check before.
+  A section whose heading path is still a pack placeholder (`<api module>`) stays in the copy, and
+  the reviewer is told it binds nothing. A project that declares a program still gets its program's
+  copy. Every project's next close reviews each target afresh once, because the Step 2b text the
+  verdicts are keyed on changed.
+
+- **`/review-close` stops at its first command when the skill and `sysop/scripts/` come from
+  different releases.** The plugin delivers the skills and updates by commit; `sysop/scripts/`
+  updates only when you run `install.sh --update`. New skill text could therefore run against an
+  older script, and where it passed an argument the old script did not read, the script exited
+  0 and dropped it (a hold's reason was recorded as `-`). The skill's `close_arms.py begin` line
+  now carries a `scripts=` stamp, a digest of the scripts it shipped with, and `begin` refuses
+  any other stamp, naming `sysop-update.sh` as the fix. An older install refuses the stamped
+  line the same way, so **every `/review-close` from the plugin stops at `begin` until you run
+  `install.sh --update`**. The skills the installer copies are not affected, but a copy of
+  `/review-close` you made yourself (such as `.claude/skills/my-review-close/`) now stops after
+  any update that changes a script: copy the installed skill's `begin` line into it.
+  When an update keeps a script you edited while upstream's copy differs from the one your edit
+  was based on, the lock now records it as
+  `kept_behind_upstream`, with the copy your edit was based on as `kept_base`, and `begin` prints
+  a `KEPT:` line for each such script and goes on. An update back to that copy with `--ref`, or
+  an upstream revert to it, clears the entry; after an update back to an older release, a kept
+  copy can instead hold a change that release lacks, and the update says so.
+  Taking upstream's copy with `--accept-upstream <path>` clears it; a copy you merged with
+  upstream's change by hand still differs from upstream, so it stays listed until you take
+  upstream's copy and re-apply your edit. If you keep your own edits to
+  `close_arms.py` itself, its stamp stays old and `begin` refuses: take upstream's copy, then
+  re-apply your edit. The other skills that call `sysop/scripts/` have no such check yet.
+
+- **A renamed file is no longer missed by the checks that decide what changed.** Git pairs a
+  move it finds similar enough (unedited or lightly edited) and lists it under its new name only.
+  So `/review-close` Step 3 read a code file renamed to a documentation-shaped name
+  (`hooks/pre-commit` to `pre-commit.sample`, `foo.py` to `foo.py.bak`) as a doc-only diff and
+  skipped verification, a file moved out of `frontend/` left `frontend/` out of the list that
+  decides whether the frontend build runs, and `4a-post`, the fix-at-close check and Step 3's
+  run-level "is there code anywhere in this close" check read the same kind of list. All of them
+  now run `git diff --name-only --no-renames`, which lists the old path as a deletion beside the
+  new one. The shipped `pre-merge-commit` hook and its python example do the same, so a merge that
+  renames a `.py` file still counts as changing Python. The `pre-commit` hook skeleton and the
+  python example filtered their staged files with `--diff-filter=ACM`, which drops a paired
+  rename, so a moved file skipped every check; they now use `ACMR`, and the python example diffs
+  a moved file against its old path, so only the lines a move adds are checked and moving a file
+  that already held a violation is not blocked. `install.sh --update` refreshes
+  `sysop/scripts/hooks/` only where you have not edited a hook, and it does not re-arm hooks: run
+  `sysop/scripts/install_hooks.sh` after the update, and in a hook you edited, change
+  `--diff-filter=ACM` to `ACMR` (and, if your checks read added lines per file, diff a renamed
+  file together with its old path, as the python example's `staged_diff` does). `/claim-task`'s
+  overlap advisory now reports a task naming a file another branch moved to a different folder,
+  and `/security-audit` findings on a file moved since the scan are marked stale. Both are
+  scripts (`scope_overlap.py`, `ingest_security_report.py`), so this needs `install.sh --update`
+  beside the plugin update.
+
+- **The `pre-commit-tasks-validate` example hook no longer blocks every `tasks/` commit when
+  `tasks/index.yml` is a symlink.** It exported the staged `tasks/` folder by itself, so in a
+  repository whose `tasks/index.yml` is a relative link to a file elsewhere in the repository (a
+  layout `claim_task.sh` supports) the exported link pointed at nothing, and every commit that
+  touched `tasks/` was blocked. The hook now runs `validate_tasks.py --quiet --staged`, which
+  exports the link's staged target beside it and reads the main checkout's locks from any
+  worktree; a passing run prints nothing. The hook still runs only when a staged path is under
+  `tasks/` or `sysop/runtime/locks/`, so a commit that changes the index only through its link
+  target is not validated, as before. If you copied this block into your own hook, copy it again
+  after `install.sh --update`: it needs this release's `validate_tasks.py`. A worktree on a branch
+  cut before the update uses the main checkout's copy; with no copy that has `--staged`, the hook
+  blocks with a line telling you to run the update.
+
+- **`/claim-task`'s claim and release commits hold only their own task's status change, and the
+  other shared-checkout commits leave another session's task-index edit alone.** `claim_task.sh
+  --commit-claim` committed the whole working copy of `tasks/index.yml`, so another claim's
+  uncommitted flip, or a task `/review-close` had filed, landed under this claim's subject; the
+  release commits of `/claim-task` Steps 7d and 7f were a `git add` and a plain `git commit`, which
+  took the same edits plus anything else staged. Both now commit the last commit's task index with
+  only this task's change, built without touching git's index until the commit lands, so nothing is
+  left staged when one fails; the release runs as the new `claim_task.sh --commit-release <id>`,
+  which `--release` now prints as its next step. Each stops, naming the commit, if another
+  session's commit lands inside its own `git commit`, since its tree would undo that commit, and
+  a merge in progress in the main checkout is reported as another session's to finish, not this
+  claim's to abort. `close_batch.sh` stops when anything but `review_tasks.md` is staged, before
+  its first rewrite or, if a change is staged while it runs, before its commit, naming the re-run
+  that resumes it; its lock-release-only run at Step 6 is not stopped. Step 1b's save and rotation
+  commits name their files. In Step 4a's conflict recipe,
+  `resolve_append_conflict.py index` stages the text it wrote and the gate is the new
+  `validate_tasks.py --staged`, which validates what the merge will commit (a symlinked
+  `tasks/index.yml` included), so a claim's flip made during the resolution no longer rides the
+  merge commit or fails the gate. A fix made at close
+  time no longer edits `tasks/index.yml`. `/triage`'s commits and `/claim-task`'s plan commit name
+  their one path, and `/codebase-review` and `/security-audit` check for a staged task index before
+  each commit, so a loop-mode install now ships `git_check.py` and one more allow rule (34). The
+  installer's allow list drops `Bash(git add tasks/index.yml)` and the `chore: release` commit rule,
+  which nothing runs now. This skill text needs the updated scripts: an older `claim_task.sh`
+  refuses `--commit-release` as an unknown flag, an older `validate_tasks.py` refuses `--staged`,
+  and a loop install without `git_check.py` stops at each review commit with `review_tasks.md`
+  written and staged but uncommitted, so run `install.sh --update` with the plugin update.
+- **`/review-close` files tasks and commits without taking another session's edit to the task
+  index, and `/claim-task` and `/auto-build` refuse to claim off the default branch.** The two
+  places a close files a task, the close notes at the start of Step 4d and Step 3c's unrunnable
+  smoke defects, ran `git add -- tasks/index.yml` after `/add-task`'s edit, so a claim's
+  uncommitted flip in the main checkout was committed under the close's subject; and the validator
+  they ran first on the working tree failed on that flip and told the runner to fix it. Both now
+  commit with `close_index.py --merge-target <branch> --file notes|smoke <ids> [--with <paths>]`,
+  which commits `HEAD`'s task index plus only the filed entries, their bodies and the named files
+  under `tasks/`, under the tracker lock and after validating that tree; the other writer's edit
+  stays on disk. Step 4c's consolidation commit and 4a-fix's fix commit now stop on a staged
+  `tasks/index.yml`, such as a person's `git add`, instead of
+  committing it, and so do Step 1b's save and rotation commits; the check also reads a symlinked
+  index's target. `/claim-task` Step 4a and `/auto-build` Step 5.0 check that the main checkout is on
+  the default branch before writing anything: under the `pr` merge policy a claim made while a
+  close held its integration branch left the flip, lock and worktree behind and then stopped the
+  close at Step 6. This skill text needs the updated script: an older `close_index.py` refuses
+  `--file` as "not a task id" before writing anything, so run `install.sh --update` with the plugin
+  update.
+- **`/review-close` commits the closed tasks' index flips and body moves at Step 4c item 4, and only
+  its own.** Before, they sat staged until item 7's commit. A `/claim-task` that committed its claim
+  in between (under the `direct` merge policy) took the close's `done` flips without the body moves, so `main` named archive bodies
+  that were still under `open/`, and the close then stopped at item 7. And the close's own commit
+  took a claim's uncommitted flip from the working tree, so a claim that then stopped left `main`
+  reading the task `in_progress` with no lock. `close_index.py --merge-target <branch>` now
+  commits, as `docs: close <ids>` and before it releases the tracker lock, `HEAD`'s task index with
+  this close's flips applied plus the moves, after validating that tree. Another writer's edit to
+  `tasks/index.yml` stays on disk, unstaged, and anything else staged stays staged; under `pr` a
+  claim's flip made during the close now stops Step 6's return to the default branch as a dirty
+  tree, where before it rode into the PR. A re-run keeps
+  a closed task's `completed_date`. This skill text needs the updated script: an older
+  `close_index.py` refuses `--merge-target` as "not a task id" before writing anything, so run
+  `install.sh --update` with the plugin update.
+- **`## Merge policy` takes one word on its line, and a section the reader cannot read stops the
+  close instead of pushing `main`.** A note on the same line as the word, such as
+  `pr — main is protected` or `pr (squash)`, now stops `/review-close` at its first step and
+  `close_batch.sh` without `--merge-target`. Before, the first word was taken, so
+  `Direct pushes are rejected here, so: pr` read `direct`. Move the note to a later line. Also
+  read as `direct` before, and now stopped: the heading written as a setext heading
+  (`Merge policy` above `---`), as `## Merge-policy`, numbered (`## 6. Merge policy`), inside a
+  quote or a list item, with a non-breaking space or emphasis marks, or behind a zero-width or
+  other invisible character; a sub-heading such as `### Value` between the heading and the
+  word; and the word written as a heading (`## pr`). A line in a code block that starts with `#` and the words in any spelling, such as a
+  YAML `# merge_policy: pr` or a shell `# MERGE_POLICY=pr`, now stops the close too, as
+  `# Merge policy` already did: reword it. A byte-order mark at the start of the file no longer
+  hides a first-line `## Merge policy`. A section that is truly empty still reads the default
+  `direct`.
+- **Two `/review-close` runs started in the same second no longer share an arm receipt.**
+  `close_arms.py begin` names a close's receipt `sysop/runtime/close-arms/<id>.tsv` after the UTC
+  second and four random hex digits. When two closes in one repository drew the same id, the
+  second wrote into the first's receipt and took on its recorded arms, merge policy and harness.
+  `begin` now creates the receipt only if no file has that name, and draws a new id when one does.
+  A receipts directory `begin` cannot create or write in now stops the close with a
+  `close_arms: cannot create …` message (exit 2) instead of a Python traceback.
+- **A tag named like the default branch no longer stands in for it in the scripts.** In a
+  repository holding a tag `main` beside the branch `main`, git reads a bare `main` as the tag.
+  `cleanup_worktrees.sh --clean` could then remove a clean worktree whose branch only the tag
+  held (the branch itself was kept), and `close_batch.sh` could close a batch only the tag held,
+  under either merge policy. `claim_task.sh
+  --commit-claim` refused every claim ("the primary checkout is on 'heads/main'"), `close_batch.sh`
+  kept its batch locks, a batch claim's pre-claim pull fetched origin's tag (fast-forwarding onto
+  its commit, or reporting "Already up to date" over a stale branch), and `/sitrep`'s merged check, the scope-overlap diff and
+  `/claim-task`'s gitignored-file check read the tag's commit. Each now names `refs/heads/<branch>`
+  and reads the current branch with `git branch --show-current`.
+- **The same tag no longer stands in for the default branch in the skills' own commands.** Each
+  git command a skill prescribes that names the default branch as a revision or refspec now
+  writes `refs/heads/<default branch>`. Before, `/review-close`'s push sequence fetched origin's
+  tag at exit 0 and left `origin/main` stale, and its `direct` push and its `pr` integration
+  branch refused (`matches more than one`, `ambiguous object name`). Under `direct`, Step 4a
+  rebased an approved local-only branch onto the tag when the tag stood ahead of `main`, so its
+  fast-forward put the tag's unreviewed commit on `main` at exit 0; with the tag behind, the
+  fast-forward refused. A denied protected-branch push now gets its escape guidance in the
+  `refs/heads/` and `<SHA>:` forms too. The lock a claim writes
+  no longer suggests a `git diff` against a literal `main`, which was wrong on a `master`
+  repository too. A `## Convention sections` `map:` program receives branch names as before;
+  `WORKFLOW.md` § 6.1 now says to read them as `refs/heads/<name>`.
+- **A batch claim interrupted while it writes its lock no longer leaves an empty lock.** A Ctrl-C,
+  hangup or `kill` that landed in the instant `batch_work.sh` wrote `BATCH-<n>.lock` left the file
+  empty, and every lock reader saw a lock with no fields until `batch_work.sh --release` removed
+  it; a re-run of a new claim refused over it, and a re-run of an existing claim kept it without a
+  word. The lock is now written whole to a temporary file next to it and renamed into place, so
+  it is either absent or complete, and an empty lock left by an earlier version is replaced when
+  the claim is resumed.
+- **The tracker lock no longer refuses a claim or close as a disk fault when another finishes at
+  the same moment.** A batch claim, a close or one of the Python writers of `review_tasks.md` and
+  `tasks/index.yml` could refuse with "Could not write the tracker lock … no rival holder; the write
+  itself failed" (a claim leaving its batch `Pending`) when the other released the lock between the
+  first one's failed attempt and its check, or with "exists but is NOT a regular file" and an
+  `rm -rf` remedy aimed at the next holder's lock. Both cases now take the lock.
+- **A full disk no longer leaves the tracker lock wedged.** When the lock file could be created but
+  not written, the bash writers waited the whole wait, reported another process as the holder, and
+  left an empty lock that blocked every later claim and close until removed by hand. They now
+  remove the file they created and say the write failed, at once, as the Python writers already did.
+  A Ctrl-C, hangup or `kill` that lands while a bash writer is taking the lock no longer leaves an
+  empty lock behind, and now rarely leaves a stale one.
+- **A task claim on a full disk no longer blames a rival and leaves an empty lock.** When
+  `claim_task.sh --lock` could create the task's lock file but not write it, it said the task "was
+  claimed by another agent while this claim was setting up" and left an empty lock that every
+  reader took for a claim with no fields. It now removes the file it created, says the write
+  failed, and prints the same cleanup steps for the branch and worktree it made (and, for
+  `--clone`, the `git push origin --delete` for a branch it pushed). A Ctrl-C, hangup or `kill` in
+  the few milliseconds of that write is ignored, so it cannot leave an empty lock either. On
+  macOS's bash 3.2 a file-size limit no longer stops the claim before that point with no cleanup
+  steps.
+- **A batch claim started in the background by a script no longer dies on a later Ctrl-C.** A
+  job a script starts with `&` has SIGINT ignored, and on bash 5 `batch_work.sh` turned it back on
+  once the claim's critical section ended, so a SIGINT that arrived after that killed the claim; a
+  re-attach started that way could die before it built its worktree. Each signal is now left as
+  the claim found it.
+- **`claim_task.sh` and `batch_work.sh` refuse to run beside an older `_git_lib.sh`.** `--update`
+  keeps a `_git_lib.sh` you changed, and these scripts now need a helper added to it in this
+  release; without it a claim failed with `command not found` after making its branch and lock.
+  They now stop before writing anything and say to update the scripts together.
+
 ## 2026-12-07 — v0.2.11, private phases 514–516
 
 - **`v0.2.11`.** This snapshot is tagged `v0.2.11`, with a GitHub Release carrying this entry.

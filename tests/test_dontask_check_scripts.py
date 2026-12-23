@@ -878,33 +878,33 @@ CHAINED_SITES = {
         'python3 sysop/scripts/git_check.py head-is-not "<default branch>" && git push -u origin HEAD',
         'python3 sysop/scripts/git_check.py head-matches "merge/review-close-*" && <the write it guards>',
         # Rule B (Phase 422, `Q-665`): each write of the sequence after its own check.
-        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git fetch origin <default branch>',
+        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git fetch origin refs/heads/<default branch>',
         'python3 sysop/scripts/git_check.py head-is "<default branch>" && git merge --no-edit -m '
         '"merge origin/<default branch> (autonomous advance)" -m "<trailers the project\'s commit '
         'convention requires, one per line>" refs/remotes/origin/<default branch>',  # Phase 446: the ref the check reads
-        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git push origin "<SHA>:<default branch>"',
+        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git push origin "<SHA>:refs/heads/<default branch>"',
     ],
     "auto-build/SKILL.md": [
-        'python3 sysop/scripts/git_check.py file "<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>" && grep -niE -A1 '
-        "'^#+[[:space:]]*test[[:space:]]+decision\\b' \"<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>\"",
+        'python3 sysop/scripts/git_check.py file "<WORKTREE_PATH>/<BODY_PATH_FROM_REPO_ROOT>" && grep -niE -A2 '
+        "'^#+[[:space:]]*test[[:space:]]+decision\\b' \"<WORKTREE_PATH>/<BODY_PATH_FROM_REPO_ROOT>\"",
     ],
     "claim-task/SKILL.md": [
-        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git add tasks/index.yml && git commit -m "chore: release <CLAIM_ID>"',
-        # Step 7e's read-back (Phase 476, `Q-665`): the line /auto-build's item 3-record ships.
-        'python3 sysop/scripts/git_check.py file "<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>" && grep -niE -A1 '
+        # Step 7e's read-back (Phase 476, `Q-665`): /auto-build's item 3-record line, but for the placeholder's name.
+        'python3 sysop/scripts/git_check.py file "<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>" && grep -niE -A2 '
         "'^#+[[:space:]]*test[[:space:]]+decision\\b' \"<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>\"",
-        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git add "<BODY_PATH_AS_RESOLVED>" && git commit -m "plan: record reviewed plan for <CLAIM_ID>"',
-        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git add tasks/index.yml && git commit -m "chore: release <CLAIM_ID>"',
+        # Phase 526 (`Q-804`): the release commits run inside `claim_task.sh --commit-release`,
+        # and the plan commit names its one path.
+        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git add "<BODY_PATH_AS_RESOLVED>" && git commit -m "plan: record reviewed plan for <CLAIM_ID>" -- "<BODY_PATH_AS_RESOLVED>"',
     ],
     "document-work/SKILL.md": [
         'python3 sysop/scripts/git_check.py head-is-not "<default branch>" && git push -u origin HEAD',
     ],
     # Step 4's commits (Phase 422, `Q-665`): the HARD RULE's check is the merge target's.
     "review-close/SKILL.md": [
-        'python3 sysop/scripts/git_check.py head-is "<merge target>" && git add -- tasks/index.yml '
-        '<each other file those steps wrote> && git commit -m "docs: review-close file close notes '
-        '— <N> task(s)"',
-        'python3 sysop/scripts/git_check.py head-is "<merge target>" && git commit -m "docs: '
+        # Phase 525 (`Q-804`): item 6's filing commits through `close_index.py --file`, and item
+        # 7's commit stops on a staged `tasks/index.yml` (a claim's, left by a failed commit).
+        'python3 sysop/scripts/git_check.py head-is "<merge target>" && python3 '
+        'sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git commit -m "docs: '
         'consolidate documentation for <N> merged branches"',
         # Step 7 under `direct` (Phase 497, `Q-057`): the check before the append, and the commit.
         'python3 sysop/scripts/git_check.py head-is "<default branch>" && python3 '
@@ -917,18 +917,14 @@ CHAINED_SITES = {
         'python3 sysop/scripts/git_check.py head-is "<default branch>" && git add -u && git commit -m '
         '"docs: review-close commit <N> tracked edit(s) left in the main checkout"',
     ],
-    "review-close/steps/3c-signals.md": [
-        'python3 sysop/scripts/git_check.py head-is "<default branch>" && git add -- tasks/index.yml '
-        '<each other file those steps wrote> && git commit -m "docs: review-close file unrunnable '
-        'smoke — <N> task(s)"',
-    ],
     "review-close/steps/4a-fix.md": [
-        'python3 sysop/scripts/git_check.py head-is "<merge target>" && git add -- <each file the '
+        'python3 sysop/scripts/git_check.py head-is "<merge target>" && python3 '
+        'sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git add -- <each file the '
         'fixes edited> && git commit -m "docs: review-close fix at close — <N> note(s)"',
     ],
     "review-close/steps/4b-batches.md": [
         'python3 sysop/scripts/git_check.py head-is "<merge target>" && git add review_tasks.md && '
-        'git commit -m "docs: close Batch <N1>, <N2>, <N3>"',
+        'git commit -m "docs: close Batch <N1>, <N2>, <N3>" -- review_tasks.md',
     ],
     "review-close/steps/4d-pr.md": [
         'python3 sysop/scripts/git_check.py head-is "<integration branch>" && git push origin '
@@ -951,6 +947,10 @@ DECISION_SITES = {
         'python3 sysop/scripts/git_check.py ancestor "refs/remotes/origin/<default branch>" '
         '"refs/heads/<default branch>"',
     ],
+    # Phase 525 (`Q-804`): a claim stops before its flip when the checkout is off the default
+    # branch; the flip is a heredoc in a block of its own, so the check stands alone before it.
+    "auto-build/SKILL.md": ['python3 sysop/scripts/git_check.py head-is "<default branch>"'],
+    "claim-task/SKILL.md": ['python3 sysop/scripts/git_check.py head-is "<default branch>"'],
 }
 
 

@@ -24,6 +24,7 @@ Read `.claude/settings.json` (and `.claude/settings.local.json` if present — a
 - `Bash(python sysop/scripts/archive_review_tasks.py:*)`
 - `Bash(python3 sysop/scripts/archive_review_tasks.py:*)`
 - `Bash(.venv/bin/python3 sysop/scripts/archive_review_tasks.py:*)` — back-compat only for a hand-typed venv invocation. `archive_review_tasks.py` imports no yaml at all, so the bare rule above is what the skills prescribe
+- `Bash(python3 sysop/scripts/git_check.py:*)` — the check chained before each commit, that no `tasks/index.yml` change is staged
 - `Bash(git add review_tasks.md)` — Step 7's task-loss protection commit
 - `Bash(git add:*)` — Step 7 also stages `review_tasks_archive.md`, whose own name no literal rule covers (it is staged as its **own** command precisely because `git add` is all-or-nothing across pathspecs)
 - `Bash(git commit -m "docs: *)` — the `docs:` commit Step 7 and the Step 9 promotion/demotion commits use
@@ -331,7 +332,7 @@ If yes:
   git add -A -- .claude/convention_map.project.md
   git add -A -- .claude/security_map.md
   git add -A -- .claude/security_map.project.md
-  git commit -m "docs: update convention_map.md and security_map.md coverage"
+  python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git commit -m "docs: update convention_map.md and security_map.md coverage"
   ```
   Both the base maps and the `.project.*` overlays are listed because either can carry this step's hygiene edits: per the bullet above, hygiene on a **locally-authored overlay section** goes to the overlay, while hygiene on a **core/pack-shipped section** edits the base copy. The overlays do not exist in the source repo, so those two lines will report `fatal: pathspec … did not match any files` there — expected, read past it. **One path per invocation** is the load-bearing part: `git add` is all-or-nothing across its pathspecs, so a single unmatched pathspec aborts the whole invocation and stages *none* of the others. Write these out as plain commands — **not** a `for … done` loop. `for` and `done` are not documented command separators, so no allow-rule matches a looped invocation and `dontAsk` auto-denies the entire staging step; `-A` so a path a later step *deleted* stages as a deletion, `--` so a path beginning with `-` is never read as a flag.
 
@@ -489,6 +490,10 @@ search path, after which every command in that block fails with `command not fou
 produced findings, and the rest silently return nothing, so you would report a clean
 result over a remainder you never actually read. If a command reports `command not
 found`, say so in your output and stop — do not report over a partial scan.
+
+Brace a variable that sits before a colon: `"${sha}:${entry}"`, never `"$sha:…"`.
+zsh applies modifiers such as `:c` and `:t` inside double quotes, so
+`"$sha:core/…"` mangles the revision and git reads nothing.
 
 Do NOT create new files either — no scratch scripts, no notes, no probe files, not
 even untracked ones, anywhere in the repository. Compute from a heredoc, or write only
@@ -853,8 +858,10 @@ After writing to `review_tasks.md`, **always commit the changes** so they surviv
 ```bash
 git add review_tasks.md
 git add review_tasks_archive.md 2>/dev/null   # may not exist yet — see below
-git commit -m "docs: add Round <N> tasks to review_tasks.md"
+python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git commit -m "docs: add Round <N> tasks to review_tasks.md"
 ```
+
+If the check exits non-zero, stop and report its lines: a staged `tasks/index.yml` is another session's or a person's change, not this round's to commit or to unstage.
 
 This prevents task loss when `/review-close` later stashes uncommitted changes for branch merges.
 
@@ -965,7 +972,7 @@ If Step 8 produced convention candidates in `sysop/runtime/pending-docs/conventi
    git add -A -- .claude/semgrep/
    git add -A -- sysop/scripts/hooks/pre-commit
    git add -A -- review_tasks.md
-   git commit -m "docs: promote <N> conventions from Round <N>" -m "Promotion summary: <N> total (<M> mechanical / <K> prose)"
+   python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git commit -m "docs: promote <N> conventions from Round <N>" -m "Promotion summary: <N> total (<M> mechanical / <K> prose)"
    ```
 
    > **Why one `git add` per path, and why not a loop.** `git add` is **all-or-nothing across its pathspecs** — one pathspec matching nothing aborts the whole invocation (`fatal: pathspec '<path>' did not match any files`) and stages **none** of the others. `2>/dev/null` only hides the message. A single command listing every candidate path therefore staged **nothing** wherever any listed path was absent — which is *always* in the source repo, where the `.project.*` overlays do not exist — and the `git commit` on the next line then ran against whatever the index already held, recording an empty or unrelated commit under a "promote N conventions" subject. Per-path invocations fix that: `-A` so a path the demotion step *deleted* is staged as a deletion rather than skipped (a `[ -e "$p" ]` existence guard silently drops those), and `--` so a path beginning with `-` is never read as a flag.
@@ -1023,7 +1030,7 @@ This is the **FP-driven** half of convention demotion. Tier 1 (Step 2a-4) static
    git add -A -- .claude/semgrep/
    git add -A -- sysop/scripts/hooks/pre-commit
    git add -A -- review_tasks.md
-   git commit -m "docs: retire <N> conventions from Round <N>" -m "Demotion summary: <N> retired (<B> blocking / <A> advisory-or-prose)"
+   python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && git commit -m "docs: retire <N> conventions from Round <N>" -m "Demotion summary: <N> retired (<B> blocking / <A> advisory-or-prose)"
    ```
 
 This closes the demotion half of the loop: a rule that keeps firing on non-violations is caught at triage → recorded round-attributed in the ledger → retired once the staleness survives across rounds → the gate stops halting commits on a convention the codebase has outgrown. Symmetric to the promotion loop above. The one principled asymmetry: promotion *recomputes* recurrence from durable findings (a true positive becomes a task), while demotion must *maintain* the ledger (a stale positive becomes nothing, so its verdict would otherwise be thrown away) — see WORKFLOW.md §3.5.

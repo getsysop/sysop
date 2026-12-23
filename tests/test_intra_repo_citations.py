@@ -176,7 +176,7 @@ CITATION_ANCHORS = {
     # something the code does not do.
     ("core/companion/scripts/batch_work.sh", "review_index.py:50"):
         'TASKS_FILE = os.path.join(REPO_ROOT, "review_tasks.md")',
-    ("core/companion/scripts/claim_task.sh", "self_check.sh:146-151"):
+    ("core/companion/scripts/claim_task.sh", "self_check.sh:150-155"):
         "then verify PyYAML on THAT interpreter",
     # Phase 256. `Q-375`'s design rests on this note: widening the batch-header
     # counter without its `H3_HEADER_RE` sibling leaves the counter unreachable
@@ -199,7 +199,7 @@ CITATION_ANCHORS = {
     # `claim_record.py`, so its citation names the script and its sibling's line moved up.
     ("core/skills/review-close/SKILL.md", "claim_record.py:93"):
         'emits `fence + "markdown"` below',
-    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1683"):
+    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1692"):
         "and not line.strip().strip(mark[0])",
     ("core/skills/auto-fix/SKILL.md", "archive_review_tasks.py:175"):
         "Merged|Complete",
@@ -235,17 +235,17 @@ CITATION_ANCHORS = {
     # skill derives the next batch number. These two are the only writers of
     # `### Batch` headers in the tree and both do, file-globally, which is why
     # the comment now cites them by line.
-    ("core/companion/scripts/batch_work.sh", "codebase-review/SKILL.md:171"):
+    ("core/companion/scripts/batch_work.sh", "codebase-review/SKILL.md:172"):
         "next_batch_number",
-    ("core/companion/scripts/batch_work.sh", "security-audit/SKILL.md:188"):
+    ("core/companion/scripts/batch_work.sh", "security-audit/SKILL.md:189"):
         "next_batch_number",
     # Phase 211's round found the same struck premise in review_index.py's own
     # docstring — the copy where it is load-bearing, since it justifies the
     # scoping decision. The author-side sweep missed it because the sentence
     # wraps across two lines there and the grep was line-oriented.
-    ("core/companion/scripts/review_index.py", "codebase-review/SKILL.md:171"):
+    ("core/companion/scripts/review_index.py", "codebase-review/SKILL.md:172"):
         "next_batch_number",
-    ("core/companion/scripts/review_index.py", "security-audit/SKILL.md:188"):
+    ("core/companion/scripts/review_index.py", "security-audit/SKILL.md:189"):
         "next_batch_number",
     ("core/skills/review-close/SKILL.md", "intake/SKILL.md:121"):
         "tasks/schema.md",

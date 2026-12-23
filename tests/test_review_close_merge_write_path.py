@@ -657,7 +657,7 @@ def test_the_step4c_heredoc_reports_its_own_exit_status(skill: str):
     script now runs as a call of its own, so its exit is the call's, and the step says
     to stop on anything but 0."""
     flat = " ".join(skill.split())
-    call = 'python3 sysop/scripts/close_index.py "<roadmap id>" "<roadmap id>" ```'
+    call = 'python3 sysop/scripts/close_index.py --merge-target "<merge target>" "<roadmap id>" "<roadmap id>" ```'
     assert call in flat, "close_index.py no longer ends its own fenced call"
     assert "**Its exit must be 0**: anything else means the rows above are incomplete" in flat, (
         "nothing checks the consolidation script's exit status, so a crash after the "

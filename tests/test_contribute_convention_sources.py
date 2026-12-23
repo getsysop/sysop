@@ -245,6 +245,9 @@ def test_the_archiver_moves_rounds_out_and_keeps_their_headings(tmp_path):
     assert carries(step3, "a partly archived round has its `## Round N` heading in both files")
 
 
+_INDEX_CHECK = 'python3 sysop/scripts/git_check.py nothing-staged "tasks/index.yml" && '
+
+
 def _promotion_fence(writer: str) -> list[str]:
     """The ONE fenced block in `writer`'s SKILL.md that commits a promotion."""
     lines = (SKILLS / writer / "SKILL.md").read_text(encoding="utf-8").splitlines()
@@ -258,7 +261,9 @@ def _promotion_fence(writer: str) -> list[str]:
                 cur = None
             continue
         if cur is not None:
-            cur.append(line.strip())
+            # Since Phase 526 (`Q-804`) each review-skill commit is chained after the
+            # staged-index check; the commit itself is what this reads.
+            cur.append(line.strip().removeprefix(_INDEX_CHECK))
     hits = [b for b in blocks if any(ln.startswith('git commit -m "docs: promote') for ln in b)]
     assert len(hits) == 1, f"{writer}: expected one promotion commit block, found {len(hits)}"
     return hits[0]

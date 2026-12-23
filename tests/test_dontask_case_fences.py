@@ -5,7 +5,7 @@ trusted scratch consumer (`tools/phase420_probe.py`; the log is `tools/phase476_
 `case 7 in *'<'*) echo bad ;; esac` alone is denied, and so are an `exit` anywhere (`echo ok;
 exit 3`), `[[ … ]]`, `v='7'` followed by `echo "$v"` (where `v='7'` alone and `echo "$HOME"`
 were admitted, and `echo "$TARGET_DATE"` alone was denied), `VAR=$(…)`, a quoted `$(…)`, `pwd -P`, `mkdir`, `date -v`/`-j`, and a `grep` whose regex
-holds `{1,6}`. Admitted: `if [ … ]; then …; fi`, `>&2`, `date -u +…`, `grep -niE -A1` with `^#+`
+holds `{1,6}`. Admitted: `if [ … ]; then …; fi`, `>&2`, `date -u +…`, `grep -niE -A2` with `^#+`
 and `\\b`, a `python3 -` heredoc under the seeded `Bash(python3 -:*)` rule, and
 `git_check.py` under its own rule. So a placeholder guard written as `case … exit N ;; esac`
 stopped the whole block, and the three that shipped (`/claim-task` Step 7e's Test-decision
@@ -155,8 +155,10 @@ def _shell_part(body: str) -> list[str]:
 
 
 READBACK = ("python3 sysop/scripts/git_check.py file \"<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>\" "
-            "&& grep -niE -A1 '^#+[[:space:]]*test[[:space:]]+decision\\b' "
+            "&& grep -niE -A2 '^#+[[:space:]]*test[[:space:]]+decision\\b' "
             "\"<WORKTREE_PATH>/<BODY_PATH_AS_RESOLVED>\"")
+# `/auto-build` has no resolver step, so its placeholder says which root it is relative to.
+BUILD_READBACK = READBACK.replace("<BODY_PATH_AS_RESOLVED>", "<BODY_PATH_FROM_REPO_ROOT>")
 
 
 @pytest.mark.parametrize("path,anchor,first", [
@@ -171,8 +173,8 @@ def test_each_former_case_fence_is_one_admitted_call(path: Path, anchor: str, fi
 
 def test_claim_task_and_auto_build_read_the_record_back_with_one_line() -> None:
     """`/auto-build`'s item 3-record says it ships the same shape as `/claim-task` Step 7e."""
-    for path in (CLAIM, BUILD):
-        assert sum(1 for _, b in _executable_fences(text_of(path)) if READBACK in b) == 1, path
+    for path, line in ((CLAIM, READBACK), (BUILD, BUILD_READBACK)):
+        assert sum(1 for _, b in _executable_fences(text_of(path)) if line in b) == 1, path
 
 
 # ── executed ──────────────────────────────────────────────────────────────────────────────

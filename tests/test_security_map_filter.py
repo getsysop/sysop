@@ -29,6 +29,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from skill_runner_text import text_of  # noqa: E402
+from _copy_end import sections_of  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "core" / "companion" / "scripts"
@@ -640,7 +641,14 @@ def test_the_arm_measures_the_cut_copy(repo, pad, arm):
         .replace("## `.github/workflows/*.yml` — CI Configuration\n- **Check:** A08 pinned actions\n", big))
     commit(repo, "pad")
     p = run(repo)
-    assert len(copy_of(p)) == 10_000 + pad, p.stdout
+    copy = copy_of(p)
+    # A copy handed by path ends on its end line, which the arm and `COPY:` do not count; a
+    # pasted one is the map's text alone.
+    name = Path(lines(p, "COPY")[0].rsplit(" (", 1)[0]).name
+    cut = sections_of(copy, name) if arm == "file" else copy
+    assert "END OF COPY" not in cut
+    assert len(cut) == 10_000 + pad, p.stdout
+    assert lines(p, "COPY")[0].endswith(f"({10_000 + pad:,} characters)")
     assert lines(p, "ARM") == [arm]
 
 

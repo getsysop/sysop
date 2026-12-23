@@ -833,6 +833,8 @@ def _sitrep_survey_over(tmp_path, monkeypatch, default_branch="main", other=()):
     monkeypatch.setattr(ss, "_commits_ahead_of_main", lambda b, r: [])
     monkeypatch.setattr(ss, "_commits_unpushed", lambda b, r: 0)
     monkeypatch.setattr(ss, "_find_discrepancies", lambda *a, **k: list(other))
+    # Phase 537: the recorded-head check runs its own git, which this tree (no repo) cannot serve.
+    monkeypatch.setattr(ss, "_reverted_head_lines", lambda root, default: [])
     return ss.run_survey()
 
 
@@ -875,7 +877,8 @@ def test_sitrep_the_state_arm_routes_even_without_the_input_list(tmp_path):
         has_branch=True, has_flag=False, flag_reason="", total_tasks=1, doc_worked_tasks=0,
         state=ss._LOCK_UNREADABLE_STATE, next_action="repair y")
     base = dict(timestamp=datetime.now(timezone.utc), main_root=tmp_path, head_short="a",
-                discrepancies=[], stale_days=7, open_roadmap_ids=["OPEN-1"])
+                discrepancies=[], stale_days=7, open_roadmap_ids=["OPEN-1"],
+                frontier=ss.Frontier(has_focus=True, focus=1, ready=["OPEN-1"]))
     assert ss._recommended_next(ss.Survey(tasks=[ts], review_batches=[], **base)).command == "repair x"
     assert ss._recommended_next(ss.Survey(tasks=[], review_batches=[rb], **base)).command == "repair y"
     assert "batch 3: repair y" in ss._suggested_order(ss.Survey(tasks=[], review_batches=[rb], **base))
@@ -1024,6 +1027,7 @@ def test_sitrep_an_unreadable_round_receipt_is_named_and_does_not_gate(tmp_path,
     monkeypatch.setattr(ss, "_git", lambda *a, **k: "")
     monkeypatch.setattr(ss, "resolve_default_branch", lambda root: "main")
     monkeypatch.setattr(ss, "_read_worktrees", lambda root: [])
+    monkeypatch.setattr(ss, "_reverted_head_lines", lambda root, default: [])  # Phase 537: its own git
     survey = ss.run_survey()
     assert survey.unreadable_inputs == [], survey.unreadable_inputs
     assert [x.kind for x in survey.discrepancies] == ["round receipt unreadable"] * 3

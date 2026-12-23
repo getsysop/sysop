@@ -80,7 +80,7 @@ def _prepare_close(root: Path) -> str:
     sys.path.insert(0, str(SCRIPT.parent))
     import close_arms
     r = subprocess.run([sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", "",
-                        *sorted(close_arms.ARMS)], cwd=root, capture_output=True, text=True, env=_ENV)
+                        f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS)], cwd=root, capture_output=True, text=True, env=_ENV)
     assert r.returncode == 0, r.stderr
     return r.stdout.split()[1]
 
@@ -610,7 +610,7 @@ def test_harness_resumable_for_each_prepared_harness(repo, harness_case):
 
 
 def test_prepare_resume_cannot_cross_harnesses(repo: Path) -> None:
-    from close_arms import ARMS
+    from close_arms import ARMS, SCRIPTS_DIGEST
 
     run = _begin(repo)
     for state in run["states"].values():
@@ -618,7 +618,7 @@ def test_prepare_resume_cannot_cross_harnesses(repo: Path) -> None:
     (Path(run["DIR"]) / "questions.md").write_text("", encoding="utf-8")
     env = dict(_ENV, SYSOP_CODEX_LIFECYCLE="1")
     opened = subprocess.run(
-        [sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", "--prepare", *sorted(ARMS)],
+        [sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", "--prepare", f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS)],
         cwd=repo, env=env, capture_output=True, text=True,
     )
     assert opened.returncode == 0, opened.stderr
@@ -639,7 +639,7 @@ def test_prepare_resume_cannot_cross_harnesses(repo: Path) -> None:
 def test_finish_refuses_a_codex_receipt_that_is_not_a_prepare(repo: Path, flags: str) -> None:
     """Phase 512's round (lens A, R2): a Codex receipt opened as a merge or a dry run must not
     finish a prepare, or the run is marked prepared by a close that never ran Step 2a for it."""
-    from close_arms import ARMS
+    from close_arms import ARMS, SCRIPTS_DIGEST
 
     run = _begin(repo)
     for state in run["states"].values():
@@ -647,7 +647,7 @@ def test_finish_refuses_a_codex_receipt_that_is_not_a_prepare(repo: Path, flags:
     (Path(run["DIR"]) / "questions.md").write_text("", encoding="utf-8")
     env = dict(_ENV, SYSOP_CODEX_LIFECYCLE="1")
     opened = subprocess.run(
-        [sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", flags, *sorted(ARMS)],
+        [sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", flags, f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS)],
         cwd=repo, env=env, capture_output=True, text=True,
     )
     assert opened.returncode == 0, opened.stderr
@@ -658,7 +658,7 @@ def test_finish_refuses_a_codex_receipt_that_is_not_a_prepare(repo: Path, flags:
 
 
 def test_a_codex_prepare_carries_the_default_branch_record_to_the_resume(repo: Path) -> None:
-    from close_arms import ARMS, append, receipt
+    from close_arms import ARMS, SCRIPTS_DIGEST, append, receipt
 
     run = _begin(repo)
     for state in run["states"].values():
@@ -666,7 +666,7 @@ def test_a_codex_prepare_carries_the_default_branch_record_to_the_resume(repo: P
     (Path(run["DIR"]) / "questions.md").write_text("", encoding="utf-8")
     env = dict(_ENV, SYSOP_CODEX_LIFECYCLE="1")
     arms = [sys.executable, str(SCRIPT.parent / "close_arms.py")]
-    opened = subprocess.run([*arms, "begin", "--prepare", *sorted(ARMS)],
+    opened = subprocess.run([*arms, "begin", "--prepare", f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS)],
                             cwd=repo, env=env, capture_output=True, text=True)
     assert opened.returncode == 0, opened.stderr
     prep = opened.stdout.split()[1]
@@ -680,7 +680,7 @@ def test_a_codex_prepare_carries_the_default_branch_record_to_the_resume(repo: P
     assert manifest["reviewed"]["main"] == pinned
 
     def resume_records():
-        o = subprocess.run([*arms, "begin", f"--resume {run['RUN']}", *sorted(ARMS)],
+        o = subprocess.run([*arms, "begin", f"--resume {run['RUN']}", f"scripts={SCRIPTS_DIGEST}", *sorted(ARMS)],
                            cwd=repo, env=env, capture_output=True, text=True)
         assert o.returncode == 0, o.stderr
         cid = o.stdout.split()[1]
@@ -695,3 +695,162 @@ def test_a_codex_prepare_carries_the_default_branch_record_to_the_resume(repo: P
     out = resume_records()
     assert f"NOT REVIEWED: main moved from the reviewed {pinned} to {now}" in out.splitlines()
     assert f"REVIEWED: main {pinned}" not in out.splitlines()
+
+
+# --- `begin`'s `ON DISK` line: what a prepare knows of a branch's docs and locks ---------------
+# A headless prepare on a newer model went looking for a branch's pending doc with a `find` of
+# its own into the branch worktree, which `dontAsk` denies and which halts the prepare. `begin`
+# already reads those files to hash them, so it prints what it found.
+
+COLLECT = REPO / "core/companion/scripts/pending_doc_collect.py"
+PREPARE_STEP = REPO / "core/skills/review-close/steps/prepare-resume.md"
+
+
+def _on_disk(root: Path, *branches: str) -> dict:
+    r = _run(root, "begin", "main", *branches)
+    assert r.returncode == 0, r.stderr
+    lines = r.stdout.splitlines()
+    first = next(i for i, ln in enumerate(lines) if ln.startswith("ON DISK "))
+    assert not any(ln.startswith("STATE ") for ln in lines[first:]), lines
+    return {ln[len("ON DISK "):].split(": ", 1)[0]: ln for ln in lines[first:]}
+
+
+def _collect(root: Path, ws: Path, branch: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(COLLECT), "collect", str(ws), branch], cwd=root,
+                          capture_output=True, text=True, env=_ENV)
+
+
+def _close_run_module():
+    sys.path.insert(0, str(SCRIPT.parent))
+    import close_run
+    return close_run
+
+
+def test_begin_names_each_branchs_docs_and_locks(repo: Path) -> None:
+    found = _on_disk(repo, "feat/a", "feat/b")
+    assert found == {
+        "feat/a": "ON DISK feat/a: pending doc feat-a.md (its workspace); lock T-1.lock",
+        "feat/b": "ON DISK feat/b: no pending doc; no lock",
+    }
+
+
+def test_begin_says_where_a_doc_on_main_is(repo: Path, tmp_path: Path) -> None:
+    src = tmp_path / "wt-a/sysop/runtime/pending-docs/feat-a.md"
+    dest = repo / "sysop/runtime/pending-docs"
+    dest.mkdir(parents=True)
+    src.rename(dest / "feat-a.md")
+    assert _on_disk(repo, "feat/a")["feat/a"] == \
+        "ON DISK feat/a: pending doc feat-a.md (main checkout); lock T-1.lock"
+
+
+def test_begin_flags_a_claim_with_no_doc_where_the_collect_refuses(repo: Path, tmp_path: Path) -> None:
+    """The tail is a statement about Step 3b, so it is held to Step 3b's own script: with the
+    doc `begin` adds no tail; without it `begin` adds the tail and the collect exits 8."""
+    tail = _close_run_module().UNDOCUMENTED
+    wt = tmp_path / "wt-a"
+    assert tail not in _on_disk(repo, "feat/a")["feat/a"]
+    (wt / "sysop/runtime/pending-docs/feat-a.md").unlink()
+    assert _on_disk(repo, "feat/a")["feat/a"] == f"ON DISK feat/a: no pending doc; lock T-1.lock; {tail}"
+    refused = _collect(repo, wt, "feat/a")
+    assert refused.returncode == 8, refused.stdout + refused.stderr
+
+
+def test_begin_adds_no_tail_for_a_batch_lock_alone(repo: Path, tmp_path: Path) -> None:
+    """A review batch's lock is not a claim Step 3b refuses on, so the line names it and stops."""
+    wt = tmp_path / "wt-a"
+    (wt / "sysop/runtime/pending-docs/feat-a.md").unlink()
+    locks = repo / "sysop/runtime/locks"
+    (locks / "T-1.lock").rename(locks / "BATCH-7.lock")
+    assert _on_disk(repo, "feat/a")["feat/a"] == "ON DISK feat/a: no pending doc; lock BATCH-7.lock"
+    assert _collect(repo, wt, "feat/a").returncode != 8
+
+
+def test_begin_flags_a_task_lock_beside_a_batch_lock(repo: Path, tmp_path: Path) -> None:
+    """One task lock is enough, and only `BATCH-<digits>.lock` is a batch's: the collect's rule."""
+    wt = tmp_path / "wt-a"
+    (wt / "sysop/runtime/pending-docs/feat-a.md").unlink()
+    locks = repo / "sysop/runtime/locks"
+    tail = _close_run_module().UNDOCUMENTED
+    (locks / "BATCH-7.lock").write_text(f"batch: 7\nbranch: feat/a\nworkspace: {wt}\n", encoding="utf-8")
+    assert _on_disk(repo, "feat/a")["feat/a"] == \
+        f"ON DISK feat/a: no pending doc; lock BATCH-7.lock, T-1.lock; {tail}"
+    (locks / "T-1.lock").rename(locks / "BATCH-X.lock")
+    assert _on_disk(repo, "feat/a")["feat/a"] == \
+        f"ON DISK feat/a: no pending doc; lock BATCH-7.lock, BATCH-X.lock; {tail}"
+    assert _collect(repo, wt, "feat/a").returncode == 8
+
+
+def test_prepare_step_reads_the_line_begin_prints() -> None:
+    text = " ".join(PREPARE_STEP.read_text(encoding="utf-8").split())
+    tail = _close_run_module().UNDOCUMENTED
+    assert "one `ON DISK <branch>: …` line per branch" in text
+    assert "its `ON DISK` line" in text  # item 5: it goes in the branch's STATE file
+    assert f"`{tail.split(':')[0]}`" in text  # item 6 reports the line by the script's words
+    assert "Copy it into the branch's `STATE` file, and look in no branch's workspace for either." in text
+    assert "It is what `begin` saw as the prepare opened: Step 3b decides at the resume." in text
+    assert "Name no branch's workspace in a command or a file read of your own" in text
+    assert "under `--headless` a `find`, `ls` or `git -C` you add with that path is denied" in text
+
+
+def test_begin_prints_one_line_per_branch_whatever_a_file_is_named(repo: Path, tmp_path: Path) -> None:
+    """A pending doc's name is a file name, and a newline in one must not start a second line
+    the runner would read as `begin`'s own."""
+    docs = tmp_path / "wt-a/sysop/runtime/pending-docs"
+    (docs / "feat-a.md").rename(docs / "x\nON DISK other: forged.md")
+    r = _run(repo, "begin", "main", "feat/a", "feat/b")
+    assert r.returncode == 0, r.stderr
+    lines = [ln for ln in r.stdout.splitlines() if ln.startswith("ON DISK ")]
+    assert lines == [
+        "ON DISK feat/a: pending doc x?ON DISK other: forged.md (its workspace); lock T-1.lock",
+        "ON DISK feat/b: no pending doc; no lock",
+    ]
+
+
+def test_begin_names_a_doc_once_when_the_lock_spells_the_worktree_another_way(repo: Path, tmp_path: Path) -> None:
+    """`claim_task.sh` records `workspace: <root>/../<name>`, and `git worktree list` gives the
+    resolved path: one directory, read twice, must not print as two docs (the round's lens A)."""
+    wt = tmp_path / "wt-a"
+    (repo / "sysop/runtime/locks/T-1.lock").write_text(
+        f"task: T-1\nbranch: feat/a\nworkspace: {repo}/../wt-a\n", encoding="utf-8")
+    assert (repo / ".." / "wt-a").resolve() == wt.resolve()
+    assert _on_disk(repo, "feat/a")["feat/a"] == \
+        "ON DISK feat/a: pending doc feat-a.md (its workspace); lock T-1.lock"
+
+
+def test_begin_names_every_doc_and_only_this_branchs(repo: Path, tmp_path: Path) -> None:
+    """Two docs for the branch are both named; a branch whose name only starts the same
+    (`feat/ab`) lends neither its doc nor its lock."""
+    docs = tmp_path / "wt-a/sysop/runtime/pending-docs"
+    (docs / "second.md").write_text(_doc("feat/a"), encoding="utf-8")
+    (docs / "other.md").write_text(_doc("feat/ab"), encoding="utf-8")
+    locks = repo / "sysop/runtime/locks"
+    (locks / "T-2.lock").write_text("task: T-2\nbranch: feat/ab\n", encoding="utf-8")
+    (locks / "T-3.lock").write_text("task: T-3\nbranch: xfeat/a\n", encoding="utf-8")
+    assert _on_disk(repo, "feat/a")["feat/a"] == \
+        "ON DISK feat/a: pending doc feat-a.md (its workspace), second.md (its workspace); lock T-1.lock"
+
+
+def test_begin_counts_a_many_digit_batch_lock_as_a_batchs(repo: Path, tmp_path: Path) -> None:
+    (tmp_path / "wt-a/sysop/runtime/pending-docs/feat-a.md").unlink()
+    locks = repo / "sysop/runtime/locks"
+    (locks / "T-1.lock").rename(locks / "BATCH-12.lock")
+    assert _on_disk(repo, "feat/a")["feat/a"] == "ON DISK feat/a: no pending doc; lock BATCH-12.lock"
+
+
+def test_begin_keeps_a_name_from_forging_the_line(repo: Path, tmp_path: Path) -> None:
+    """A `;` in a name could put the tail's words where item 6 of the prepare matches them; a
+    lock's name is escaped as a doc's is; an ordinary non-ASCII name prints unchanged."""
+    docs = tmp_path / "wt-a/sysop/runtime/pending-docs"
+    (docs / "feat-a.md").rename(docs / "Übersicht; claimed with no pending doc.md")
+    locks = repo / "sysop/runtime/locks"
+    (locks / "T-1.lock").rename(locks / "T\r1;x.lock")
+    assert _on_disk(repo, "feat/a")["feat/a"] == \
+        "ON DISK feat/a: pending doc Übersicht? claimed with no pending doc.md (its workspace); lock T?1?x.lock"
+
+
+def test_begin_survives_a_stdout_that_cannot_encode_a_name(repo: Path, tmp_path: Path) -> None:
+    docs = tmp_path / "wt-a/sysop/runtime/pending-docs"
+    (docs / "feat-a.md").rename(docs / "Übersicht.md")
+    r = _run(repo, "begin", "main", "feat/a", env=dict(_ENV, PYTHONIOENCODING="ascii"))
+    assert r.returncode == 0, r.stderr
+    assert "ON DISK feat/a: pending doc ?bersicht.md (its workspace); lock T-1.lock" in r.stdout.splitlines()

@@ -223,10 +223,8 @@ _FIELD_REGEXES = {
 # Same grammar as validate_tasks.py's _TASK_ID_RE and tasks/schema.md § Task ID.
 # Deliberate duplicate rather than an import: this file is a hook, executed by the
 # harness independently of the validator, so a hook that fails because a sibling
-# script was missing from a partial install is worse than the duplication — the
-# same reasoning the git-common-dir resolution carries in claim_task.sh /
-# batch_work.sh / close_batch.sh / next_task.py / validate_tasks.py /
-# scope_overlap.py. Keep the two in step: tests/test_parse_subagent_envelope.py
+# script was missing from a partial install is worse than the duplication. Keep
+# the two in step: tests/test_parse_subagent_envelope.py
 # asserts they are character-identical.
 #
 # Phase 159a widened this from `^[A-Z][A-Z0-9]*-[A-Z0-9][A-Z0-9-]*$`, which was
@@ -251,11 +249,19 @@ _PHASE_MAX_LEN = 32
 
 
 def _main_repo_root(cwd: str) -> str:
-    """Resolve the main repo root (handles worktrees via git-common-dir)."""
+    """Resolve the main repo root (handles worktrees via git-common-dir).
+
+    git's discovery variables are dropped: an inherited `GIT_DIR` outranks `git -C`,
+    and the envelopes, and the sweep that deletes old diagnostics, would land in the
+    repository it names. Inline, because this hook imports no sibling script.
+    """
     try:
         cp = subprocess.run(
             ["git", "-C", cwd, "rev-parse", "--git-common-dir"],
             capture_output=True, text=True, timeout=5, check=False,
+            env={k: v for k, v in os.environ.items()
+                 if k not in ("GIT_DIR", "GIT_WORK_TREE",
+                              "GIT_COMMON_DIR", "GIT_INDEX_FILE")},
         )
     except (subprocess.SubprocessError, OSError):
         return cwd

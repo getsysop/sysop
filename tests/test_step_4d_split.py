@@ -135,7 +135,7 @@ def _prepare_close(root: Path) -> str:
     sys.path.insert(0, str(SCRIPT.parent))
     import close_arms
     r = subprocess.run([sys.executable, str(SCRIPT.parent / "close_arms.py"), "begin", "",
-                        *sorted(close_arms.ARMS)], cwd=root, capture_output=True, text=True, env=_ENV)
+                        f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS)], cwd=root, capture_output=True, text=True, env=_ENV)
     assert r.returncode == 0, r.stderr
     return r.stdout.split()[1]
 
@@ -889,7 +889,8 @@ def test_the_section_tells_the_runner_to_pass_keep_locks_at_4c() -> None:
     t = text_of(SKILL)
     c4 = t[t.index("### 4c. Consolidate Pending Documentation"):t.index("### 4d.")]
     assert ("Under `--request-review`, put `--keep-locks` before the ids: "
-            "`python3 sysop/scripts/close_index.py --keep-locks \"<roadmap id>\" …`.") in c4
+            "`python3 sysop/scripts/close_index.py --keep-locks --merge-target \"<merge target>\" "
+            "\"<roadmap id>\" …`.") in c4
     assert "run Step 4c item 4's `tasks/index.yml` script with `--keep-locks` before its ids." in _section()
 
 

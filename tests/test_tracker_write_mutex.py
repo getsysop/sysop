@@ -856,6 +856,7 @@ _INLINE_EXEMPT = {
     ("review-close/SKILL.md", "documentary only"): "narrative, no call",
     ("review-close/SKILL.md", "put `--keep-locks` before the ids"): "the fenced call below, which has it",
     ("roadmap/SKILL.md", "Unblock-the-human-first"): "the human clears the flag",
+    ("sitrep/SKILL.md", "waits only on its `user_action` step"): "the human clears the flag",
 }
 
 
@@ -889,3 +890,540 @@ def test_the_python_writers_wait_no_longer_than_the_bash_one():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert 300 > mod.DEFAULT_WAIT + 60, mod.DEFAULT_WAIT
+
+
+class TestAHolderThatReleasesIsNotAWriteFault:
+    """A failed create followed by an absent file was read as a write fault, and the
+    claim refused itself with the disk-fault message beside a rival that had simply
+    released between the create and the test. Under the full suite's load that window
+    opened four times in `TestTwoConcurrentClaims`, each time as a batch left
+    `Pending` and "no rival holder; the write itself failed".
+
+    `set -C` reports "the file exists" and "the write cannot happen" as one failed
+    redirect, so all the bash helper can observe of the race is: the create failed and
+    `-e` finds nothing. The `date` shim below produces exactly that, deterministically.
+    `date` is called inside each create attempt (for the `since:` line), so the shim
+    also counts attempts, and every test asserts the count so a refactor that moves the
+    call cannot turn a test into a vacuous pass. A write that genuinely cannot happen
+    repeats, so it must still be named a write failure, promptly, and never the
+    "locked by another Sysop process" refusal with its `rm -f` remedy.
+    """
+
+    def _bash(self, tmp_path, shim, wait):
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        lock = locks.parent / "tracker.write.lock"
+        marker = tmp_path / "attempts"
+        script = (
+            f'M={marker}; L={lock}; NOWHERE={tmp_path / "nowhere" / "x"}\n'
+            'date() { n=$(cat "$M" 2>/dev/null || echo 0); n=$((n + 1)); '
+            'echo "$n" >| "$M"; ' + shim + ' command date "$@"; }\n'
+            f'tracker_lock_acquire "{locks}" "probe"; rc=$?\n'
+            f'grep -q "^holder_pid: $$\\$" "{lock}" 2>/dev/null && echo OWNED\n'
+            'tracker_lock_release; exit $rc')
+        env = dict(os.environ, SYSOP_TRACKER_LOCK_WAIT=wait)
+        r = subprocess.run(["bash", "-c", f'source "{GIT_LIB}" || exit 99\n{script}'],
+                           cwd=str(tmp_path), capture_output=True, text=True, env=env,
+                           timeout=60)
+        attempts = int(marker.read_text()) if marker.exists() else 0
+        return r, attempts, locks
+
+    @pytest.mark.parametrize("wait", ["0", "5"])
+    def test_a_holder_gone_after_the_failed_create_is_retried(self, tmp_path, wait):
+        """First attempt: something occupies the path at the create and `-e` then
+        finds nothing. Second attempt: the path is free. The claim must take it; a
+        wait of 0 included, so the retry sits before the wait's break."""
+        shim = ('if [ "$n" -eq 1 ]; then ln -s "$NOWHERE" "$L"; '
+                'else rm -f "$L"; fi;')
+        r, attempts, _ = self._bash(tmp_path, shim, wait)
+        assert attempts == 2, f"the shim fired {attempts} times\n{r.stderr}"
+        assert r.returncode == 0, r.stderr
+        assert "OWNED" in r.stdout, "the acquire returned 0 without writing its own lock"
+        assert "no rival holder" not in r.stderr, r.stderr
+
+    def test_a_holder_seen_between_misses_restarts_the_count(self, tmp_path):
+        """The bound is on CONSECUTIVE misses. Attempts: 1 nothing at the path, 2 a rival
+        holds it (a wait), 3 and 4 nothing again, 5 free. Counting all misses would refuse
+        at attempt 4 as a write failure, beside a lock that was taken and released."""
+        shim = ('case "$n" in 1|3) rm -f "$L"; ln -s "$NOWHERE" "$L";; '
+                '2) rm -f "$L"; printf "holder_pid: 1\\n" >| "$L";; '
+                '4) :;; *) rm -f "$L";; esac;')
+        r, attempts, _ = self._bash(tmp_path, shim, "5")
+        assert attempts == 5, f"the shim fired {attempts} times\n{r.stderr}"
+        assert r.returncode == 0, r.stderr
+        assert "OWNED" in r.stdout
+        assert "no rival holder" not in r.stderr, r.stderr
+
+    def test_the_count_does_not_carry_into_a_second_acquire(self, tmp_path):
+        """Two misses then a take, a release, then one miss and a take, in ONE shell. A
+        count that outlived its call (a lost `local`) refuses the second as a write
+        failure on its first miss."""
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        lock = locks.parent / "tracker.write.lock"
+        marker = tmp_path / "attempts"
+        script = (
+            f'M={marker}; L={lock}; NOWHERE={tmp_path / "nowhere" / "x"}\n'
+            'date() { n=$(cat "$M" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >| "$M"; '
+            'case "$n" in 1|2|4) rm -f "$L"; ln -s "$NOWHERE" "$L";; *) rm -f "$L";; esac; '
+            'command date "$@"; }\n'
+            f'tracker_lock_acquire "{locks}" "one" || exit 11\n'
+            'tracker_lock_release\n'
+            f'tracker_lock_acquire "{locks}" "two" || exit 12\n'
+            'tracker_lock_release\nexit 0')
+        r = subprocess.run(["bash", "-c", f'source "{GIT_LIB}" || exit 99\n{script}'],
+                           cwd=str(tmp_path), capture_output=True, text=True, timeout=60,
+                           env=dict(os.environ, SYSOP_TRACKER_LOCK_WAIT="5"))
+        assert int(marker.read_text()) == 5, r.stderr
+        assert r.returncode == 0, r.stderr
+
+    def test_a_create_whose_write_fails_is_a_write_failure_not_a_rival(self, tmp_path):
+        """A full disk or a quota usually lets the create through and fails the write. In
+        one redirect that left an empty file the absence test read as a rival: a full
+        wait, "locked by another Sysop process", and an orphan no release could clear.
+        `ulimit -f 0` (with SIGXFSZ ignored) is that write failing after the create."""
+        import time
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        t0 = time.monotonic()
+        # `/bin/bash` where it is 3.2 (macOS): that bash flushed the failed `printf`'s
+        # buffer onto the caller's stdout.
+        sh = "/bin/bash" if os.path.exists("/bin/bash") else "bash"
+        r = subprocess.run(
+            [sh, "-c", f'source "{GIT_LIB}" || exit 99\ntrap "" XFSZ\nulimit -f 0\n'
+                       f'tracker_lock_acquire "{locks}" "probe"'],
+            cwd=str(tmp_path), capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, SYSOP_TRACKER_LOCK_WAIT="5"))
+        elapsed = time.monotonic() - t0
+        assert r.returncode == 1, r.stderr
+        assert "no rival holder" in r.stderr, r.stderr
+        assert "locked by another Sysop process" not in r.stderr, r.stderr
+        assert elapsed < 4, f"took {elapsed:.1f}s; a write failure must not wait"
+        assert not (locks.parent / "tracker.write.lock").exists(), (
+            "the empty file the failed write left would wedge every later claim and close")
+        assert r.stdout == "", f"the record leaked onto the caller's stdout: {r.stdout!r}"
+
+    def test_the_non_regular_precheck_takes_one_look(self):
+        """`[ -e ] && [ ! -f ]` read a holder that released between its two looks as
+        "not a regular file" and printed `rm -rf` for the next holder's live lock. The
+        precheck must be positive tests only, which no regular-file holder can satisfy."""
+        src = GIT_LIB.read_text()
+        start = src.index("tracker_lock_acquire() {")
+        body = src[start:src.index("\n}\n", start)]
+        assert '[ ! -f "$lock_file" ]' not in body
+        assert '[ -d "$lock_file" ] || [ -p "$lock_file" ]' in body
+
+    def test_a_fifo_at_the_mutex_path_is_still_diagnosed(self, tmp_path):
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        os.mkfifo(locks.parent / "tracker.write.lock")
+        r = subprocess.run(
+            ["bash", "-c", f'source "{GIT_LIB}" || exit 99\ntracker_lock_acquire "{locks}" "x"'],
+            cwd=str(tmp_path), capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, SYSOP_TRACKER_LOCK_WAIT="1"))
+        assert r.returncode == 1 and "NOT a regular file" in r.stderr, r.stderr
+
+    def _run(self, tmp_path, script, wait="1"):
+        return subprocess.run(["bash", "-c", f'source "{GIT_LIB}" || exit 99\n{script}'],
+                              cwd=str(tmp_path), capture_output=True, text=True, timeout=60,
+                              env=dict(os.environ, SYSOP_TRACKER_LOCK_WAIT=wait))
+
+    def test_a_character_device_at_the_mutex_path_is_diagnosed_in_both_twins(
+            self, tmp_path, capsys):
+        """A noclobber create OPENS a character device: without the `-c` test, two
+        acquirers both returned 0 through a symlink to `/dev/null`, an exclusion breach."""
+        import _tracker_lock
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        (locks.parent / "tracker.write.lock").symlink_to("/dev/null")
+        r = self._run(tmp_path, f'tracker_lock_acquire "{locks}" "x"')
+        assert r.returncode == 1 and "NOT a regular file" in r.stderr, r.stderr
+        assert _tracker_lock.acquire(str(locks), "x", holder="t") is None
+        assert "NOT a regular file" in capsys.readouterr().err
+
+    def test_a_socket_at_the_mutex_path_is_diagnosed(self, tmp_path, monkeypatch):
+        """Bound by bare name from inside the directory: a full temp path overflows
+        `AF_UNIX`'s length limit on macOS."""
+        import socket
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        monkeypatch.chdir(locks.parent)
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            sock.bind("tracker.write.lock")
+            r = self._run(tmp_path, f'tracker_lock_acquire "{locks}" "x"')
+            assert r.returncode == 1 and "NOT a regular file" in r.stderr, r.stderr
+        finally:
+            sock.close()
+
+    def test_a_caller_with_noclobber_on_still_writes_its_record(self, tmp_path):
+        """The record goes in with `>|`: a plain `>` refused every acquire from a caller
+        running under `set -C` as a write failure."""
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        r = self._run(tmp_path, f'set -C\ntracker_lock_acquire "{locks}" "x" || exit 1\n'
+                                f'grep -q "^holder_pid: $$\\$" "{locks.parent}/tracker.write.lock" '
+                                '|| exit 2\ntracker_lock_release')
+        assert r.returncode == 0, r.stderr
+
+    def test_the_python_twin_reads_a_symlink_to_a_live_lock_as_a_holder(
+            self, tmp_path, monkeypatch, capsys):
+        """As bash does: a symlink whose target exists is held, not a write fault."""
+        import _tracker_lock
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        (tmp_path / "real.lock").write_text("holder_pid: 1\nholder: rival.sh\n")
+        (locks.parent / "tracker.write.lock").symlink_to(tmp_path / "real.lock")
+        monkeypatch.setenv("SYSOP_TRACKER_LOCK_WAIT", "0")
+        assert _tracker_lock.acquire(str(locks), "x", holder="t") is None
+        err = capsys.readouterr().err
+        assert "locked by another Sysop process" in err and "no rival holder" not in err, err
+
+    def test_the_python_precheck_survives_a_symlink_loop(self, tmp_path, monkeypatch, capsys):
+        """`os.stat` on a symlink loop raises ELOOP; the precheck must not let it escape."""
+        import _tracker_lock
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        lock = locks.parent / "tracker.write.lock"
+        lock.symlink_to(lock)
+        monkeypatch.setenv("SYSOP_TRACKER_LOCK_WAIT", "0")
+        assert _tracker_lock.acquire(str(locks), "x", holder="t") is None
+        assert "no rival holder" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("sig", ["TERM", "HUP", "INT"])
+    def test_a_signal_between_the_create_and_the_write_strands_nothing(self, tmp_path, sig):
+        """Callers arm their release trap only after the acquire returns, so a signal
+        landing after the create and before the write stranded a lock no release
+        matched (empty, when it was two steps). A `printf` function shadows the builtin
+        inside the write and signals the caller's own shell mid-write: the shell must
+        survive it, finish, and release. TERM and HUP are what this catches (without the
+        guard both are red); INT passes either way here, because a non-interactive bash
+        waiting on a foreground child exits on SIGINT only if the child died of it too.
+        It stays as the third signal the guard names."""
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        lock = locks.parent / "tracker.write.lock"
+        fired = tmp_path / "fired"
+        script = (
+            f'printf() {{ case "$*" in *holder_pid:*) : >| "{fired}"; kill -{sig} $$; '
+            'sleep 0.2;; esac; builtin printf "$@"; }\n'
+            f'tracker_lock_acquire "{locks}" "x" || exit 1\n'
+            "trap 'tracker_lock_release' EXIT\n"
+            "echo ALIVE")
+        r = self._run(tmp_path, script, wait="5")
+        assert fired.exists(), "the shim never ran inside the write"
+        assert "ALIVE" in r.stdout, f"the caller died mid-acquire (rc={r.returncode})"
+        assert r.returncode == 0, r.stderr
+        assert not lock.exists(), "the lock outlived its holder"
+
+    @pytest.mark.parametrize("exit_path", ["taken", "write-failed", "create-failed"])
+    @pytest.mark.parametrize("traps", ["custom", "default"])
+    def test_the_callers_traps_come_back_exactly(self, tmp_path, exit_path, traps):
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        setup = {"taken": "",
+                 "write-failed": 'trap "" XFSZ; ulimit -f 0;',
+                 "create-failed": f'ln -s "{tmp_path}/nowhere/x" "{locks.parent}/tracker.write.lock";'}[exit_path]
+        mine = "trap 'echo i' INT; trap 'echo t' TERM; trap 'echo h' HUP;" if traps == "custom" else ""
+        script = (f'{mine} before="$(trap -p INT TERM HUP)"\n{setup}\n'
+                  f'tracker_lock_acquire "{locks}" "x"; rc=$?\n'
+                  'after="$(trap -p INT TERM HUP)"\ntracker_lock_release\n'
+                  '[ "$before" = "$after" ] || { echo "before[$before] after[$after]"; exit 3; }\n'
+                  'echo "rc=$rc"')
+        r = self._run(tmp_path, script, wait="1")
+        assert r.returncode == 0, r.stdout + r.stderr
+        want = "rc=0" if exit_path == "taken" else "rc=1"
+        assert want in r.stdout, r.stdout + r.stderr
+
+    @pytest.mark.parametrize("exit_path", ["taken", "write-failed", "create-failed"])
+    @pytest.mark.parametrize("shell", ["bash", "/bin/bash"])
+    def test_a_signal_ignored_at_entry_stays_ignored(self, tmp_path, shell, exit_path):
+        """A background job starts with SIGINT ignored. On bash 5.x `trap - INT` makes such
+        a signal live, and the `eval` meant to re-ignore it is refused: the restore once
+        ran `trap -` first, so the caller then died on SIGINT mid-claim, stranding the
+        mutex, while `trap -p` still printed it ignored. So this sends the signal, rather
+        than comparing `trap -p` text. bash 3.2 never reset it; bash 5.x is what CI runs."""
+        import signal as sigmod
+        if shell.startswith("/") and not os.path.exists(shell):
+            pytest.skip(f"no {shell}")
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        setup = {"taken": "",
+                 "write-failed": 'trap "" XFSZ; ulimit -f 0',
+                 "create-failed": f'ln -s "{tmp_path}/nowhere/x" "{locks.parent}/tracker.write.lock"'}[exit_path]
+        r = subprocess.run(
+            [shell, "-c", f'source "{GIT_LIB}" || exit 99\n{setup}\n'
+                          f'tracker_lock_acquire "{locks}" "x"\n'
+                          'kill -INT $$\nsleep 0.1\ntracker_lock_release\necho ALIVE'],
+            cwd=str(tmp_path), capture_output=True, text=True, timeout=60,
+            env=dict(os.environ, SYSOP_TRACKER_LOCK_WAIT="5"),
+            preexec_fn=lambda: sigmod.signal(sigmod.SIGINT, sigmod.SIG_IGN))
+        assert "ALIVE" in r.stdout, f"died on an ignored SIGINT (rc={r.returncode})"
+        if exit_path != "create-failed":
+            assert not (locks.parent / "tracker.write.lock").exists()
+
+    def test_the_signals_are_ignored_before_the_create(self):
+        """Ignoring them only after the create left a window that stranded empty locks
+        (13 in 480 real signals); the `printf` shim fires inside the write, so it cannot
+        see that ordering, and this pins it."""
+        src = GIT_LIB.read_text()
+        start = src.index("tracker_lock_acquire() {")
+        body = src[start:src.index("\n}\n", start)]
+        ignore = body.index("trap '' INT TERM HUP")
+        create = body.index('( set -C; : > "$lock_file" )')
+        assert ignore < create
+
+    def _py_race(self, monkeypatch, tmp_path, looks, wait="5", after_failed_create=False):
+        """Run the Python acquire with a regular-file holder at the path that releases
+        right after the first of `looks` (`(namespace, name)` pairs) answers on it. Each
+        test names the pre-fix look beside the fixed one, so it is red on the old code
+        whichever way the interpreter implements `os.path`. With `after_failed_create`
+        the release waits for a create to have failed with EEXIST: `conftest.py`'s write
+        guard calls `realpath` (an `lstat`) on the path before every `os.open`, and a
+        release fired there frees the lock before the create, so the old code passed."""
+        import _tracker_lock
+        locks = tmp_path / "sysop" / "runtime" / "locks"
+        locks.mkdir(parents=True)
+        lock = locks.parent / "tracker.write.lock"
+        lock.write_text("holder_pid: 1\nholder: rival.sh\n")
+        fired, armed = [], [not after_failed_create]
+        real_open = os.open
+
+        def open_noting_eexist(path, flags, *a, **k):
+            try:
+                return real_open(path, flags, *a, **k)
+            except FileExistsError:
+                if str(path) == str(lock):
+                    armed[0] = True
+                raise
+
+        if after_failed_create:
+            monkeypatch.setattr(os, "open", open_noting_eexist)
+
+        def wrap(real):
+            def look_then_release(path, *a, **k):
+                r = real(path, *a, **k)
+                if str(path) == str(lock) and armed[0] and not fired:
+                    fired.append(path)
+                    os.unlink(lock)
+                return r
+            return look_then_release
+
+        for ns, name in looks:
+            monkeypatch.setattr(ns, name, wrap(getattr(ns, name)))
+        monkeypatch.setenv("SYSOP_TRACKER_LOCK_WAIT", wait)
+        got = _tracker_lock.acquire(str(locks), "x", holder="t")
+        monkeypatch.undo()
+        return _tracker_lock, got, fired
+
+    def test_the_python_twin_reads_the_path_once_after_a_failed_create(
+            self, tmp_path, monkeypatch, capsys):
+        """`lexists()` then `exists()` read a holder that released between them as a
+        dangling symlink: a write failure, beside a lock that was simply free. One
+        `lstat` sees a regular file, a holder, and the next attempt takes it."""
+        tl, got, fired = self._py_race(monkeypatch, tmp_path,
+                                       [(os, "lstat"), (os.path, "lexists")],
+                                       after_failed_create=True)
+        try:
+            assert fired, "the race never fired: nothing called os.lstat on the lock"
+            assert got, capsys.readouterr().err
+            assert "no rival holder" not in capsys.readouterr().err
+        finally:
+            tl.release(got)
+
+    def test_the_python_precheck_reads_the_path_once(self, tmp_path, monkeypatch, capsys):
+        tl, got, fired = self._py_race(monkeypatch, tmp_path,
+                                       [(os, "stat"), (os.path, "exists")])
+        try:
+            assert fired, "the race never fired: nothing called os.stat on the lock"
+            err = capsys.readouterr().err
+            assert got, err
+            assert "NOT a regular file" not in err, err
+        finally:
+            tl.release(got)
+
+    def _assert_a_prompt_write_failure(self, r, attempts, elapsed):
+        assert r.returncode == 1, r.stderr
+        assert "no rival holder" in r.stderr, r.stderr
+        assert "locked by another Sysop process" not in r.stderr, r.stderr
+        assert "rm -f" not in r.stderr, (
+            "a write failure must not hand the operator a lock-removal remedy")
+        assert attempts == 3, f"{attempts} attempts; the bound is three\n{r.stderr}"
+        assert elapsed < 4, f"took {elapsed:.1f}s; a write failure must not wait"
+
+    def test_a_dangling_symlink_that_stays_is_still_a_write_failure(self, tmp_path):
+        import time
+        (tmp_path / "sysop" / "runtime").mkdir(parents=True)
+        (tmp_path / "sysop" / "runtime" / "tracker.write.lock").symlink_to(
+            tmp_path / "nowhere" / "x")
+        t0 = time.monotonic()
+        r, attempts, _ = self._bash(tmp_path, ":;", "5")
+        self._assert_a_prompt_write_failure(r, attempts, time.monotonic() - t0)
+
+    @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                        reason="root writes through a read-only mode")
+    def test_an_unwritable_runtime_dir_is_still_a_write_failure(self, tmp_path):
+        import time
+        runtime = tmp_path / "sysop" / "runtime"
+        (runtime / "locks").mkdir(parents=True)
+        runtime.chmod(0o555)
+        try:
+            t0 = time.monotonic()
+            # `_bash` makes `locks` with exist_ok semantics only via mkdir(parents=True),
+            # which would fail on the existing dir, so drive the same script directly.
+            marker = tmp_path / "attempts"
+            script = (
+                f'M={marker}\n'
+                'date() { n=$(cat "$M" 2>/dev/null || echo 0); echo $((n + 1)) >| "$M"; '
+                'command date "$@"; }\n'
+                f'tracker_lock_acquire "{runtime / "locks"}" "probe"')
+            r = subprocess.run(
+                ["bash", "-c", f'source "{GIT_LIB}" || exit 99\n{script}'],
+                cwd=str(tmp_path), capture_output=True, text=True, timeout=60,
+                env=dict(os.environ, SYSOP_TRACKER_LOCK_WAIT="5"))
+            attempts = int(marker.read_text()) if marker.exists() else 0
+            self._assert_a_prompt_write_failure(r, attempts, time.monotonic() - t0)
+        finally:
+            runtime.chmod(0o755)
+
+    @pytest.mark.parametrize("wait", ["0", "5"])
+    def test_the_python_twin_retries_a_holder_gone_after_the_failed_create(
+            self, tmp_path, monkeypatch, capsys, wait):
+        """In Python the errno is known: EEXIST with nothing at the path afterwards is
+        a holder that released, never a write fault (the dangling-symlink write fault
+        is pinned in `test_archive_tracker_mutex.py`)."""
+        import errno
+        import _tracker_lock
+        real_open, calls = os.open, []
+
+        def fake_open(path, flags, *rest):
+            if flags & os.O_EXCL and str(path).endswith("tracker.write.lock"):
+                calls.append(path)
+                if len(calls) == 1:
+                    raise FileExistsError(errno.EEXIST, "File exists", str(path))
+            return real_open(path, flags, *rest)
+
+        monkeypatch.setattr(_tracker_lock.os, "open", fake_open)
+        monkeypatch.setenv("SYSOP_TRACKER_LOCK_WAIT", wait)
+        got = _tracker_lock.acquire(str(tmp_path / "sysop/runtime/locks"), "x",
+                                    holder="t")
+        monkeypatch.undo()
+        try:
+            assert len(calls) == 2, calls
+            assert got, capsys.readouterr().err
+            assert f"holder_pid: {os.getpid()}" in Path(got).read_text()
+            assert "no rival holder" not in capsys.readouterr().err
+        finally:
+            _tracker_lock.release(got)
+
+
+def test_two_real_claims_across_a_widened_window_both_succeed(tmp_path):
+    """The race end to end, made deterministic by widening it: a copy of the shipped
+    `_git_lib.sh` sleeps between the failed create and the absence test, and claim B
+    starts only once claim A holds the mutex, so B's create fails while A holds and A
+    has released by the time B looks. Before the fix B refused with "no rival holder"
+    and left its batch `Pending` (measured 2 of 2); after it, both claim. If A outlasts
+    the sleep under load, B simply waits, and the test still passes, so it cannot
+    flake red; it can only lose its edge, which the deterministic shims above keep."""
+    import time
+    repo = _repo(tmp_path / "r", [(1, "Pending"), (2, "Pending")])
+    lib = repo / "sysop" / "scripts" / "_git_lib.sh"
+    src = lib.read_text()
+    anchor = '    if [ ! -e "$lock_file" ]; then\n'
+    assert src.count(anchor) == 1, "the widening anchor moved; re-aim this test"
+    lib.write_text(src.replace(anchor, "    sleep 2\n" + anchor))
+    _git(repo, "commit", "-qam", "widen the window")
+    env = dict(os.environ, SYSOP_TRACKER_LOCK_WAIT="60")
+
+    def claim(n):
+        return subprocess.Popen(["bash", "sysop/scripts/batch_work.sh", str(n)],
+                                cwd=str(repo), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, env=env)
+
+    a = claim(1)
+    deadline = time.monotonic() + 30
+    while not _mutex(repo).exists() and a.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    b = claim(2)
+    results = {1: (a.communicate(timeout=120)[0], a.returncode),
+               2: (b.communicate(timeout=120)[0], b.returncode)}
+    _assert_both_claimed(repo, results)
+    assert not _mutex(repo).exists()
+
+
+class TestTheBatchClaimLeavesAnIgnoredSignalIgnored:
+    """`claim_batch` arms `trap 'tracker_lock_release; exit 130' INT TERM` around the
+    critical section and then disarmed it with `trap - INT TERM`. On bash 5.x that
+    makes a signal IGNORED AT ENTRY live: a claim started as a background job (SIGINT
+    ignored) then died on the next SIGINT, after the claim. Reproduced before the
+    fix: a re-attach with SIGINT ignored died of it (rc -2) on bash 5.3 and finished
+    on 3.2. The wrapper now saves the INT and TERM dispositions before arming and
+    puts each back by `eval` when it had one.
+
+    The shim is an `echo` function: it signals the script's own shell at the first
+    top-level `echo` after the `claim_batch` call, so the signal lands after the
+    restore on both arms, and it records whether the mutex was still held then. Only
+    the INT cases on bash 5 can fail on the shells measured (bash 5.3.9 revives no
+    entry-ignored TERM or HUP, and 3.2.57 none); the rest run for a bash that differs."""
+
+    @staticmethod
+    def _claim_line():
+        lines = BATCH_WORK.read_text().splitlines()
+        hits = [i + 1 for i, ln in enumerate(lines)
+                if ln.startswith('claim_batch "$BATCH_NUM"')]
+        assert len(hits) == 1, hits
+        return hits[0]
+
+    @pytest.mark.parametrize("shell", ["bash", "/bin/bash"])
+    @pytest.mark.parametrize("sig", ["INT", "TERM", "HUP"])
+    @pytest.mark.parametrize("status", ["Pending", "In Progress"])
+    def test_a_signal_ignored_at_entry_stays_ignored_after_the_claim(
+            self, tmp_path, shell, sig, status):
+        import signal as sigmod
+        if shell.startswith("/") and not os.path.exists(shell):
+            pytest.skip(f"no {shell}")
+        repo = _repo(tmp_path / "r", [(1, status)])
+        fired = tmp_path / "fired"
+        shim = (
+            'echo() { if [[ ! -e "$FIRED" && "$BASH_SUBSHELL" -eq 0 && '
+            '"${#FUNCNAME[@]}" -le 2 && "${BASH_LINENO[0]}" -gt "$CLAIM_LINE" ]]; then '
+            'if [[ -e "$MUTEX" ]]; then : >| "$FIRED.held"; fi; : >| "$FIRED"; '
+            f'builtin kill -{sig} $$; fi; builtin echo "$@"; }}\nexport -f echo')
+        signum = getattr(sigmod, f"SIG{sig}")
+        env = dict(os.environ, FIRED=str(fired), MUTEX=str(_mutex(repo)),
+                   CLAIM_LINE=str(self._claim_line()))
+        r = subprocess.run(
+            [shell, "-c", f'{shim}\nexec {shell} "{BATCH_WORK}" 1'],
+            cwd=str(repo), capture_output=True, text=True, env=env, timeout=120,
+            preexec_fn=lambda: sigmod.signal(signum, sigmod.SIG_IGN))
+        assert fired.exists(), f"the shim never fired after the claim\n{r.stdout}{r.stderr}"
+        assert not (tmp_path / "fired.held").exists(), (
+            "the mutex was still held after claim_batch returned")
+        assert r.returncode == 0, (
+            f"died on an ignored SIG{sig} (rc={r.returncode})\n{r.stdout}{r.stderr}")
+        assert "Next steps" in r.stdout, r.stdout
+        assert _lock(repo, 1).is_file(), "no batch lock"
+        assert not _mutex(repo).exists(), "the mutex outlived the claim"
+
+    def test_the_wrapper_restores_rather_than_resets(self):
+        """`trap - INT TERM` after the body is the defect; each of the two signals the
+        wrapper arms is put back by `eval` when it had a disposition. Measured on bash
+        5.3.9 and 3.2.57, `trap -` revives only an entry-ignored SIGINT, so a TERM left
+        out fails no behavioural test here, and this pin is what catches it. HUP is not
+        touched: a second touch of HUP after the EXIT trap is armed (the acquire made
+        the first) costs the process its EXIT trap on SIGHUP."""
+        src = BATCH_WORK.read_text()
+        start = src.index("claim_batch() {")
+        body = src[start:src.index("\n}\n", start)]
+        code = "\n".join(ln for ln in body.splitlines() if not ln.lstrip().startswith("#"))
+        assert "HUP" not in code, code
+        assert "trap - INT TERM" not in code, code
+        arm = code.index("trap 'tracker_lock_release; exit 130' INT TERM")
+        body_call = code.index('_claim_batch_locked "$@" || rc=$?')
+        r_int = code.index('if [ -n "$saved_int" ]; then eval "$saved_int"; else trap - INT; fi')
+        r_term = code.index(
+            'if [ -n "$saved_term" ]; then eval "$saved_term"; else trap - TERM; fi')
+        assert code.index('saved_int="$(trap -p INT)"') < arm
+        assert code.index('saved_term="$(trap -p TERM)"') < arm
+        assert body_call < r_int and body_call < r_term
+

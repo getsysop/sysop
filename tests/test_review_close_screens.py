@@ -74,8 +74,7 @@ WORKFLOW = DOCS / "WORKFLOW.md"
 WORKFLOW_GUIDE = DOCS / "WORKFLOW_GUIDE.md"
 
 
-def _flat(text: str) -> str:
-    return re.sub(r"\s+", " ", text)
+from _prose_guard_helpers import flat as _flat  # noqa: E402
 
 
 def _text() -> str:

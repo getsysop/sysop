@@ -288,7 +288,7 @@ def test_policy_records_nothing_on_the_refusal(tmp_path):
         return subprocess.run([sys.executable, str(SCRIPTS / "close_arms.py"), *a], cwd=r,
                               capture_output=True, text=True, env=env)
 
-    p = run("begin", "", *sorted(close_arms.ARMS))
+    p = run("begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS))
     assert p.returncode == 0, p.stderr
     cid = p.stdout.split()[1]
     (r / "CLAUDE.md").write_text("# P\n\n```markdown\n## Merge policy\n\npr\n```\n")
@@ -296,7 +296,7 @@ def test_policy_records_nothing_on_the_refusal(tmp_path):
     assert p.returncode == 2 and "outside any code block" in p.stderr, (p.stdout, p.stderr)
     rows = (r / "sysop" / "runtime" / "close-arms" / f"{cid}.tsv").read_text().splitlines()
     assert not [x for x in rows if x.startswith("policy\t")], rows
-    assert run("begin", "", *sorted(close_arms.ARMS)).returncode == 2
+    assert run("begin", "", f"scripts={close_arms.SCRIPTS_DIGEST}", *sorted(close_arms.ARMS)).returncode == 2
 
 
 def _skip_without_claude_md():

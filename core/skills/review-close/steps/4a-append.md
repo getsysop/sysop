@@ -1,14 +1,14 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-append 03ad02a93ad1b079 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 4a-append 5e2264f0c7548503 "<skill directory>"
 ```
 
 It prints `LOADED: 4a-append`. **Exit 2**: stop and show its stderr.
 
 Three tracked files are appended to across branches as a matter of workflow, so a conflict in them is prescribed rather than exceptional — the first two by *every* branch, `tasks/notes.md` only by a branch that edited a consumer's existing ledger. **Never resolve the first two by stripping the `<<<<<<<`/`=======`/`>>>>>>>` markers and keeping both sides**; `tasks/notes.md` is the one exception and its bullet states the two properties that make it one. For an indented list marker-stripping is exactly the resolution that corrupts silently — verified by repro, not reasoned. **`resolve_append_conflict.py` resolves `tasks/index.yml` and `tasks/notes.md` from the merge stages, never from the markers**:
 
-- **`tasks/index.yml`** — **a conflict on a `status:` line is the one shape here that is NOT an append collision: two actors moved the same task's status, so report both values and STOP rather than resolving it** — unless Step 4a item 2's published arm traced the branch's side to a recorded PR head, which resolves it to the target's side. **Everything below is about the append case.** `/document-work` **requires** a branch that surfaces a follow-up to file it here: its otherwise-blanket "do NOT modify `tasks/index.yml`" rule carries one explicit carve-out, *"Filing a NEW follow-up task entry (id + body file under `tasks/open/`) IS allowed and is required when the work surfaces a follow-up that Step 3b would otherwise hard-fail on."* `/add-task` appends here too. So two branches filing follow-ups in one cycle collide deterministically — this is a conflict Sysop's own workflow prescribes, not an edge case. Git splits the entry into **two separate hunks** — the `id:` line and the `body:` line — and leaves every field the two entries share (`title` when identical, `phase`, `status`, `effort`, `blast_radius`, `user_action`, `depends_on`, `surfaced_by`) *outside* the markers as common context. Strip the markers and you get one entry holding **`id:` alone** while the next entry absorbs the whole shared field block plus a duplicate `body:` key. `yaml.safe_load` accepts it, the ids stay unique, and the damage is invisible to a diff read.
+- **`tasks/index.yml`** — **a conflict on a `status:` line is the one shape here that is NOT an append collision: two actors moved the same task's status, so report both values and STOP rather than resolving it**. **Everything below is about the append case.** `/document-work` **requires** a branch that surfaces a follow-up to file it here: its otherwise-blanket "do NOT modify `tasks/index.yml`" rule carries one explicit carve-out, *"Filing a NEW follow-up task entry (id + body file under `tasks/open/`) IS allowed and is required when the work surfaces a follow-up that Step 3b would otherwise hard-fail on."* `/add-task` appends here too. So two branches filing follow-ups in one cycle collide deterministically — this is a conflict Sysop's own workflow prescribes, not an edge case. Git splits the entry into **two separate hunks** — the `id:` line and the `body:` line — and leaves every field the two entries share (`title` when identical, `phase`, `status`, `effort`, `blast_radius`, `user_action`, `depends_on`, `surfaced_by`) *outside* the markers as common context. Strip the markers and you get one entry holding **`id:` alone** while the next entry absorbs the whole shared field block plus a duplicate `body:` key. `yaml.safe_load` accepts it, the ids stay unique, and the damage is invisible to a diff read.
 - **`review_tasks.md`** — see the paragraph below, which predates this section and still governs.
 - **`tasks/notes.md`** — the retired notes ledger (`tasks/README.md` § *The notes ledger*). **This is the one of the three where keeping both sides IS the resolution**, and that is a property of its shape rather than a relaxation: it is a flat list of independent one-line entries with no nesting, so a union has nothing to splice wrongly. Order carries no meaning — do not reorder to make the diff tidy, and do not merge two lines that look similar; they were written by different branches about different work. **Two properties make the union safe, and BOTH must hold.** **(1) The file is flat**: one line per note, no sub-bullets, no sections, no line continued across two lines. A nested list is the `tasks/index.yml` corruption above in a file with no validator behind it. **(2) Neither side DELETED a line, or its delete is kept.** A delete leaves the file perfectly flat, and this workflow *creates* deletes: `/add-task` Step 2 promotes a note by filing it as a task and removing its line, so a union of a promotion against another branch's append brings **the promoted note back**, now duplicating a filed task. Resolve it from the stages, from the top level:
 
@@ -24,33 +24,21 @@ It checks (1) in all three stages and writes stage 2's lines, less the lines the
 python3 sysop/scripts/resolve_append_conflict.py index
 ```
 
-**On Step 4a item 2's published arm, when item 1 printed `RECORDED HEAD: <ref>`**, stage 1 predates the claim commits that head contains, so read what the branch changed since it instead, with the ref and the branch written out:
-
-```bash
-python3 sysop/scripts/resolve_append_conflict.py index --since "<ref>" "<branch>"
-```
-
-Each `TARGET SIDE: <id> …` line it prints is a status it kept on the target's side; put `<branch>: <id> — target's side (PR #<N>'s head)` on Step 8.
-
-It starts from the merge target's file and changes only what the branch changed, copying each block verbatim from stage 3: it appends an entry the branch filed (`APPENDED:`), applies the branch's edit to an entry the target left as stage 1 had it (`APPLIED:`), removes an entry the branch removed (`REMOVED:`), and leaves out an entry the target removed (`KEPT OUT:`). It does not stage the file.
-- **Exit 0** prints those lines and `RESOLVED:`. Stage and gate it, below.
+It starts from the merge target's file and changes only what the branch changed, copying each block verbatim from stage 3: it appends an entry the branch filed (`APPENDED:`), applies the branch's edit to an entry the target left as stage 1 had it (`APPLIED:`), removes an entry the branch removed (`REMOVED:`), and leaves out an entry the target removed (`KEPT OUT:`). It stages the text it wrote, which resolves the conflict.
+- **Exit 0** prints those lines and `RESOLVED:`. Gate it, below.
 - **Exit 1** prints a `REFUSED:` line for each shape that needs a person and wrote nothing: both sides added the same id differently, both sides edited one entry, the branch edited an entry the target removed or removed one the target edited, the branch changed something outside `tasks:` (`phases:`, `schema_version:`), one side deleted `tasks/index.yml`, or a body file under `tasks/` conflicted too. Abort and 4a-SKIP the branch, per item 4.
 - **Exit 4** prints a `STATUS: <id> target <x>, branch <y>` line: two actors moved that task's status. Report both values and STOP.
-- **Exit 2**: nothing was written (the file is not conflicted here, PyYAML or git failed, the entries could not be mapped to the text, or `--since`'s ref already holds the whole branch, which item 1's `REPLAY 0` should have kept from merging); stop and show its line. **Exit 3**: an operand is still a placeholder; write it out and re-run.
+- **Exit 2**: nothing was staged, and nothing written unless the line says `was written but git could not stage it` (the file is not conflicted here, PyYAML or git failed, the entries could not be mapped to the text); stop and show its line.
 
-**A conflicted body file under `tasks/`** (`tasks/open/<ID>.md`, any `.md` there but the notes ledger) **with `tasks/index.yml` not conflicted** is both sides editing one task's prose. **Under `--headless`, STOP**: the close parks, and a person resolves it once. Otherwise read both sides and keep both edits, as `review_tasks.md` is resolved below; where the two edits change the same lines, abort and 4a-SKIP the branch. With `tasks/index.yml` conflicted too, the resolver refuses (exit 1) and the branch is 4a-SKIPped. Stage the resolved body with `git add`, then run `validate_tasks.py` before you continue: it exits 1 on a body that still holds a conflict marker.
+**A conflicted body file under `tasks/`** (`tasks/open/<ID>.md`, any `.md` there but the notes ledger) **with `tasks/index.yml` not conflicted** is both sides editing one task's prose. **Under `--headless`, STOP**: the close parks, and a person resolves it once. Otherwise read both sides and keep both edits, as `review_tasks.md` is resolved below; where the two edits change the same lines, abort and 4a-SKIP the branch. With `tasks/index.yml` conflicted too, the resolver refuses (exit 1) and the branch is 4a-SKIPped. Stage the resolved body with `git add`, then run `validate_tasks.py --staged` before you continue: it exits 1 on a body that still holds a conflict marker.
 
-Then, **stage the resolved file and gate it**:
-
-```bash
-git add tasks/index.yml
-```
-
-**before you continue — `git -c core.editor=true rebase --continue` on the local-only arm, `git -c core.editor=true merge --continue` on the published arm**:
+Then **gate what is staged** before you continue — `git -c core.editor=true rebase --continue` on the local-only arm, `git -c core.editor=true merge --continue` on the published arm (then its `published_merge.py flatten`, when it merged a recorded head `-s ours`):
 
 ```bash
-python3 sysop/scripts/validate_tasks.py
+python3 sysop/scripts/validate_tasks.py --staged
 ```
+
+Do not `git add tasks/index.yml` here: the resolver staged the text it wrote, and the disk copy can since hold another session's edit, such as a claim's flip, which an add would put in the merge commit.
 
 **The validator run is the load-bearing half of this recipe, and its placement is the whole point.** It catches the corrupting resolution precisely — a marker-stripped union reports `task 'phase' must be int or float, got NoneType`, the same for `title` and `status`, plus an orphan body file. But Step 4c is where the validator has always first run (`### 4c` step 4's `tasks/index.yml` block, and again at the end of Step 4c), which is *after* the merge and after Step 4b's `close_batch.sh` has already committed. Running it here means a bad resolution stops the rebase instead of being discovered downstream of two commits. **Never `--continue` past a red validator.**
 

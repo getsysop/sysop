@@ -626,16 +626,22 @@ def _assert_isolated_workdir(tmp_path: Path, root: Path) -> None:
                 )
 
 
+def _name_key(name: str) -> str:
+    """Case- and normalization-folded key: APFS and HFS+ open `café` (NFC) and `café` (NFD) as one file.
+    Normalized before and after `casefold`, which can leave combining marks out of canonical order."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
+
+
 def _unique_segment(parent_key: tuple[str, ...], candidate: str, used_in_dir: dict[tuple[str, ...], set[str]]) -> str:
     taken = used_in_dir.setdefault(parent_key, set())
-    if candidate.casefold() not in taken:
-        taken.add(candidate.casefold())
+    if _name_key(candidate) not in taken:
+        taken.add(_name_key(candidate))
         return candidate
     idx = 2
-    while f"{candidate}-{idx}".casefold() in taken:
+    while _name_key(f"{candidate}-{idx}") in taken:
         idx += 1
     chosen = f"{candidate}-{idx}"
-    taken.add(chosen.casefold())
+    taken.add(_name_key(chosen))
     return chosen
 
 
@@ -808,6 +814,7 @@ def review(args, prompt):
         if not args.close_id:
             raise Refuse("supply --close-id for the Sysop close")
         receipt = close_arms.receipt(args.close_id, root=root)
+        close_arms.require_receipt_harness(receipt, "agy")
     pin = args.pin
     check_pin(root, pin, args.sha)
     patch = review_patch(root, args)

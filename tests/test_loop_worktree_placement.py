@@ -77,8 +77,7 @@ BARE = re.compile(r"git worktree [a-z]")
 SHELL_COMMENT = re.compile(r"(?:^|\s)#.*$")
 
 
-def _flat(text: str) -> str:
-    return re.sub(r"\s+", " ", text).strip()
+from _prose_guard_helpers import flat_stripped as _flat  # noqa: E402
 
 
 def _loop_skill_runners() -> dict[str, str]:

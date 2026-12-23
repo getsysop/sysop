@@ -205,8 +205,7 @@ def test_a_hook_that_edits_the_log_is_caught_by_the_second_check(repo: Path):
     assert recheck.returncode == 1 and LOG in recheck.stdout, recheck.stdout
 
 
-def _flat(text: str) -> str:
-    return " ".join(text.split())
+from _prose_guard_helpers import flat_stripped as _flat  # noqa: E402
 
 
 # The decided wording, exact: a needle test let 15 of 31 wording mutants through (the round).

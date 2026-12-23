@@ -573,8 +573,8 @@ def test_scope_overlap_uncommitted_names_decode_raw_under_either_quote_path(over
     (ws / "untré.txt").write_text("z")
     _gb(ws, "mv", "a.txt", "renamed.txt")
     got = so._run_git_porcelain(str(ws))
-    # caf\xe9.py was never on disk, so it reads as deleted; the rename keeps its new path.
-    assert sorted(got) == ["caf\\xe9.py", "renamed.txt", "untré.txt"], got
+    # caf\xe9.py was never on disk, so it reads as deleted; the rename keeps both paths.
+    assert sorted(got) == ["a.txt", "caf\\xe9.py", "renamed.txt", "untré.txt"], got
 
 
 @pytest.mark.parametrize("json_mode", [False, True])

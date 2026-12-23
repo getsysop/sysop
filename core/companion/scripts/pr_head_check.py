@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """pr_head_check.py — `/review-close` Step 4a: does a recorded PR head contain the branch's commits?
 
-    python3 sysop/scripts/pr_head_check.py "<branch>" "<merge target>"
+    python3 sysop/scripts/pr_head_check.py "<branch>" "<merge target>" "<default branch>" "<base>"
 
-Run from the repo root, under either merge policy. Prints `RECORDED HEAD: none`,
+Run from the repo root, under either merge policy. `<base>` is the `BASE:` Step 2a step 1
+printed for the branch, the commit its review's diffs started from. Prints `RECORDED HEAD: none`,
 `RECORDED HEAD: not usable — …`, or the head followed by the `SKIP` and `REPLAY` commit lists.
-A git failure or an unsubstituted operand exits 3.
+The head is chosen by `gate_verdict.recorded_head`, the rule `feature_branch.py base` uses.
+A git failure, an unsubstituted operand or a `<base>` that is not a full commit id exits 3.
+
+Then, when the commit Step 4a's merge starts from is not at or past `<base>`, an `UNREVIEWED:`
+line and the commits it would bring in that are neither the review's nor already in the merge
+target, `<default branch>` or `origin/<default branch>`. `<base>` is past the fork point when
+Step 2 read a recorded head: the line means Step 4a did not choose that head again.
 
 Then a `CLOSED TASK EDITED: <path> — …` line, and a `show:` line under it, for each task body
 the branch edited that the merge target has since moved to `tasks/archive/` or deleted
@@ -13,19 +20,27 @@ the branch edited that the merge target has since moved to `tasks/archive/` or d
 the branch adds that the merge target has since closed under `tasks/archive/`, or moved to the
 other live directory (`open/` ↔ `deferred/`). The branch's edits are read from
 `merge-base <recorded head> <branch>` when the head is usable, the range `--onto` replays, and
-from `merge-base <merge target> <branch>` otherwise. The published arm's `--no-ff` merge works
-from the fork point instead, so with a usable head it can re-apply a landed line the target has
-since removed; that is the arm's behaviour on any file, and this check does not read it.
+from `merge-base <merge target> <branch>` otherwise. With a usable head the published arm merges
+that head into the target with `-s ours` before the branch, so its `--no-ff` merge reads the same
+range.
 
 The skill text is the contract: `/review-close` Step 4a says what each line means. This file
 was that step's heredoc until Phase 387 (`Q-409` P3), moved verbatim.
 """
-import os, subprocess, sys
+import os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _closed_tasks  # noqa: E402
-branch, target = sys.argv[1], sys.argv[2]
-if not branch or not target or "<" in branch + target:
-    print("UNSUBSTITUTED or empty operand — write the branch and the merge target out. STOP.")
+from gate_verdict import recorded_head  # noqa: E402
+if len(sys.argv) != 5:
+    print("usage: pr_head_check.py <branch> <merge target> <default branch> <base> — STOP.")
+    sys.exit(3)
+branch, target, default, base = sys.argv[1:]
+if not branch or not target or not default or "<" in branch + target + default + base:
+    print("UNSUBSTITUTED or empty operand — write the branch, the merge target, the default branch "
+          "and Step 2's base out. STOP.")
+    sys.exit(3)
+if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+    print(f"{base!r} is not the full commit id Step 2a step 1's BASE: line printed — STOP.")
     sys.exit(3)
 # The branch as a branch: bare, a tag of its name resolves first (`Q-686`). A name with no
 # local branch fails the first `rev-list`, which exits 3. The merge target is a local branch too.
@@ -37,14 +52,24 @@ def git(*args):
         print(f"git {' '.join(args)} failed: {os.fsdecode(r.stderr).strip()} — STOP.")
         sys.exit(3)
     return os.fsdecode(r.stdout).split()
-heads = git("for-each-ref", "--format=%(refname)", "refs/sysop/merged-pr-heads/")
-own = git("rev-list", ref, "^" + tgt)
-best, skip = "", []
-for head in heads:
-    rest = set(git("rev-list", ref, "^" + tgt, "^" + head))
-    stale = [c for c in own if c not in rest]
-    if len(stale) > len(skip):
-        best, skip = head, stale
+git("rev-parse", "--verify", "--quiet", base + "^{commit}")
+# A default branch that does not resolve would drop both of its refs from `unreviewed`'s
+# exclusions and name commits the review counted as the default branch's.
+git("rev-parse", "--verify", "--quiet", f"refs/heads/{default}^{{commit}}")
+best, skip, replay, extra = recorded_head(git, ref, [tgt])
+def unreviewed(start):
+    """The commits a merge starting from `start` brings in that the review's diff, from `base`,
+    did not show and that nothing the review counted as `<default branch>`'s already holds."""
+    sides = [tgt, f"refs/heads/{default}", f"refs/remotes/origin/{default}"]
+    have = [s for s in sides if subprocess.run(["git", "show-ref", "--verify", "--quiet", s],
+                                               capture_output=True).returncode == 0]
+    found = git("rev-list", base, "^" + start, *["^" + s for s in have])
+    if found:
+        print(f"UNREVIEWED: {len(found)} commit(s) this merge brings in that Step 2's diff, from "
+              f"{base[:12]}, did not show:")
+        for sha in found:
+            out = subprocess.run(["git", "log", "-1", "--format=%h %s", sha], capture_output=True)
+            print("  " + os.fsdecode(out.stdout).strip())
 def closed_task_edits(since):
     try:
         base, found = _closed_tasks.closed_task_edits(ref, tgt, since)
@@ -58,13 +83,13 @@ def closed_task_edits(since):
         print(line)
 if not best:
     print("RECORDED HEAD: none")
+    unreviewed(tgt)
     closed_task_edits(tgt)
     sys.exit(0)
-replay = git("rev-list", ref, "^" + best)
-extra = set(replay) - set(own)
 if extra:
     print(f"RECORDED HEAD: not usable — {best} lacks {len(extra)} commit(s) the merge "
           "target already has, and --onto would replay them")
+    unreviewed(tgt)
     closed_task_edits(tgt)
     sys.exit(0)
 print(f"RECORDED HEAD: {best}")
@@ -73,4 +98,5 @@ for sha in reversed(skip):
     out = subprocess.run(["git", "log", "-1", "--format=%h %s", sha], capture_output=True)
     print("  " + os.fsdecode(out.stdout).strip())
 print(f"REPLAY {len(replay)} commit(s)")
+unreviewed(best)
 closed_task_edits(best)

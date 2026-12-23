@@ -103,7 +103,7 @@ PINS = {
     "contribute-convention step 2": "38b38d03c5b3b048",
     "contribute-convention step 3": "85e907512ed49854",
     "contribute-convention body template": "59773a1487c5df10",
-    "promotion-write-target table and demotion": "e8139aca14ab4697",
+    "promotion-write-target table and demotion": "fa3a4a0b7b54aa36",  # Phase 551: a hook refuses --accept-upstream
     "promotion-write-target why not overlay-only": "d41c2789591bbb13",
     "fanout-evidence pre-scan bullet": "863e77d5bcc095e0",
     "WORKFLOW 3.5 gate item": "4ef1b30d1831e026",
@@ -113,9 +113,9 @@ PINS = {
     # state the stage records since that date. The decided accounting is otherwise unchanged.
     "WORKFLOW 6.5 accounting": "fc3472df7e57e2f3",
     "WORKFLOW 8.2b step 6": "37abadb0b9c2dd07",
-    "WORKFLOW 8.2c fail-closed": "de81467ace59de53",
+    "WORKFLOW 8.2c fail-closed": "70d6629f5ef055d9",  # Phase 551: the stop holds one run; the snapshot already committed the edits
     "install-and-update update mode": "4cfe30206613f58e",
-    "install-and-update fail-closed": "6ffeff101cc878e2",
+    "install-and-update fail-closed": "809c104ca8f12287",  # Phase 551: the stop holds one run; the snapshot already committed the edits
     "monograph map entry": "ffa17d7e98e31639",
 }
 

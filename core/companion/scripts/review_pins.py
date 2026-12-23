@@ -21,7 +21,7 @@ so a close that skips the write cannot hand every agent the previous close's con
 prints `CLEARED:` or `ABSENT:`. `receipt` checks the line a reviewer handed a copy by path gave
 before its verdict, `READ: <N> lines, last: <the copy's last non-blank line>`, read from stdin,
 against the copy: `sysop/runtime/2b-conventions.md`, a `2b-conventions-map-<12 hex>.md` (the
-consumer's map copy, `convention_map.py`) or a `2b-security*.md` (`Q-735`). A reviewer
+map copy, `convention_map.py`) or a `2b-security*.md` (`Q-735`). A reviewer
 that read 30 lines of a copy, or only a `Read` that failed for size, has not seen its end, which the
 receipt asks for. `N` may be
 the copy's line count, its newline count, the number of its last non-blank line, or one past a
@@ -97,7 +97,7 @@ CONFIG_BASELINE = RUNTIME / '2b-config-baseline.txt'
 AGENTS_BASELINE = RUNTIME / '2b-agents-baseline.txt'
 OWN = RUNTIME / '2b-own.txt'
 CONVENTIONS = RUNTIME / '2b-conventions.md'
-# A consumer's convention-map program writes one per target (`convention_map.py run`).
+# `convention_map.py run` writes one per target: a consumer's program, or its own cut.
 MAP_COPY = re.compile(r'2b-conventions-map-([0-9a-f]{12})\.md')
 _ENV = {k: v for k, v in os.environ.items()
         if k not in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')}

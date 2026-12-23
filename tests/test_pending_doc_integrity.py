@@ -1847,6 +1847,9 @@ def test_a_doc_its_branch_has_moved_past_is_refused_and_nothing_is_collected(
 
     assert r.returncode == 6, f"a stale doc must not be collected: {r.stdout}"
     assert "PENDING-DOC STALE" in r.stdout
+    assert "a new `branch_tip:` and `summary:`" in r.stdout, (
+        "the remedy must say the re-run rewrites `summary:` too (`Q-674` #938)"
+    )
     assert "the prod write, performed" in r.stdout, (
         "the drift must name the commits, not only count them — a count alone cannot be "
         "judged in a glance and the deferral is the cost being paid"
@@ -2104,6 +2107,60 @@ def test_every_pending_doc_writer_says_when_to_stamp_it():
             f"{path.relative_to(REPO)}: the consequence of a stale stamp is not named, so "
             f"a later editor has no reason to keep the rule"
         )
+
+
+def test_document_work_rewrites_the_summary_when_it_re_stamps():
+    """`Q-674`'s #938 leg (Phase 540, Wade's menu of 2026-12-14). The staleness check reads
+    only `branch_tip:`, so a re-stamp that moves the tip and keeps `summary:` passes an
+    outgrown summary into `PROJECT_STATUS.md` §6 at exit 0. GDP met it twice: a hold removed
+    with the tip moved, and a fix after `/document-work` whose doc still gave the old count.
+    The rule is that a re-stamp is a whole rewrite of the doc, at both sites that call for one."""
+    body = (SKILLS_DIR / "document-work" / "SKILL.md").read_text(encoding="utf-8")
+    for phrase in (
+        "A re-stamp rewrites the doc whole, never `branch_tip:` alone.",
+        "Run items 2b and 3 again",
+        "never carry the old `summary:` over unread",
+        "is the same rewrite",
+        # Phase 540's round (lens A): the template carries none of these, so a whole rewrite dropped
+        # them and no script noticed (the collect, `check` and `smoke_detect.py` all passed).
+        "Keep the earlier doc's `hold:`, `manual_smoke:`, `whitelist:` and body",
+        "or, when this checkout holds none, the main checkout's copy of the same name",
+    ):
+        assert states(body, phrase), f"document-work no longer states {phrase!r}"
+    # The Step 3 fix commit is the site GDP's second sighting came through.
+    fix = body[body.index("**A fix or a filing made here comes after Step 2's commit"):]
+    fix = fix[:fix.index("\n\n")]
+    assert states(fix, "by rewriting the doc whole, with a `summary:` that covers the fix"), (
+        "the fix commit's re-stamp no longer says `summary:` is rewritten with it"
+    )
+    # The routes that send a stale doc back to `/document-work` must describe the re-run as
+    # the rewrite, not as a re-stamp: the word invites the tip-only move #938 found. These
+    # files hold no other re-stamp, so the word itself is banned; a sentence split across
+    # string literals ("re-stamps " / "branch_tip") cannot hide it (Phase 540's round, lens B).
+    # `/review-close`'s own `restamp` (a different mechanism) lives in its step files.
+    for rel in ("core/skills/sitrep/SKILL.md", "core/skills/review-close/steps/3b-collect-exit.md",
+                "core/skills/review-close/SKILL.md",
+                "core/companion/scripts/pending_doc_collect.py",
+                "core/companion/scripts/sitrep_survey.py"):
+        text = (REPO / rel).read_text(encoding="utf-8")
+        hit = re.search(r"re-stamp", text, re.I)
+        assert not hit, (
+            f"{rel} still calls the /document-work re-run a re-stamp: "
+            f"{text[max(0, hit.start() - 60):hit.end() + 60]!r}"
+        )
+    # And positively, where the word could be swapped for another (Phase 540's round, lens A: "restamps",
+    # "moves the doc's `branch_tip:` only"): `/sitrep`'s 4f row names `summary:`.
+    row = [ln for ln in (REPO / "core/skills/sitrep/SKILL.md").read_text(encoding="utf-8")
+           .splitlines() if ln.startswith("| 4f ")]
+    assert len(row) == 1 and "`summary:`" in row[0], row
+    # The same for `/review-close`'s Step 8 stale-doc row (agy on #1072): its words, not the absence of one.
+    close = " ".join(text_of(SKILL).split())
+    assert "Re-run /document-work on that branch to rewrite it, then re-run the close." in close
+    # The batch writers stamp once, after their last commit; a later commit re-stamps with
+    # `summary:` too (Phase 540's round, lens A: latent, no step commits after the stamp today).
+    for name in ("auto-fix", "auto-judge"):
+        text = (SKILLS_DIR / name / "SKILL.md").read_text(encoding="utf-8")
+        assert states(text, "it must re-stamp, rewriting `summary:` for the new tip"), name
 
 
 def test_auto_judge_commits_the_annotation_before_it_stamps():
@@ -2991,6 +3048,9 @@ def test_a_stale_doc_on_main_is_caught_when_the_worktree_has_none(scripts, tmp_p
     assert "1 commit(s) landed" in r.stdout, f"the drift count is wrong or absent: {r.stdout}"
     assert "PENDING-DOC STALE: 1 — refusing" in r.stdout, (
         f"the tally disagrees with the refusal, or is missing: {r.stdout}"
+    )
+    assert "a new `branch_tip:` and `summary:`" in r.stdout, (
+        f"the remedy must say the re-run rewrites `summary:` too (`Q-674` #938): {r.stdout}"
     )
     assert "    after the doc: " in r.stdout, "the log line must carry its label"
     assert "rewrote the parser" in r.stdout, "the report must name what landed after the doc"

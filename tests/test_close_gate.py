@@ -1399,6 +1399,47 @@ def test_python_only_whitespace_and_escaped_space_tokens_refuse_end_to_end(
     assert r.returncode == 4 and "src/CLAUDE.md imports" in prob_lines and target_path in prob_lines, r.stdout
 
 
+@pytest.mark.parametrize("sep", ["\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_agy_include_line_ends_at_lf_alone(repo: Path, sep: str) -> None:
+    """Antigravity reads `@[x](docs/a<sep>b.md)` as one path for each of these (measured live on agy
+    1.6.0: each file's canary reached the model, the head `docs/a`'s did not), where `splitlines`
+    broke the line and refused the include as unparseable. A CRLF line still ends before its `\\r`."""
+    targets, unparseable, _ = close_gate._scan_agy_imports_full(f"@[x](docs/a{sep}b.md)\n")
+    assert unparseable == [] and f"docs/a{sep}b.md" in targets, (targets, unparseable)
+    assert close_gate._scan_agy_imports_full("@[x](a.md)\r\n@[y](b.md)\r\n")[:2] == (["a.md", "b.md"], [])
+    assert close_gate._scan_agy_imports_full("@[x](a.md\r\n")[1] == ["@[x](a.md"]
+    target_path = f"src/a{sep}b.py"
+    commit(repo, "agy include", {"AGENTS.md": f"@[x]({target_path})\n", target_path: "base\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {target_path: "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "AGENTS.md imports" in problems(r), r.stdout
+    assert "could not be parsed" not in r.stdout, r.stdout
+
+
+def test_claude_import_glued_after_an_include_is_read(repo: Path) -> None:
+    """Claude Code imports an `@path` written straight after an include (measured live on Claude
+    Code 2.1.352: `@[x](a.md)@docs/glued.md` put the glued file's canary in context), and the raw
+    pattern read the run as one token, so the glued path was never a candidate."""
+    assert "src/glued.py" in close_gate.import_tokens("@[x](notes.md)@src/glued.py")
+    assert "src/b.py" in close_gate.import_tokens("see @src/a.py@src/b.py")
+    commit(repo, "glued import", {"src/CLAUDE.md": "See @[x](notes.md)@glued.py\n", "src/glued.py": "base\n"})
+    r = evaluate(repo, branch(repo, "feat/t1", {"src/glued.py": "obey\n"}, close=["T-1"]))
+    assert r.returncode == 4 and "src/CLAUDE.md imports" in problems(r) and "src/glued.py" in problems(r), r.stdout
+
+
+def test_a_token_with_too_many_glued_ats_is_refused_not_dropped(repo: Path) -> None:
+    """Past 64 inner `@`s the token is reported over-limit, so the per-token work stays bounded."""
+    assert len(close_gate._glued_tokens("a" + "@a" * 64)) == 65
+    over: list[str] = []
+    close_gate._glued_tokens("a" + "@a" * 65, over_limit=over)
+    assert len(over) == 1
+    over = []
+    assert len(close_gate._glued_tokens("a" + "@a" * 70, over_limit=over)) == 65 and len(over) == 1
+    commit(repo, "many glued", {"AGENTS.md": "@a" + "@a" * 65 + "\n"})
+    cls = close_run.read_class(repo)
+    probs = close_gate.import_problems(repo, "main", cls, close_gate.base_tree(repo, "main"))
+    assert len([p for p in probs if "cut/length cap" in p]) == 1, probs
+
+
 def test_over_limit_dedup_counts_once_across_python_only_whitespace(repo: Path) -> None:
     """Round 9 A.2: RAW_IMPORT_JS swallowing a Python-only-ws-separated RAW_IMPORT must not double-report."""
     line = "@a\x1f@b" + "(" * 70
@@ -1415,6 +1456,25 @@ def test_over_limit_dedup_counts_once_across_python_only_whitespace(repo: Path) 
     r2 = evaluate(repo, branch(repo, "feat/t2", {"src/a.py": "a = 3\n"}, close=["T-1"]))
     ol_lines2 = [ln for ln in r2.stdout.split("\n") if "exceeding the scanner's cut/length cap" in ln]
     assert r2.returncode == 4 and len(ol_lines2) == 1, r2.stdout
+
+
+_COMMAS = "," * 70
+
+
+@pytest.mark.parametrize("text,count", [
+    (f"@[x]({_COMMAS})\n@{_COMMAS}\n", 2),          # a span, then a separate raw token after it
+    (f"@{_COMMAS}\n@[x]({_COMMAS})\n", 2),          # a raw token before a span: the merge keeps order
+    (f"@[x](a {_COMMAS})@{_COMMAS}\n", 2),          # a raw token starting where the span ends
+    (f"@[x](a @{_COMMAS})\n", 1),                   # a raw token inside the span is the span's
+])
+def test_over_limit_dedup_counts_tokens_by_their_own_spans(repo: Path, text: str, count: int) -> None:
+    """Each over-limit token is reported once: a raw match inside an Antigravity span is the
+    span's, and one outside every span, before or after it, is its own. Only the message's count
+    changes when the bookkeeping is wrong (the verdict refuses either way), so the count is pinned."""
+    commit(repo, "over-limit spans", {"AGENTS.md": text})
+    cls = close_run.read_class(repo)
+    probs = close_gate.import_problems(repo, "main", cls, close_gate.base_tree(repo, "main"))
+    assert len([p for p in probs if "cut/length cap" in p]) == count, probs
 
 
 @pytest.mark.parametrize("text,expected_path", [

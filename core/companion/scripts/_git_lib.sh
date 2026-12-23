@@ -195,7 +195,9 @@ resolve_default_branch() {
 
   if [[ $((have_main + have_master)) -eq 0 ]] \
      && ! git -C "$dir" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
-    name="$(git -C "$dir" symbolic-ref --quiet --short HEAD 2>/dev/null)" || name=""
+    # `branch --show-current` names an unborn branch too, and never as `heads/<name>`
+    # (`Q-703`).
+    name="$(git -C "$dir" branch --show-current 2>/dev/null)" || name=""
     if [[ -n "$name" ]]; then
       _emit_default_branch "$name"
       return
@@ -266,11 +268,17 @@ require_default_branch() {
 #
 # WHY `set -C`. `flock` does not exist on macOS and this tree has a hard bash 3.2
 # floor, so the portable exclusive create is noclobber. `claim_task.sh`'s lock
-# write — the `( set -C; printf ... > "$LOCK_FILE" )` subshell — is the
+# write — the `( set -C; : > "$LOCK_FILE" )` create, then the write — is the
 # in-repo precedent, and this borrows its discriminate-before-naming-a-cause
 # discipline: noclobber refuses because the file EXISTS, everything else (EACCES,
 # read-only fs, ENOSPC) refuses because the write could not happen at all, and
 # reporting a rival that does not exist sends the operator hunting for nothing.
+# The discrimination is a second look, so it can see a rival that is no longer
+# there: a holder that releases between the failed create and the test leaves the
+# path absent, which reads exactly like a write fault. A write fault repeats, so
+# an absent file is retried at once and named a write failure only when the create
+# keeps failing with nothing at the path. Under load that window is real: a claim
+# refused itself with the disk-fault message beside a rival that had just released.
 #
 # WHY NOT IN `locks/`. `scope_overlap.py`, `sitrep_survey.py` and `next_task.py`
 # all glob `sysop/runtime/locks/*.lock`
@@ -364,7 +372,12 @@ tracker_lock_acquire() {
   # told to run a command that does not work, forever. `batch_work.sh` already
   # ships exactly this guard for the batch lock; this is the same class at the
   # mutex path, and it was missed until a reviewer put a directory there.
-  if [ -e "$lock_file" ] && [ ! -f "$lock_file" ]; then
+  # Only positive tests, one look each: `[ -e ] && [ ! -f ]` read a holder that
+  # released between its two looks as "not a regular file" and pointed `rm -rf`
+  # at the next holder's live lock. A holder only ever creates a regular file, so
+  # no holder coming or going can make one of these true.
+  if [ -d "$lock_file" ] || [ -p "$lock_file" ] || [ -S "$lock_file" ] \
+     || [ -b "$lock_file" ] || [ -c "$lock_file" ]; then
     echo "❌ ${lock_file} exists but is NOT a regular file." >&2
     echo "   Refusing ${what} — ${consequences}." >&2
     echo "   The tracker mutex must be a regular file. Inspect and remove it:" >&2
@@ -372,7 +385,7 @@ tracker_lock_acquire() {
     echo "     rm -rf $(printf '%q' "$lock_file")      # -rf, not -f: -f alone cannot remove a directory" >&2
     return 1
   fi
-  local waited=0 holder=""
+  local waited=0 holder="" since="" saved_int="" saved_term="" saved_hup=""
   local max_wait="${SYSOP_TRACKER_LOCK_WAIT:-120}"
   # A non-integer override means the default, not zero: `[ x -lt abc ]` errors,
   # and the loop below then refused a FREE lock as held (Phase 368). The Python
@@ -381,7 +394,7 @@ tracker_lock_acquire() {
   # More than six digits overflows `[ -ge ]` (an error every second, so the wait
   # never ended) and is no wait anyone means; the Python twin applies both rules.
   [ "${#max_wait}" -le 6 ] || max_wait=120
-  local notified=0
+  local notified=0 absent_failures=0
 
   if ! mkdir -p "$runtime_dir" 2>/dev/null; then
     echo "❌ Could not create ${runtime_dir} — refusing to serialize the tracker write." >&2
@@ -396,23 +409,58 @@ tracker_lock_acquire() {
   # `while waited < max_wait` loop made none and refused a free lock, printing an
   # `rm -f` remedy for a file that did not exist (Phase 368).
   while :; do
-    if ( set -C; printf '%s\n' \
-           "holder_pid: $$" \
-           "holder: ${0##*/}" \
-           "what: ${what}" \
-           "since: $(date -u +"%Y-%m-%dT%H:%M:%SZ")" > "$lock_file" ) 2>/dev/null; then
-      TRACKER_LOCK_FILE="$lock_file"
-      return 0
-    fi
-    # Discriminate before naming a cause, exactly as claim_task.sh does: an
-    # absent file here means the WRITE failed, not that a rival holds it.
-    if [ ! -e "$lock_file" ]; then
-      echo "❌ Could not write the tracker lock ${lock_file} — no rival holder;" >&2
-      echo "   the write itself failed. Check that ${runtime_dir} is writable and" >&2
-      echo "   that the filesystem is not full or read-only." >&2
-      echo "   Refusing ${what} — ${consequences}." >&2
+    since="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+    # Create, then write. In one redirect a create that succeeded and a write that
+    # failed (a full disk, a quota, a file-size limit) left an empty file that the
+    # test below read as a rival: the caller waited out the whole wait, was told
+    # another process held it, and the empty file, with no `holder_pid` for any
+    # release to match, wedged every later claim and close. The file is ours once
+    # the create succeeds, so a failed write removes it and is named as one.
+    # The subshell's own stdout is /dev/null: bash 3.2 keeps a failed `printf`'s
+    # buffer and flushes it to the restored stdout, the caller's.
+    #
+    # INT, TERM and HUP are ignored from before the create to the end of the write
+    # (before: a signal between the create and the ignore strands an empty lock too),
+    # and each signal's own disposition is put back on every way out
+    # (`_tracker_lock_restore_traps` says why it is one signal at a time). Callers arm their release
+    # trap only after this returns, and the variable a release reads is set only
+    # after the write, so a signal between the create and the write stranded an
+    # EMPTY lock no release matches. Measured over 1,600 signals sent 4-20 ms into an
+    # acquire: two subshells unguarded stranded 78 empty locks, this 0 (and 1 full,
+    # against 92 for the one-redirect form). The cost is a Ctrl-C in those few
+    # milliseconds being dropped rather than deferred.
+    saved_int="$(trap -p INT)"; saved_term="$(trap -p TERM)"; saved_hup="$(trap -p HUP)"
+    trap '' INT TERM HUP
+    if ( set -C; : > "$lock_file" ) 2>/dev/null; then
+      if ( printf '%s\n' \
+             "holder_pid: $$" \
+             "holder: ${0##*/}" \
+             "what: ${what}" \
+             "since: ${since}" >| "$lock_file" ) >/dev/null 2>&1; then
+        TRACKER_LOCK_FILE="$lock_file"
+        _tracker_lock_restore_traps "$saved_int" "$saved_term" "$saved_hup"
+        return 0
+      fi
+      rm -f "$lock_file" 2>/dev/null || true
+      _tracker_lock_restore_traps "$saved_int" "$saved_term" "$saved_hup"
+      _tracker_lock_write_failed "$lock_file" "$runtime_dir" "$what" "$consequences"
       return 1
     fi
+    _tracker_lock_restore_traps "$saved_int" "$saved_term" "$saved_hup"
+    # Discriminate before naming a cause, as claim_task.sh does. An absent file
+    # here is either a write that cannot happen or a holder that released after
+    # the create failed; `set -C` reports both as one failed redirect. Retry at
+    # once, before the wait's break so a zero wait retries too, and name a write
+    # failure only on the third consecutive failure with nothing at the path.
+    if [ ! -e "$lock_file" ]; then
+      absent_failures=$(( absent_failures + 1 ))
+      if [ "$absent_failures" -lt 3 ]; then
+        continue
+      fi
+      _tracker_lock_write_failed "$lock_file" "$runtime_dir" "$what" "$consequences"
+      return 1
+    fi
+    absent_failures=0
     if [ "$notified" -eq 0 ] && [ "$waited" -ge 3 ]; then
       echo "⏳ Waiting for the tracker lock (${what})…" >&2
       sed 's/^/     /' "$lock_file" >&2 2>/dev/null || true
@@ -443,6 +491,34 @@ tracker_lock_acquire() {
   echo "   lock exists to prevent." >&2
   echo "     rm -f $(printf '%q' "$lock_file")" >&2
   return 1
+}
+
+# Put back the INT, TERM and HUP dispositions `tracker_lock_acquire` saved, one
+# signal at a time: a signal that had a trap gets it back by `eval` alone, and only a
+# signal that had none is reset with `trap -`. Never `trap -` first: on bash 5.x a
+# signal IGNORED AT ENTRY (any background job's SIGINT) is made live by `trap - INT`,
+# and the `eval` that should re-ignore it is then refused, so the caller died on the
+# next Ctrl-C while `trap -p` still printed it ignored. Entry-ignored signals print as
+# `trap -- '' SIGINT`, so they take the `eval` arm and stay as they were.
+# Not for an acquire inside a `( … )` subshell: there bash 5.x's `$(trap -p)` reports
+# the PARENT's traps, which the restore would then install. No caller does that.
+# And not twice around an EXIT trap: bash keeps a signal's "original" disposition
+# from the first `trap` that touches it, so in a process that touched HUP (any acquire)
+# BEFORE arming its EXIT trap, a later ignore-and-reset of HUP puts back the kernel
+# default, and a SIGHUP then kills the process without running the EXIT trap (measured
+# on bash 5.3.9 and 3.2.57: the mutex is left held). Each caller takes the mutex once
+# per process, and `close_batch.sh` arms EXIT before its only acquire, so none does.
+_tracker_lock_restore_traps() {
+  if [ -n "$1" ]; then eval "$1"; else trap - INT; fi
+  if [ -n "$2" ]; then eval "$2"; else trap - TERM; fi
+  if [ -n "$3" ]; then eval "$3"; else trap - HUP; fi
+}
+
+_tracker_lock_write_failed() {
+  echo "❌ Could not write the tracker lock $1 — no rival holder;" >&2
+  echo "   the write itself failed. Check that $2 is writable and" >&2
+  echo "   that the filesystem is not full or read-only." >&2
+  echo "   Refusing $3 — $4." >&2
 }
 
 tracker_lock_release() {
@@ -933,7 +1009,7 @@ worktree_root_parent() {
   # than left as a load-bearing reason that was false.) The `CDPATH= cd … && pwd -P`
   # normalisation below is the same shape `claim_task.sh`'s `resolve_primary_root`
   # and this file's `git_common_dir_abs()` use on `--git-common-dir` — neither is a
-  # verbatim twin (`resolve_primary_root` uses bare `pwd`), so this is the family,
+  # verbatim twin (`resolve_primary_root` prints git's spelling when it names the same directory), so this is the family,
   # not a copy. `CDPATH=`, not bare `cd`:
   # a relative operand consults `CDPATH`, which is the defect the top of this
   # function documents.

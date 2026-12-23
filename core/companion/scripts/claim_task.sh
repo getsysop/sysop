@@ -9,6 +9,7 @@
 #   bash sysop/scripts/claim_task.sh --lock <TASK_ID> <BRANCH_NAME> [AGENT_NAME]
 #   bash sysop/scripts/claim_task.sh --release [--delete-branch] [--force] <TASK_ID>
 #   bash sysop/scripts/claim_task.sh --commit-claim <TASK_ID>
+#   bash sysop/scripts/claim_task.sh --commit-release <TASK_ID>
 #
 # Modes:
 #   (default)    Create a git worktree at ../<project basename>-<TASK_ID>
@@ -30,7 +31,8 @@
 #                human who changes their mind has an owner for both halves —
 #                the status flip and the lock release. Reads the branch and
 #                workspace from the lock, so only <TASK_ID> is required. Runs
-#                validate_tasks.py and prints the commit command; never commits.
+#                validate_tasks.py and prints the command that commits it
+#                (`--commit-release`); never commits.
 #   --commit-claim  Commit the forward claim: ensure <TASK_ID> is in_progress in
 #                tasks/index.yml and commit that one path on the default branch,
 #                all under the tracker write mutex. This is `/claim-task` Step 4d,
@@ -41,7 +43,13 @@
 #                ref holds the claim, committed now or already (`Q-404`, Phase
 #                400). After the commit it fast-forwards the claim's own worktree
 #                to the default branch, so the worktree reads its own task as
-#                in_progress (`Q-532`, Phase 392).
+#                in_progress (`Q-532`, Phase 392). It commits HEAD's index plus this
+#                task's flip, never the disk copy, so another writer's uncommitted
+#                edit there stays on disk (`Q-804`).
+#   --commit-release  Commit a release: after `--release`, commit HEAD's index with
+#                <TASK_ID> set back to open on the default branch, under the tracker
+#                write mutex (`/claim-task` Steps 7d and 7f step 4). Refuses while the
+#                task's lock exists, and exits 0 only when the default branch no longer reads it in_progress.
 #
 # Options:
 #   --lock           Also create a sysop/runtime/locks/<TASK_ID>.lock file for multi-agent
@@ -52,6 +60,20 @@
 #   --force          (--release only) Pass --force to `git worktree remove` so
 #                    a worktree with uncommitted changes is discarded. Without
 #                    it, a dirty worktree aborts the release untouched.
+#
+# Environment:
+#   SYSOP_PYTHON     The absolute path of the one interpreter this script may run. Unset,
+#                    it looks for PyYAML in the checkout's .venv/ and venv/, then in
+#                    `python3` on PATH. Set, it runs only that interpreter, isolated
+#                    (`-I`), so neither the checkout's venv nor a module lying in the
+#                    working directory is executed. Name a real interpreter outside the
+#                    checkout, not a version manager's shim, which lets the working
+#                    directory choose the version. When the value is empty, not an
+#                    absolute path, not an executable file, or cannot import PyYAML
+#                    under `-I`, every mode refuses before it writes anything. Two things
+#                    it does not cover: `--release` ends by running the checkout's own
+#                    validate_tasks.py (with this interpreter), and git runs whatever
+#                    hooks and other programs its configuration names.
 #
 # Lock location (Phase 32, 2026-05-22):
 #   Lock files always live under the main repo's sysop/runtime/locks/ — resolved via
@@ -69,12 +91,14 @@ set -euo pipefail
 
 # ── Parse flags ──────────────────────────────────────────────
 MODE="worktree"
+PUSHED_BRANCH=false
 USE_LOCK=false
 RELEASE=false
 DELETE_BRANCH=false
 FORCE=false
 ENTRY_STATE=false
 COMMIT_CLAIM=false
+COMMIT_RELEASE=false
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --worktree)      MODE="worktree"; shift ;;
@@ -83,6 +107,7 @@ while [[ "${1:-}" == --* ]]; do
     --lock)          USE_LOCK=true; shift ;;
     --release)       RELEASE=true; shift ;;
     --commit-claim)  COMMIT_CLAIM=true; shift ;;
+    --commit-release) COMMIT_RELEASE=true; shift ;;
     --entry-state)   ENTRY_STATE=true; shift ;;
     --delete-branch) DELETE_BRANCH=true; shift ;;
     --force)         FORCE=true; shift ;;
@@ -104,8 +129,8 @@ done
 # The mutex path is derived from the LOCKS DIR, not from a repo root, and that is
 # load-bearing: `_git_lib.sh` § tracker_lock_acquire records that anchoring per
 # script would ship two mutexes at two paths under `--separate-git-dir` and inside
-# submodules. The `git-common-dir` derivation below is the same one this file
-# already uses twice for `sysop/runtime/locks/`, and the same one `batch_work.sh`
+# submodules. The `git-common-dir` derivation below is the one this file uses,
+# through `resolve_primary_root`, for `sysop/runtime/locks/`, and the same one `batch_work.sh`
 # and `close_batch.sh` reach through their own `resolve_main_root`.
 _SYSOP_GIT_LIB="$(dirname "${BASH_SOURCE[0]}")/_git_lib.sh"
 # `-f`/`-r` before `source` (Phase 368): under `set -e`, bash 3.2 (macOS's
@@ -116,26 +141,96 @@ _SYSOP_GIT_LIB="$(dirname "${BASH_SOURCE[0]}")/_git_lib.sh"
   echo "   Restore the scripts directory: bash sysop/scripts/sysop-update.sh (with --yes in a non-interactive shell)" >&2
   exit 1
 }
+# A preserved older `_git_lib.sh` (`--update` keeps a consumer-modified one) can lack a
+# helper this script calls after it has started writing; refuse before anything is written.
+declare -F _tracker_lock_restore_traps >/dev/null || {
+  echo "❌ _git_lib.sh beside claim_task.sh is older than claim_task.sh: it has no _tracker_lock_restore_traps." >&2
+  echo "   Update the two together: bash sysop/scripts/sysop-update.sh (with --yes in a non-interactive shell)" >&2
+  exit 1
+}
 
 # Resolve the primary checkout via git-common-dir — NOT `--show-toplevel`, which
 # answers which worktree the caller stands in (`Q-234`). Both the mutex and the
-# index this script writes are main-side records.
+# index this script writes are main-side records. Every main-root resolution in
+# this script goes through it. An absolute answer is already physical; a
+# relative one is resolved with logical `pwd`, which keeps a `.git` that is
+# itself a symlink in the checkout (this root also locates `tasks/index.yml`),
+# and printed in `--show-toplevel`'s physical spelling when that is the same
+# directory.
+# batch_work.sh's `resolve_main_root` is the same resolution and carries the
+# measurements.
 resolve_primary_root() {
-  local common_dir
+  local common_dir root top
   common_dir="$(git rev-parse --git-common-dir 2>/dev/null)" || return 1
   [[ -n "$common_dir" ]] || return 1
   if [[ "$common_dir" = /* ]]; then
     dirname "$common_dir"
-  else
+    return 0
+  fi
   # `CDPATH= cd`, not bare `cd`: git answers with the RELATIVE `.git` from a
   # primary checkout, and `cd .git` consults `CDPATH` because the operand starts
   # with neither `/`, `./` nor `../`. An exported `CDPATH` therefore resolved this
   # to a decoy elsewhere AND made `cd` echo the directory it reached, doubling the
   # value. Found by execution in Phase 264's round, in the guard path that made
   # this helper newly load-bearing.
-    dirname "$(CDPATH= cd "$common_dir" && pwd)"
+  root="$(dirname "$(CDPATH= cd "$common_dir" && pwd)")"
+  # Plain `pwd`, not `pwd -P`: where `.git` is itself a symlink, `pwd -P` follows
+  # it out of the checkout. Then git's spelling of the same directory, when it
+  # has one: `-ef`, because with `core.worktree` or `GIT_WORK_TREE` set the work
+  # tree is another directory, and the root here stays where it always was.
+  if top="$(git rev-parse --show-toplevel 2>/dev/null)" && [[ -n "$top" && "$top" -ef "$root" ]]; then
+    printf '%s\n' "$top"
+  else
+    printf '%s\n' "$root"
   fi
 }
+
+# ── The caller's own interpreter: SYSOP_PYTHON ───────────────
+# For a caller that runs a trusted copy of this script over a checkout it does not trust:
+# the resolver below runs the checkout's `.venv/bin/python3` first, and a program read from
+# stdin or `-c` imports from the working directory, so both execute files that a sandboxed
+# agent can write. `-I` closes the second; `PYTHONSAFEPATH` would not before Python 3.11.
+#
+# Checked once here, for every mode, and not in the resolver: `--lock` runs no Python, so a
+# bad value would otherwise leave a worktree and a lock behind and be refused only at
+# `--commit-claim`. Set-but-empty is set: a wrapper that failed to read its own setting must
+# not fall back to the checkout's venv. A relative path or a bare name is refused because
+# the working directory, or PATH, would then choose the interpreter.
+#
+# A function named `python3`, so a call site below that keeps the bare command word, as all
+# do, goes through it. A path-qualified call, or `command`/`env python3`, would not.
+if [[ -n "${SYSOP_PYTHON+set}" ]]; then
+  _sp_why="" _sp_err=""
+  case "$SYSOP_PYTHON" in
+    "") _sp_why="is set but empty" ;;
+    /*)
+      if [[ ! -f "$SYSOP_PYTHON" || ! -x "$SYSOP_PYTHON" ]]; then
+        _sp_why="is not an executable file"
+      else
+        # An answer, not only an exit status: `/usr/bin/true` exits 0 here, and so does a wrapper
+        # that drops its arguments, which would then run without `-I` (`</dev/null` because
+        # that one reads its program from this script's stdin). `-I` is asked about before
+        # `yaml` is imported, or the check would itself run a planted `yaml.py`.
+        _sp_rc=0
+        _sp_err="$("$SYSOP_PYTHON" -I -c \
+          'import sys; sys.flags.isolated or sys.exit("-I did not reach it"); import yaml; print("isolated=%d" % sys.flags.isolated)' \
+          2>&1 </dev/null)" || _sp_rc=$?
+        [[ "$_sp_rc" -eq 0 && "$_sp_err" == *isolated=1* ]] \
+          || _sp_why="is not a Python that can import PyYAML when run isolated (-I)"
+      fi ;;
+    *) _sp_why="is not an absolute path" ;;
+  esac
+  if [[ -n "$_sp_why" ]]; then
+    echo "❌ SYSOP_PYTHON ${_sp_why}: $(printf '%q' "$SYSOP_PYTHON")" >&2
+    [[ -z "$_sp_err" ]] || printf '   %s\n' "${_sp_err##*$'\n'}" >&2
+    echo "   Nothing was written, and no other interpreter was tried." >&2
+    echo "   fix: set it to the absolute path of a Python that passes  -I -c 'import yaml'" >&2
+    echo "   (a PyYAML from \`pip install --user\` does not count), or unset it." >&2
+    if $ENTRY_STATE; then exit 3; fi
+    exit 1
+  fi
+  python3() { "$SYSOP_PYTHON" -I "$@"; }
+fi
 
 # ── PyYAML interpreter resolution (Phase 182) ────────────────
 # Four sites below read tasks/index.yml through PyYAML. On a PEP-668 host —
@@ -149,7 +244,7 @@ resolve_primary_root() {
 #
 #   * It PROBES rather than assuming. A blind `PATH=.venv/bin:$PATH` prepend
 #     would shadow a capable system interpreter with an incapable venv one —
-#     trading the reported failure for its mirror image. self_check.sh:146-151
+#     trading the reported failure for its mirror image. self_check.sh:150-155
 #     documents the same hazard, named from the probe side. (Phase 182 wrote
 #     this citation against :61-66 and then, in the same commit, hoisted
 #     MAIN_ROOT above probe 3 — moving the text it points at. It also said
@@ -173,6 +268,8 @@ resolve_primary_root() {
 # being that case.
 resolve_yaml_python() {
   local root candidate seen=""
+  # Already checked above, and the only interpreter allowed: probe nothing.
+  [[ -z "${SYSOP_PYTHON+set}" ]] || return 0
   for root in "${MAIN_REPO_ROOT:-}" "${REPO_ROOT:-}"; do
     [[ -n "$root" ]] || continue
     # Every non-worktree invocation has REPO_ROOT == MAIN_REPO_ROOT, so without
@@ -271,15 +368,9 @@ if $ENTRY_STATE; then
     echo "❌ Not inside a git repository." >&2
     exit 1
   }
-  GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
-  if [[ -z "$GIT_COMMON_DIR" ]]; then
+  if ! MAIN_REPO_ROOT="$(resolve_primary_root)"; then
     echo "❌ git rev-parse --git-common-dir failed; cannot resolve canonical sysop/runtime/locks/ location." >&2
     exit 1
-  fi
-  if [[ "$GIT_COMMON_DIR" = /* ]]; then
-    MAIN_REPO_ROOT="$(dirname "$GIT_COMMON_DIR")"
-  else
-    MAIN_REPO_ROOT="$(dirname "$(CDPATH= cd "$GIT_COMMON_DIR" && pwd)")"
   fi
 
   HAS_LOCK=false
@@ -363,6 +454,209 @@ PY
   exit 0
 fi
 
+# ── One task's status change, committed from HEAD (`Q-804`) ──
+# `--commit-claim` and `--commit-release` commit through this. Each used to commit the disk
+# copy of the index (`git add` it, then commit that path), and the disk copy can hold another
+# writer's uncommitted edit: a second claim's Step 4a flip, or an entry a close filed with
+# `/add-task`. Both then landed under this claim's subject. So this commits HEAD's own index
+# with only TASK_ID's status set to $1, built in a temporary git index (as `close_index.py`
+# commits a close's flips), and leaves every other difference on disk as it was. When the
+# disk copy reads as exactly that, it is committed as written, so with no other writer about
+# the commit is byte for byte what the old `git add` made. Two shapes take the disk copy's
+# entry instead: an entry HEAD does not hold yet (filed and claimed before any commit) is
+# appended as the disk reads it, and an index HEAD does not track at all is committed whole,
+# as before. Nothing is staged before the commit, so a failure leaves git's index as it was,
+# and a merge, cherry-pick or revert in progress is refused rather than concluded.
+#
+# $1 = in_progress | open, $2 = the subject. Reads MAIN_REPO_ROOT, CC_INDEX, TASK_ID and
+# CC_DEFAULT_BRANCH; the caller holds the tracker mutex and has checked the branch. Sets
+# IC_SENTINEL to the program's last line: COMMITTED:<sha>, NOTHING:<why> (HEAD already holds
+# it), MOVED:<why> (the checkout or HEAD moved; nothing committed), REFUSED:<why>, or
+# OVER:<sha>:<parent>:<head> (the commit landed on <parent>, another writer's commit made after
+# this run read <head>, so its tree undoes that commit's changes).
+index_status_commit() {
+  local ic_out
+  set +e
+  ic_out=$(WANT="$1" SUBJECT="$2" TASK_ID="$TASK_ID" INDEX_PATH="$CC_INDEX" \
+    MAIN_ROOT="$MAIN_REPO_ROOT" BRANCH="$CC_DEFAULT_BRANCH" python3 - <<'PY' 2>&1
+import copy, os, subprocess, sys, tempfile
+import yaml
+
+root = os.path.realpath(os.environ["MAIN_ROOT"])
+os.chdir(root)
+task_id, want, subject, branch = (os.environ[k] for k in ("TASK_ID", "WANT", "SUBJECT", "BRANCH"))
+rel = os.path.relpath(os.path.realpath(os.environ["INDEX_PATH"]), root)
+
+
+def git(*a, env=None, inp=None):
+    r = subprocess.run(["git", *a], capture_output=True, env=env, input=inp)
+    o = r.stdout.decode("utf-8", "replace")
+    return r.returncode, o[:-1] if o.endswith("\n") else o
+
+
+def done(line):
+    # On a line of its own: a hook's output on stderr shares this pipe, and one that ends
+    # without a newline glued itself to the sentinel, so a landed commit read as no outcome.
+    print("\n" + line)
+    sys.exit(0)
+
+
+def mid_operation():
+    for ref in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        if git("rev-parse", "-q", "--verify", ref)[0] == 0:
+            return ref
+    return ""
+
+
+_op = mid_operation()
+if _op:
+    done(f"REFUSED:{_op} exists: an operation is in progress in this checkout (in a shared "
+         "one, usually another session's close), and a commit now would conclude it. It is not "
+         "this run's to finish or abort: wait until its owner concludes it")
+rc, head = git("rev-parse", "--verify", "-q", "HEAD^{commit}")
+if rc != 0:
+    done("REFUSED:HEAD names no commit")
+try:
+    # `newline=''`: the text as it is on disk, so a CRLF index is committed as written.
+    with open(rel, encoding="utf-8", newline="") as fh:
+        disk_text = fh.read()
+    disk = yaml.safe_load(disk_text)
+except Exception as e:
+    done(f"REFUSED:{rel} could not be read ({type(e).__name__}: {e})")
+if not isinstance(disk, dict) or not isinstance(disk.get("tasks"), list):
+    done(f"REFUSED:the working tree's {rel} does not read as a task index")
+mine = [t for t in disk["tasks"] if isinstance(t, dict) and t.get("id") == task_id]
+if len(mine) != 1:
+    done(f"REFUSED:{task_id} is {'not' if not mine else 'more than once'} in the working "
+         f"tree's {rel}")
+if mine[0].get("status") != want:
+    done(f"REFUSED:the working tree's {rel} reads {task_id} as {mine[0].get('status')!r}, "
+         f"not {want!r}")
+rc, ls = git("ls-tree", head, "--", rel)
+if rc != 0:
+    done(f"REFUSED:git ls-tree failed on {rel}")
+if not ls:
+    if want == "open":
+        done(f"NOTHING:HEAD does not track {rel}, so it holds no claim to release")
+    # The first commit of the index: there is no committed copy to build on.
+    mode, text = ("100755" if os.access(rel, os.X_OK) else "100644"), disk_text
+else:
+    mode = ls.split()[0]
+    if mode not in ("100644", "100755"):
+        done(f"REFUSED:HEAD's {rel} has mode {mode}, not a regular file")
+    # `--filters`: as a checkout writes it, so a clean/smudge filter reads as the disk does.
+    r = subprocess.run(["git", "cat-file", "--filters", f"{head}:{rel}"], capture_output=True)
+    try:
+        hidx = yaml.safe_load(r.stdout.decode("utf-8")) if r.returncode == 0 else None
+    except Exception:
+        hidx = None
+    if not isinstance(hidx, dict) or not isinstance(hidx.get("tasks"), list):
+        done(f"REFUSED:HEAD's {rel} does not read as a task index")
+    exp = copy.deepcopy(hidx)
+    hits = [t for t in exp["tasks"] if isinstance(t, dict) and t.get("id") == task_id]
+    if len(hits) > 1:
+        done(f"REFUSED:{task_id} is more than once in HEAD's {rel}")
+    if hits:
+        cur = hits[0].get("status")
+        if cur == want:
+            done(f"NOTHING:HEAD already reads {task_id} as {want}")
+        if cur != {"in_progress": "open", "open": "in_progress"}[want]:
+            done(f"REFUSED:HEAD reads {task_id} as {cur!r}, which this commit does not change")
+        hits[0]["status"] = want
+    elif want == "open":
+        done(f"NOTHING:HEAD's {rel} has no entry for {task_id}, so it holds no claim to release")
+    else:
+        exp["tasks"].append(copy.deepcopy(mine[0]))
+    text = disk_text if disk == exp else yaml.safe_dump(
+        exp, sort_keys=False, default_flow_style=False, allow_unicode=True, width=120)
+# `--path`: the blob as `git add` would store this text, through the same filters.
+rc, blob = git("hash-object", "-w", "--path", rel, "--stdin", inp=text.encode("utf-8"))
+if rc != 0 or not blob:
+    done("REFUSED:git could not store the index blob")
+rc, gd = git("rev-parse", "--absolute-git-dir")
+fd, tmp = tempfile.mkstemp(dir=gd if rc == 0 else None, prefix="sysop-claim-index.")
+os.close(fd)
+env = dict(os.environ, GIT_INDEX_FILE=tmp)
+try:
+    if git("read-tree", head, env=env)[0] != 0 or git(
+            "update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}", env=env)[0] != 0:
+        done("REFUSED:git could not build the commit's index")
+    # Rule A and an unmoved HEAD again, just before the commit: the tree is HEAD's plus this
+    # path, so a commit another writer landed since the read would be reverted by this one.
+    # git reads HEAD again inside `git commit`, after this; a commit landing in between becomes
+    # the parent, so the parent is checked after the commit too (below).
+    where = git("branch", "--show-current")[1]
+    if where != branch:
+        done(f"MOVED:the primary checkout moved to {where or '<detached HEAD>'!r}")
+    if git("rev-parse", "--verify", "-q", "HEAD^{commit}")[1] != head:
+        done(f"MOVED:HEAD moved since this run read it at {head[:12]}")
+    _op = mid_operation()
+    if _op:
+        done(f"MOVED:{_op} appeared, so a commit now would conclude that operation")
+    # The hooks' output goes to stderr, so the sentinel stays the last line on stdout. They
+    # inherit GIT_INDEX_FILE, as under any `git commit -- <path>`: a hook that stages or
+    # commits works on this temporary index, so a file it adds is absent from the real one.
+    c = subprocess.run(["git", "commit", "-q", "-m", subject], env=env, stdout=sys.stderr)
+    if c.returncode != 0:
+        done(f"REFUSED:git commit exited {c.returncode} (its hooks' output is above); nothing "
+             "was committed")
+finally:
+    for f in (tmp, tmp + ".lock"):
+        if os.path.exists(f):
+            os.unlink(f)
+# git's own index follows the commit for this path, or `git status` shows the old copy staged
+# over it. A staged edit there is replaced; the disk copy keeps every difference.
+if git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{rel}")[0] != 0:
+    print(f"WARN: the commit landed, but git's index could not be set to it for {rel}; "
+          f"`git status` shows it staged until `git reset -q -- {rel}`.", file=sys.stderr)
+new = git("rev-parse", "--verify", "-q", "HEAD^{commit}")[1]
+# This run's commit on a parent it did not read: another writer's commit landed inside
+# `git commit`, and this one's tree undoes it. Any other HEAD (a rewind, a checkout) is the
+# caller's branch checks' to name.
+if new and new != head and git("log", "-1", "--format=%s", new)[1] == subject:
+    parent = git("rev-parse", "--verify", "-q", new + "^")[1]
+    if parent and parent != head:
+        done(f"OVER:{new}:{parent}:{head}")
+done("COMMITTED:" + new)
+PY
+)
+  set -e
+  IC_SENTINEL=$(printf '%s\n' "$ic_out" | tail -n 1)
+  local ic_chatter
+  ic_chatter=$(printf '%s\n' "$ic_out" | sed '$d')
+  [[ -n "$ic_chatter" ]] && printf '%s\n' "$ic_chatter" >&2
+  return 0
+}
+
+# An OVER: sentinel: the commit landed, but on another writer's commit made after this run
+# read HEAD, so its tree undoes that commit. Nothing here can undo it safely. $1 = what.
+report_over() {
+  local rest="${IC_SENTINEL#OVER:}" new parent head
+  new="${rest%%:*}"; rest="${rest#*:}"; parent="${rest%%:*}"; head="${rest#*:}"
+  echo "❌ The ${1} commit ${new:0:12} landed on ${parent:0:12}, a commit another writer made after" >&2
+  echo "   this run read HEAD at ${head:0:12}. Its tree is ${head:0:12}'s with only this change, so it" >&2
+  echo "   undoes ${parent:0:12}'s changes. STOP and report it: 'git show ${parent:0:12}' shows what to" >&2
+  echo "   re-apply on top of ${new:0:12}." >&2
+}
+
+# Does commit $1 read TASK_ID's status as $2 in CC_REL? Checked rather than assumed before
+# every success line. `cat-file --filters`, not `show`: `show` prints the stored blob, which a
+# clean/smudge filter on the index makes unreadable here, so a committed claim failed this
+# check and its re-run looped (Phase 400, round 2, lens C). `python3` is the PyYAML
+# interpreter resolve_yaml_python put on PATH before the mutex.
+index_status_at() {  # $1=commit $2=status
+  git -C "$MAIN_REPO_ROOT" cat-file --filters "$1:$CC_REL" 2>/dev/null | TASK_ID="$TASK_ID" WANT="$2" python3 -c '
+import os, sys, yaml
+try:
+    data = yaml.safe_load(sys.stdin.buffer.read().decode("utf-8")) or {}
+except Exception:
+    sys.exit(2)
+for t in (data.get("tasks") or []) if isinstance(data, dict) else []:
+    if isinstance(t, dict) and t.get("id") == os.environ["TASK_ID"]:
+        sys.exit(0 if t.get("status") == os.environ["WANT"] else 1)
+sys.exit(1)'
+}
+
 # ── Commit the claim (`/claim-task` Step 4d) ─────────────────
 # Phase 261, `Q-397`. Replaces the bash block Step 4d used to print, which did an
 # unlocked `git add` + `git commit` over an index Step 4a had rewritten in place.
@@ -380,9 +674,10 @@ fi
 #     returns, or the mode fails loudly. Measured: that is the difference between
 #     6-25 of 100 claims exiting 0 with the task still open, and 0 of 100.
 #
-# The commit is pathspec-scoped (`-- tasks/index.yml`). Step 4d's bare `git commit`
-# swept in whatever else happened to be staged in the shared primary checkout,
-# which under concurrency is another agent's work.
+# The commit holds HEAD's index plus this claim's flip and nothing else
+# (`index_status_commit`, above). Step 4d's bare `git commit` swept in whatever else
+# happened to be staged in the shared primary checkout, and the pathspec commit that
+# replaced it still took every other edit on disk in the index (`Q-804`).
 if $COMMIT_CLAIM; then
   TASK_ID="${1:?Usage: claim_task.sh --commit-claim <TASK_ID>}"
   shift || true
@@ -441,9 +736,13 @@ if $COMMIT_CLAIM; then
     echo "   Nothing was written." >&2
     exit 1
   fi
-  CC_HEAD="$(git -C "$MAIN_REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
+  # `branch --show-current`, not `rev-parse --abbrev-ref HEAD`: that prints
+  # `heads/<name>` when a tag shares the name, which refused every claim on a
+  # repository holding a tag named like its default branch (`Q-703`). It prints
+  # nothing on a detached HEAD, which this compare refuses as before.
+  CC_HEAD="$(git -C "$MAIN_REPO_ROOT" branch --show-current 2>/dev/null || echo "")"
   if [[ "$CC_HEAD" != "$CC_DEFAULT_BRANCH" ]]; then
-    echo "❌ The primary checkout is on '${CC_HEAD}', not '${CC_DEFAULT_BRANCH}' — STOP." >&2
+    echo "❌ The primary checkout is on '${CC_HEAD:-<detached HEAD>}', not '${CC_DEFAULT_BRANCH}' — STOP." >&2
     echo "   A concurrent actor moved HEAD. Reconcile via git reflog rather than" >&2
     echo "   committing this claim onto the wrong branch. Nothing was written." >&2
     exit 1
@@ -568,72 +867,39 @@ PY
       echo "   Nothing was committed." >&2; exit 1 ;;
   esac
 
-  # Does commit $1 hold the claim: does its task index read in_progress for TASK_ID?
-  # Checked rather than assumed before every success line: the commit's own and the
-  # fast-forward's two. Reading the ref instead of HEAD keeps the worktree off another
-  # branch, but a concurrent rewind of the default branch still leaves a tip that does
-  # not hold the claim, and the first cut printed ✅ "which holds the claim" over a
-  # worktree reading `open` (round 3, lens D). `python3` here is the PyYAML interpreter
-  # resolve_yaml_python put on PATH before the mutex.
-  # `cat-file --filters`, not `show`: `show` prints the stored blob, which a clean/smudge
-  # filter on the index makes unreadable here, so a committed claim failed this check
-  # and its re-run looped (Phase 400, round 2, lens C).
-  claim_held_at() {  # $1=commit
-    git -C "$MAIN_REPO_ROOT" cat-file --filters "$1:$CC_REL" 2>/dev/null | TASK_ID="$TASK_ID" python3 -c '
-import os, sys, yaml
-try:
-    data = yaml.safe_load(sys.stdin.buffer.read().decode("utf-8")) or {}
-except Exception:
-    sys.exit(2)
-for t in (data.get("tasks") or []) if isinstance(data, dict) else []:
-    if isinstance(t, dict) and t.get("id") == os.environ["TASK_ID"]:
-        sys.exit(0 if t.get("status") == "in_progress" else 1)
-sys.exit(1)'
-  }
-
-  # Compare the working tree against HEAD for this path only, so the resume path
-  # (Step 4a wrote nothing, status already in_progress) is a clean no-op rather
-  # than a `git commit` that aborts with "nothing to commit" and reads as a
-  # failed claim — the idempotence Step 4d's `--quiet ||` test bought.
-  # `git add` FIRST, and on `$CC_REL`. Two reasons, both measured by the round:
-  # `git add` follows a symlinked path to the file that actually changed, and it
-  # is the only thing that brings an UNTRACKED index into the index at all — the
-  # deleted Step 4d block did this and got both cases right, so dropping it was a
-  # regression, not a simplification. The staged diff is then the honest probe.
-  git -C "$MAIN_REPO_ROOT" add -- "$CC_REL" || {
-    echo "❌ Could not stage ${CC_REL}. Nothing was committed." >&2; exit 1; }
+  # The commit itself: HEAD's index plus this flip, never the disk copy (`index_status_commit`,
+  # above). It re-checks Rule A and an unmoved HEAD just before committing, because the mutex
+  # serializes tracker writers, not `git checkout`, so a checkout in between put the commit
+  # on that branch under a success line naming the default (Phase 392, round 3, lens D);
+  # the ref check after it closes what is left of that gap. Nothing is staged first, so no
+  # failure arm leaves this flip staged for another commit to take.
   CC_COMMITTED=false
-  if git -C "$MAIN_REPO_ROOT" diff --cached --quiet -- "$CC_REL"; then
-    echo "ℹ️  ${CC_REL} already matches HEAD — nothing to commit (resume path)."
-  else
-    # `Q-404`: Rule A ran before the flip, and the mutex serializes tracker writers,
-    # not `git checkout`, so a checkout in between put the commit on that branch under
-    # a success line naming the default (Phase 392, round 3, lens D). `git commit`
-    # asserts no branch. So Rule A again here, which narrows the gap to two git
-    # commands; the ref check after the if closes it.
-    CC_AT_COMMIT="$(git -C "$MAIN_REPO_ROOT" symbolic-ref -q --short HEAD 2>/dev/null || echo "")"
-    if [[ "$CC_AT_COMMIT" != "$CC_DEFAULT_BRANCH" ]]; then
-      echo "❌ The primary checkout moved to '${CC_AT_COMMIT:-<detached HEAD>}' before the claim commit — STOP." >&2
-      # Read, not assumed: a `checkout -f` discards the staged flip (round 2, lens C).
-      if git -C "$MAIN_REPO_ROOT" diff --cached --quiet -- "$CC_REL"; then
-        echo "   Nothing was committed, and nothing of this claim is staged there." >&2
-      else
-        echo "   Nothing was committed, but ${CC_REL} there now carries this claim's flip, staged." >&2
-        echo "   It is not that branch's: the next 'git commit' on it would take the flip." >&2
-        echo "   'git diff --cached -- ${CC_REL}' shows it; 'git restore --staged --worktree -- ${CC_REL}'" >&2
-        echo "   drops it if that branch had no edits of its own there." >&2
-      fi
-      echo "   Return the primary checkout to ${CC_DEFAULT_BRANCH}, then re-run: bash sysop/scripts/claim_task.sh --commit-claim ${TASK_ID}" >&2
-      exit 1
-    fi
-    CC_PRE=$(git -C "$MAIN_REPO_ROOT" rev-parse --verify --quiet "refs/heads/${CC_DEFAULT_BRANCH}" || true)
-    git -C "$MAIN_REPO_ROOT" commit -q -m "claim: mark ${TASK_ID} as in-progress" \
-      -- "$CC_REL" || {
-        echo "❌ git commit failed — the flip is on disk but uncommitted." >&2
-        echo "   Re-run: bash sysop/scripts/claim_task.sh --commit-claim ${TASK_ID}" >&2
-        exit 1; }
-    CC_COMMITTED=true
-  fi
+  CC_PRE=$(git -C "$MAIN_REPO_ROOT" rev-parse --verify --quiet "refs/heads/${CC_DEFAULT_BRANCH}" || true)
+  index_status_commit in_progress "claim: mark ${TASK_ID} as in-progress"
+  case "$IC_SENTINEL" in
+    COMMITTED:*)
+      CC_COMMITTED=true ;;
+    NOTHING:*)
+      echo "ℹ️  ${IC_SENTINEL#NOTHING:} — nothing to commit (resume path)." ;;
+    MOVED:*)
+      echo "❌ ${IC_SENTINEL#MOVED:} before the claim commit — STOP." >&2
+      echo "   Nothing was committed or staged by this run." >&2
+      echo "   Return the primary checkout to ${CC_DEFAULT_BRANCH}, then re-run (it re-flips the task if the flip is gone):" >&2
+      echo "   bash sysop/scripts/claim_task.sh --commit-claim ${TASK_ID}" >&2
+      exit 1 ;;
+    REFUSED:*)
+      echo "❌ ${IC_SENTINEL#REFUSED:}." >&2
+      echo "   Nothing was committed; the flip is on disk in ${CC_REL}. Fix the cause, then re-run:" >&2
+      echo "   bash sysop/scripts/claim_task.sh --commit-claim ${TASK_ID}" >&2
+      exit 1 ;;
+    OVER:*)
+      report_over claim
+      exit 1 ;;
+    *)
+      echo "❌ The claim commit for ${TASK_ID} did not report an outcome: ${IC_SENTINEL:-<no output>}." >&2
+      echo "   Read git log -1 and git status before re-running --commit-claim ${TASK_ID}." >&2
+      exit 1 ;;
+  esac
   # Both arms: exit 0 only when the default branch's ref holds the claim. The resume
   # arm compared against HEAD, so a HEAD moved to a branch that already carried a
   # flip read as "nothing to commit" over a default branch reading `open` (round 1).
@@ -643,17 +909,18 @@ sys.exit(1)'
     CC_MISS="its ref could not be read"
   elif $CC_COMMITTED && [[ "$CC_POST" == "$CC_PRE" ]]; then
     CC_MISS="it did not move with the claim commit (still ${CC_POST:0:12})"
-  elif ! claim_held_at "$CC_POST"; then
+  elif ! index_status_at "$CC_POST" in_progress; then
     CC_MISS="its tip ${CC_POST:0:12} does not read ${TASK_ID} as in_progress"
   fi
   if [[ -n "$CC_MISS" ]]; then
-    CC_NOW="$(git -C "$MAIN_REPO_ROOT" symbolic-ref -q --short HEAD 2>/dev/null || echo "<detached HEAD>")"
+    CC_NOW="$(git -C "$MAIN_REPO_ROOT" branch --show-current 2>/dev/null || echo "")"
+    CC_NOW="${CC_NOW:-<detached HEAD>}"
     echo "❌ ${CC_DEFAULT_BRANCH} does not hold the claim for ${TASK_ID}: ${CC_MISS}." >&2
     echo "   The primary checkout is on '${CC_NOW}'. Either a concurrent checkout or rewind moved it" >&2
     echo "   or the branch (git reflog shows which; a claim commit made here is on the branch HEAD" >&2
-    echo "   named at the time, or on none if HEAD was detached), or git kept the flip out of the commit: check" >&2
-    echo "   'git ls-files -v -- ${CC_REL}' for an assume-unchanged or skip-worktree mark, and that git" >&2
-    echo "   tracks ${CC_REL} under that exact name. STOP and reconcile; then, on ${CC_DEFAULT_BRANCH}, re-run:" >&2
+    echo "   named at the time, or on none if HEAD was detached), or the commit did not hold the flip: check" >&2
+    echo "   that git tracks ${CC_REL} under that exact name ('git ls-files -- ${CC_REL}')." >&2
+    echo "   STOP and reconcile; then, on ${CC_DEFAULT_BRANCH}, re-run:" >&2
     echo "   bash sysop/scripts/claim_task.sh --commit-claim ${TASK_ID}" >&2
     exit 1
   fi
@@ -672,7 +939,7 @@ sys.exit(1)'
   # Checked here, before every arm below: the check above passed, so a tip that no longer
   # holds the claim means the branch moved since, and the no-lock and skip arms exit 0 over
   # it if the check waits for the fast-forward (Phase 400, round 2, lens D).
-  if [[ -z "$CC_TIP" ]] || ! claim_held_at "$CC_TIP"; then
+  if [[ -z "$CC_TIP" ]] || ! index_status_at "$CC_TIP" in_progress; then
     echo "❌ ${CC_DEFAULT_BRANCH}${CC_TIP:+ at ${CC_TIP:0:12}} no longer reads ${TASK_ID} as in_progress: it held the claim" >&2
     echo "   a moment ago and has moved since (a concurrent rewind?). The claim worktree was left as it is." >&2
     echo "   STOP: reconcile via git reflog, then re-run: bash sysop/scripts/claim_task.sh --commit-claim ${TASK_ID}" >&2
@@ -755,6 +1022,111 @@ sys.exit(1)'
   exit 0
 fi
 
+# ── Commit the release (`/claim-task` Steps 7d and 7f step 4) ──
+# `Q-804`. `--release` flips the task back to `open` on disk and never commits, and the
+# skill used to commit it with `git add tasks/index.yml && git commit`: the whole disk copy,
+# with another claim's uncommitted flip or a close's filed entry in it, and anything else
+# staged in the primary checkout. This commits HEAD's index with only this task set back to
+# `open` (`index_status_commit`), under the tracker mutex and Rule A, and exits 0 only when
+# the default branch's ref reads it `open`, committed now or already.
+if $COMMIT_RELEASE; then
+  TASK_ID="${1:?Usage: claim_task.sh --commit-release <TASK_ID>}"
+  shift || true
+  if [[ "${1:-}" == --* ]]; then
+    echo "❌ Flags must come before <TASK_ID> (e.g. claim_task.sh --commit-release ${TASK_ID})." >&2
+    echo "   Saw trailing flag: $1" >&2
+    exit 1
+  fi
+  if [[ "$TASK_ID" =~ ^[Bb][Aa][Tt][Cc][Hh]-([0-9]+)$ ]]; then
+    echo "❌ ${TASK_ID} is a review batch; batch_work.sh --release ${BASH_REMATCH[1]} commits its own release." >&2
+    exit 1
+  fi
+  if ! MAIN_REPO_ROOT="$(resolve_primary_root)"; then
+    echo "❌ git rev-parse --git-common-dir failed; cannot resolve the primary checkout." >&2
+    exit 1
+  fi
+  CC_INDEX="${MAIN_REPO_ROOT}/tasks/index.yml"
+  if [[ ! -f "$CC_INDEX" ]]; then
+    echo "❌ ${CC_INDEX} not found — there is no task index to commit a release into." >&2
+    exit 1
+  fi
+  CC_LOCKS_DIR="${MAIN_REPO_ROOT}/sysop/runtime/locks"
+  # The release removes the lock after it flips the status, so a lock still here means it
+  # has not run, or stopped before the end: committing `open` then would leave a lock on an
+  # open task.
+  if [[ -e "${CC_LOCKS_DIR}/${TASK_ID}.lock" ]]; then
+    echo "❌ ${TASK_ID} still has a lock (${CC_LOCKS_DIR}/${TASK_ID}.lock): the release has not run," >&2
+    echo "   or did not finish. Run it first: bash sysop/scripts/claim_task.sh --release ${TASK_ID}" >&2
+    echo "   Nothing was committed." >&2
+    exit 1
+  fi
+  if ! resolve_yaml_python; then
+    echo "❌ python3 + PyYAML is required to read tasks/index.yml. Nothing was committed." >&2
+    echo "   fix: python3 -m venv .venv && .venv/bin/pip install pyyaml   (PEP-668-safe)" >&2
+    exit 1
+  fi
+  CC_REL=$(python3 -c 'import os, sys; print(os.path.relpath(os.path.realpath(sys.argv[1]), os.path.realpath(sys.argv[2])))' "$CC_INDEX" "$MAIN_REPO_ROOT")
+  tracker_lock_acquire "$CC_LOCKS_DIR" "the release commit for ${TASK_ID}" \
+    "nothing was committed" || exit 1
+  trap 'tracker_lock_release' EXIT
+  trap 'tracker_lock_release; exit 130' INT TERM
+  if ! CC_DEFAULT_BRANCH="$(resolve_default_branch "$MAIN_REPO_ROOT")"; then
+    echo "❌ Refusing to commit the release until the default branch is unambiguous." >&2
+    echo "   Nothing was committed." >&2
+    exit 1
+  fi
+  CC_HEAD="$(git -C "$MAIN_REPO_ROOT" branch --show-current 2>/dev/null || echo "")"
+  if [[ "$CC_HEAD" != "$CC_DEFAULT_BRANCH" ]]; then
+    echo "❌ The primary checkout is on '${CC_HEAD:-<detached HEAD>}', not '${CC_DEFAULT_BRANCH}' — STOP." >&2
+    echo "   A concurrent actor moved HEAD. Nothing was committed; the release is on disk." >&2
+    exit 1
+  fi
+  CC_PRE=$(git -C "$MAIN_REPO_ROOT" rev-parse --verify --quiet "refs/heads/${CC_DEFAULT_BRANCH}" || true)
+  index_status_commit open "chore: release ${TASK_ID}"
+  case "$IC_SENTINEL" in
+    COMMITTED:*)
+      CC_POST=$(git -C "$MAIN_REPO_ROOT" rev-parse --verify --quiet "refs/heads/${CC_DEFAULT_BRANCH}" || true)
+      if [[ -z "$CC_POST" || "$CC_POST" == "$CC_PRE" ]] || ! index_status_at "$CC_POST" open; then
+        echo "❌ ${CC_DEFAULT_BRANCH} does not read ${TASK_ID} as open after the release commit" >&2
+        echo "   (it is at ${CC_POST:-<unreadable>}). STOP: read git log -2 and git reflog, and reconcile." >&2
+        exit 1
+      fi
+      echo "✅ Committed the release of ${TASK_ID} on ${CC_DEFAULT_BRANCH}." ;;
+    NOTHING:*)
+      # HEAD needs no release; exit 0 only when the default branch does not hold the claim
+      # either (a HEAD moved off it reads whatever that branch reads).
+      CC_RC=0
+      CC_POST=$(git -C "$MAIN_REPO_ROOT" rev-parse --verify --quiet "refs/heads/${CC_DEFAULT_BRANCH}" || true)
+      [[ -n "$CC_POST" ]] && { index_status_at "$CC_POST" in_progress || CC_RC=$?; }
+      if [[ -z "$CC_POST" || $CC_RC -ne 1 ]]; then
+        echo "❌ ${IC_SENTINEL#NOTHING:}, but ${CC_DEFAULT_BRANCH} (${CC_POST:-<unreadable>}) does not read as released:" >&2
+        echo "   it still reads ${TASK_ID} as in_progress, or could not be read. STOP: the primary checkout" >&2
+        echo "   moved off ${CC_DEFAULT_BRANCH}; return it there, then re-run:" >&2
+        echo "   bash sysop/scripts/claim_task.sh --commit-release ${TASK_ID}" >&2
+        exit 1
+      fi
+      echo "ℹ️  ${IC_SENTINEL#NOTHING:} — nothing to commit." ;;
+    MOVED:*)
+      echo "❌ ${IC_SENTINEL#MOVED:} before the release commit — STOP." >&2
+      echo "   Nothing was committed or staged by this run. Return the primary checkout to ${CC_DEFAULT_BRANCH}," >&2
+      echo "   then re-run: bash sysop/scripts/claim_task.sh --commit-release ${TASK_ID}" >&2
+      exit 1 ;;
+    REFUSED:*)
+      echo "❌ ${IC_SENTINEL#REFUSED:}." >&2
+      echo "   Nothing was committed. Fix the cause, then re-run: bash sysop/scripts/claim_task.sh --commit-release ${TASK_ID}" >&2
+      exit 1 ;;
+    OVER:*)
+      report_over release
+      exit 1 ;;
+    *)
+      echo "❌ The release commit for ${TASK_ID} did not report an outcome: ${IC_SENTINEL:-<no output>}." >&2
+      echo "   Read git log -1 and git status before re-running it." >&2
+      exit 1 ;;
+  esac
+  tracker_lock_release
+  exit 0
+fi
+
 # ── Release (un-claim) ───────────────────────────────────────
 # The sanctioned inverse of a claim. Mutations are ordered so any early exit
 # leaves a validator-consistent state: pre-flight the index.yml flip (bail
@@ -795,15 +1167,9 @@ if $RELEASE; then
   }
 
   # Resolve the canonical sysop/runtime/locks/ under the main repo (same as the claim path).
-  GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
-  if [[ -z "$GIT_COMMON_DIR" ]]; then
+  if ! MAIN_REPO_ROOT="$(resolve_primary_root)"; then
     echo "❌ git rev-parse --git-common-dir failed; cannot resolve canonical sysop/runtime/locks/ location." >&2
     exit 1
-  fi
-  if [[ "$GIT_COMMON_DIR" = /* ]]; then
-    MAIN_REPO_ROOT="$(dirname "$GIT_COMMON_DIR")"
-  else
-    MAIN_REPO_ROOT="$(dirname "$(CDPATH= cd "$GIT_COMMON_DIR" && pwd)")"
   fi
   LOCKS_DIR="${MAIN_REPO_ROOT}/sysop/runtime/locks"
   LOCK_FILE="${LOCKS_DIR}/${TASK_ID}.lock"
@@ -1056,9 +1422,9 @@ PY
   fi
 
   echo ""
-  echo "📝 Next step — commit the release (claim_task.sh never commits for you):"
+  echo "📝 Next step — commit the release (--release never commits for you):"
   echo "   cd ${MAIN_REPO_ROOT}"
-  echo "   git add tasks/index.yml && git commit -m \"chore: release ${TASK_ID}\""
+  echo "   bash sysop/scripts/claim_task.sh --commit-release ${TASK_ID}"
   # Explicit release on the success path; the EXIT trap stays armed and is a
   # no-op once this has run (`tracker_lock_release` is idempotent).
   tracker_lock_release
@@ -1133,7 +1499,7 @@ TASK_LOWER=$(echo "$TASK_ID" | tr '[:upper:]' '[:lower:]')
 # is nothing to reconstruct the override from.
 WORKTREE_PARENT="${WORKTREE_ROOT:-${REPO_ROOT}/..}"
 # Scoped to the modes that BUILD a workspace. `--branch` never reads WORKTREE_DIR,
-# and `--entry-state` / `--release` / `--commit-claim` exit before this point, so
+# and `--entry-state` / `--release` / `--commit-claim` / `--commit-release` exit before this point, so
 # validating the variable for them would refuse work it does not govern — the
 # variable is meant to live in a sandbox's persistent environment, where a stale
 # value would then block a mode that never touches it.
@@ -1158,15 +1524,9 @@ WORKTREE_DIR="${WORKTREE_PARENT}/${WORKTREE_PREFIX:-$(basename "$REPO_ROOT")}-${
 # the canonical location is the same whether this script runs from the main
 # checkout or from a worktree. The validator uses the same resolution.
 if $USE_LOCK; then
-  GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
-  if [[ -z "$GIT_COMMON_DIR" ]]; then
+  if ! MAIN_REPO_ROOT="$(resolve_primary_root)"; then
     echo "❌ git rev-parse --git-common-dir failed; cannot resolve canonical sysop/runtime/locks/ location." >&2
     exit 1
-  fi
-  if [[ "$GIT_COMMON_DIR" = /* ]]; then
-    MAIN_REPO_ROOT="$(dirname "$GIT_COMMON_DIR")"
-  else
-    MAIN_REPO_ROOT="$(dirname "$(CDPATH= cd "$GIT_COMMON_DIR" && pwd)")"
   fi
   LOCKS_DIR="${MAIN_REPO_ROOT}/sysop/runtime/locks"
   LOCK_FILE="${LOCKS_DIR}/${TASK_ID}.lock"
@@ -1562,6 +1922,7 @@ elif [[ "$MODE" == "clone" ]]; then
       exit 1
     }
     echo "✅ Pushed '${BRANCH_NAME}' to origin."
+    PUSHED_BRANCH=true
   fi
 
   # ── `Q-704`: the branch, never whatever the name resolves to ──
@@ -1732,32 +2093,59 @@ if $USE_LOCK; then
   # Building the content first and writing it in one `printf` also removes a
   # second failure the heredoc form had: a death mid-heredoc left a PARTIAL lock
   # on disk, which parses as a lock with missing fields rather than as no lock.
-  LOCK_CONTENT=$(cat <<EOF
-task_id: ${TASK_ID}
-status: in_progress
-agent: ${AGENT_NAME}
-branch: ${BRANCH_NAME}
-mode: ${MODE}
-workspace: ${WORKSPACE_PATH}
-started: ${TIMESTAMP}
-expires: ${EXPIRES_TIMESTAMP}
-files_impacted:
-  - (update manually or via git diff --name-only main...HEAD)
-# plan_summary and notes are free text: quote a value that contains ": " (plan_summary: "a: b"), or every YAML reader of this lock (/sitrep, the collision checks) sees it as unreadable.
-plan_summary: (update with a one-line description of the work)
-notes:
-EOF
-)
-  if ! ( set -C; printf '%s\n' "$LOCK_CONTENT" > "$LOCK_FILE" ) 2>/dev/null; then
+  #
+  # Create, then write, as `tracker_lock_acquire` (`_git_lib.sh`) does. In one
+  # redirect a create that succeeded and a write that failed (a full disk, a quota,
+  # a file-size limit) left an EMPTY lock, and the `-e` test below then reported
+  # "claimed by another agent" with no rival anywhere; every lock reader parsed the
+  # empty file as a lock with no fields until someone removed it by hand. The file
+  # is this run's once the create succeeds, so a failed write removes it and takes
+  # the write-failure arm. INT, TERM and HUP are ignored from before the create to
+  # the end of the write, so a signal cannot strand the empty file between the two,
+  # and each is put back one at a time (`_tracker_lock_restore_traps` says why
+  # `trap -` first is wrong on bash 5). The write's own stdout is /dev/null: bash
+  # 3.2 flushes a failed `printf`'s buffer onto the restored stdout.
+  # `printf`, not a heredoc: bash 3.2 writes a heredoc to a temp file, so a file-size
+  # limit or a full temp volume failed the claim here, before the write-failure arm,
+  # with no cleanup text for the branch and worktree already made.
+  LOCK_CONTENT=$(printf '%s\n' \
+    "task_id: ${TASK_ID}" \
+    "status: in_progress" \
+    "agent: ${AGENT_NAME}" \
+    "branch: ${BRANCH_NAME}" \
+    "mode: ${MODE}" \
+    "workspace: ${WORKSPACE_PATH}" \
+    "started: ${TIMESTAMP}" \
+    "expires: ${EXPIRES_TIMESTAMP}" \
+    "files_impacted:" \
+    "  - (update manually or via git diff --name-only refs/heads/<default branch>...HEAD)" \
+    '# plan_summary and notes are free text: quote a value that contains ": " (plan_summary: "a: b"), or every YAML reader of this lock (/sitrep, the collision checks) sees it as unreadable.' \
+    "plan_summary: (update with a one-line description of the work)" \
+    "notes:")
+  LOCK_SAVED_INT="$(trap -p INT)"; LOCK_SAVED_TERM="$(trap -p TERM)"
+  LOCK_SAVED_HUP="$(trap -p HUP)"
+  trap '' INT TERM HUP
+  LOCK_WRITE=taken
+  if ( set -C; : > "$LOCK_FILE" ) 2>/dev/null; then
+    if ! ( printf '%s\n' "$LOCK_CONTENT" >| "$LOCK_FILE" ) >/dev/null 2>&1; then
+      rm -f "$LOCK_FILE" 2>/dev/null || true
+      LOCK_WRITE=write-failed
+    fi
+  else
+    LOCK_WRITE=create-failed
+  fi
+  _tracker_lock_restore_traps "$LOCK_SAVED_INT" "$LOCK_SAVED_TERM" "$LOCK_SAVED_HUP"
+  if [[ "$LOCK_WRITE" != taken ]]; then
     echo "" >&2
-    # Two very different failures reach here and `2>/dev/null` has just discarded
-    # the shell's own message, so DISCRIMINATE before naming a cause. noclobber
-    # refuses because the file exists; everything else (EACCES on the locks dir, a
-    # read-only filesystem, ENOSPC) refuses because the write could not happen at
-    # all. Reporting "claimed by another agent" for a read-only locks/ sends the
-    # operator hunting for a rival that does not exist — this phase's round produced
-    # exactly that, with no second claimant anywhere.
-    if [[ -e "$LOCK_FILE" ]]; then
+    # Two very different failures reach a failed create and `2>/dev/null` has just
+    # discarded the shell's own message, so DISCRIMINATE before naming a cause.
+    # noclobber refuses because the file exists; everything else (EACCES on the
+    # locks dir, a read-only filesystem, ENOSPC) refuses because the write could not
+    # happen at all. Reporting "claimed by another agent" for a read-only locks/
+    # sends the operator hunting for a rival that does not exist — this phase's
+    # round produced exactly that, with no second claimant anywhere. A failed WRITE
+    # after a successful create is never a rival: the file was this run's.
+    if [[ "$LOCK_WRITE" == create-failed && -e "$LOCK_FILE" ]]; then
       echo "❌ Task ${TASK_ID} was claimed by another agent while this claim was setting up." >&2
       echo "   Their lock (${LOCK_FILE}):" >&2
       sed 's/^/     /' "$LOCK_FILE" >&2 2>/dev/null || echo "     (unreadable)" >&2
@@ -1788,6 +2176,9 @@ EOF
         echo "   This run already created a branch and a clone. Remove them by hand:" >&2
         echo "     rm -rf \"${WORKSPACE_PATH}\"   # a full clone, not a linked worktree" >&2
         echo "     git branch -D \"${BRANCH_NAME}\"" >&2
+        if $PUSHED_BRANCH; then
+          echo "     git push origin --delete \"${BRANCH_NAME}\"   # this run pushed it there" >&2
+        fi
         ;;
       *)
         echo "   This run already created a branch (no worktree — --branch mode). Remove it by hand:" >&2

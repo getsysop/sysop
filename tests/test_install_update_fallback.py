@@ -79,3 +79,52 @@ def test_unreachable_ancestor_dirty_managed_path_aborts(tmp_path):
     combined = r.stdout + r.stderr
     assert r.returncode == 1, f"dirty-tree update should abort:\n{combined}"
     assert "requires a recoverable ancestor" in combined, combined
+
+
+def test_accept_upstream_does_not_pass_the_dirty_abort_and_is_not_offered(tmp_path):
+    """Phase 551: the abort listed `--accept-upstream <relpath>` as a way through, but the
+    flag changes nothing at this check: what lets a re-run through is the pre-update
+    snapshot, which has already committed the edit. Naming the dirty script still aborts,
+    the options no longer offer the flag, and option 3 says what the snapshot did."""
+    target = _installed_with_unreachable_ancestor(tmp_path / "c")
+    script = target / "sysop/scripts/run_checks.sh"
+    script.write_text(script.read_text() + "\n# local edit\n")  # uncommitted
+    r = _install(target, "--update", "--accept-upstream", "sysop/scripts/run_checks.sh")
+    combined = r.stdout + r.stderr
+    assert r.returncode == 1, combined
+    assert "requires a recoverable ancestor" in combined, combined
+    options = combined[combined.index("Options:"):]
+    assert "sysop-update.sh --accept-upstream" not in options, options
+    assert "this run committed your edits as the" in options, options
+    assert "pre-update snapshot" in options and "restore your edits from that commit" in options, options
+    # Option 3 is true: the snapshot committed the edit, so a re-run finds a clean tree,
+    # takes the clean-tree fallback, and the edit stays in the snapshot commit.
+    snap = subprocess.run(["git", "-C", str(target), "log", "--format=%H %s"],
+                          capture_output=True, text=True).stdout.splitlines()
+    snap = [ln.split()[0] for ln in snap if "pre-update snapshot" in ln]
+    assert len(snap) == 1, snap
+    r2 = _install(target, "--update")
+    assert r2.returncode == 0, r2.stdout + r2.stderr
+    assert "committed-edit detection skipped" in r2.stdout + r2.stderr
+    held = subprocess.run(["git", "-C", str(target), "show",
+                           f"{snap[0]}:sysop/scripts/run_checks.sh"],
+                          capture_output=True, text=True).stdout
+    assert "# local edit" in held
+
+
+def test_under_dry_run_option_3_says_to_commit_first(tmp_path):
+    """`--dry-run` commits no snapshot, so option 3 says to commit the edits first and names
+    no snapshot commit (the agy review); nothing is written."""
+    target = _installed_with_unreachable_ancestor(tmp_path / "c")
+    script = target / "sysop/scripts/run_checks.sh"
+    script.write_text(script.read_text() + "\n# local edit\n")  # uncommitted
+    head = subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout
+    r = _install(target, "--update", "--dry-run")
+    combined = r.stdout + r.stderr
+    assert r.returncode == 1, combined
+    options = combined[combined.index("Options:"):]
+    assert "commit your edits to the managed paths" in options, options
+    assert "DRY-RUN" not in options and "pre-update snapshot" not in options, options
+    assert subprocess.run(["git", "-C", str(target), "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout == head

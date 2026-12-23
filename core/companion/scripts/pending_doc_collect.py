@@ -449,7 +449,7 @@ if _SUBCOMMAND == 'collect':
         # is current — and on this route main's doc is the one Step 4c will consolidate,
         # so it is precisely the doc whose freshness decides a task's state. The exit
         # code matches the populated path's because the operator's remedy is identical:
-        # re-run /document-work on this branch to re-stamp `branch_tip:`.
+        # re-run /document-work on this branch to rewrite the doc, `branch_tip:` and `summary:`.
         if on_main:
             # Same rule as the populated path below, with an empty incoming set:
             # every doc main holds for this branch survives into Step 4c. Measured
@@ -474,8 +474,8 @@ if _SUBCOMMAND == 'collect':
                       f'collected (there was nothing to collect), but main is holding a '
                       f'doc for {branch!r} that the branch has outgrown, and Step 4c '
                       f'would route its summary while flipping the task done. Re-run '
-                      f'/document-work on this branch to refresh it (that re-stamps '
-                      f'`branch_tip:`), then re-run the close.')
+                      f'/document-work on this branch to refresh it (that rewrites the doc: a '
+                      f'new `branch_tip:` and `summary:`), then re-run the close.')
                 sys.exit(6)
             if not _STALENESS_ONLY:
                 report_open_claims([live / n for n in on_main])
@@ -540,9 +540,9 @@ if _SUBCOMMAND == 'collect':
             elif hold_of(dst) and not hold_of(src):
                 collisions.append(f'{src.name} (main copy carries `hold: {hold_of(dst)}` and '
                                   f'the incoming doc does not; add that `hold:` line to the '
-                                  f'incoming doc, or, if its step is done, clear main\'s copy '
-                                  f'with `python3 sysop/scripts/pending_doc_hold.py clear '
-                                  f'{src.name}`, then re-run)')
+                                  f'incoming doc and re-run. The incoming doc replaces main\'s, so '
+                                  f'once the step is done `python3 sysop/scripts/pending_doc_hold.py '
+                                  f'clear {src.name}` asks about its `summary:`)')
     for u in unknown_tip:
         print(f'PENDING-DOC STALENESS UNKNOWN: {u}')
     for u in covered:
@@ -571,7 +571,8 @@ if _SUBCOMMAND == 'collect':
                     print(f'    after the doc: {line}')
         print(f'PENDING-DOC STALE: {len(stale)} — refusing; nothing collected, main '
               f'untouched, worktree left in place. Re-run /document-work on this branch '
-              f'to refresh its doc (that re-stamps `branch_tip:`), then re-run the close.')
+              f'to refresh its doc (that rewrites it: a new `branch_tip:` and `summary:`), '
+              f'then re-run the close.')
         sys.exit(6)
 
     if mine or surviving_on_main:

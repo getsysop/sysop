@@ -30,6 +30,7 @@ SKILL = REPO / "core/skills/review-close"
 sys.path.insert(0, str(SCRIPTS))
 import close_run  # noqa: E402
 import convention_size  # noqa: E402
+from _copy_end import digest, receipt_for, sections_of  # noqa: E402
 
 ENV = {k: v for k, v in os.environ.items()
        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}
@@ -194,8 +195,9 @@ def test_run_passes_words_target_and_branch_and_checks_the_copy(tmp_path):
     r = wrap(root, "run", "feat/x", "main")
     assert r.returncode == 0, r
     copy = _copy(root, "feat/x")
-    body = copy.read_text(encoding="utf-8")
+    body = sections_of(copy.read_text(encoding="utf-8"), copy.name)
     assert "for feat/x on main with ['review']" in body
+    # The program's own text is what `COPY:` counts; the end line comes after its size check.
     assert r.stdout.splitlines()[-1] == f"COPY: {copy} ({len(body)} characters)"
     assert "MATCHED: 1 section(s)" in r.stdout
 
@@ -253,6 +255,44 @@ def test_run_without_a_declaration_stops(tmp_path):
 
 # ── the receipt ─────────────────────────────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("tail", ["", "\n\n\n", "\r"])
+def test_a_program_copy_keeps_its_text_whole_before_the_end_line(tmp_path, tail):
+    """A declared program's text is the copy's text exactly, whether it lacks a final newline or
+    ends in blank lines or a lone `\\r` (which is not a newline): the end line is added after it,
+    never in place of any of it."""
+    prog = GOOD.replace('\\n- a rule\\n"', '\\n- a rule' + tail.encode("unicode_escape").decode() + '"')
+    assert prog != GOOD or tail == "\n"
+    root = repo(tmp_path, MAP, program=prog)
+    r = wrap(root, "run", "feat/x", "main")
+    assert r.returncode == 0, r
+    # Bytes, as `review_pins.py` reads a copy: text mode would turn a lone `\r` into a newline.
+    copy = _copy(root, "feat/x")
+    body = sections_of(copy.read_bytes().decode("utf-8"), copy.name)
+    assert body.endswith("\n- a rule" + tail), repr(body[-40:])
+    assert r.stdout.splitlines()[-1].endswith(f"({len(body)} characters)")
+
+
+def test_two_targets_copies_of_the_same_text_end_differently(tmp_path):
+    """`4a-fix`'s re-check hands one agent the map copy of each target its commit fixes, and two
+    targets whose cuts kept the same sections hold the same text. The end line digests the copy's
+    file name too, so the two `READ:` lines differ and each copy's check finds its own."""
+    same = GOOD.replace('body = f"# map for {target} on {default} with {words}\\n- a rule\\n"',
+                        'body = "# map\\n- a rule\\n"')
+    assert same != GOOD
+    root = repo(tmp_path, MAP, program=same)
+    copies = []
+    for target in ("feat/x", "feat/y"):
+        assert wrap(root, "run", target, "main").returncode == 0
+        copies.append(_copy(root, target))
+    texts = [c.read_text(encoding="utf-8") for c in copies]
+    assert [sections_of(x, c.name) for x, c in zip(texts, copies)] == ["# map\n- a rule\n"] * 2
+    assert texts[0] != texts[1]
+    both = receipt_for(texts[0]) + receipt_for(texts[1])
+    for c in copies:
+        r = _receipt(root, c, both)
+        assert r.returncode == 0 and "RECEIPT OK" in r.stdout, (c, r)
+
+
 def _receipt(root, path, body):
     return subprocess.run([sys.executable, str(PINS), "receipt", str(path)], cwd=root, input=body,
                           capture_output=True, text=True, env=ENV)
@@ -265,16 +305,23 @@ def test_a_map_copy_takes_the_read_line_that_matches_it(tmp_path):
     assert wrap(root, "run", "feat/x", "main").returncode == 0
     copy = _copy(root, "feat/x")
     conv = root / "sysop" / "runtime" / "2b-conventions.md"
-    conv.write_text("## Conventions\n\n- cite\n", encoding="utf-8")
-    both = "READ: 3 lines, last: - cite\nREAD: 2 lines, last: - a rule\n"
+    text = copy.read_text(encoding="utf-8")
+    n = len(text.splitlines())
+    assert n >= 4, text
+    # The conventions copy has as many lines as the map copy, so only the two end lines tell its
+    # READ: line from the map copy's: each end line carries its own copy's digest.
+    body = "## Conventions\n" + "- cite\n" * (n - 3)
+    conv.write_text(f"{body}\nEND OF COPY {digest(body, conv.name)}\n", encoding="utf-8")
+    assert len(conv.read_text(encoding="utf-8").splitlines()) == n
+    mine, theirs = receipt_for(text), receipt_for(conv.read_text(encoding="utf-8"))
     for path in (copy, conv):
-        r = _receipt(root, path, both)
+        r = _receipt(root, path, theirs + mine)
         assert r.returncode == 0 and "RECEIPT OK" in r.stdout, (path, r)
-    none = _receipt(root, copy, "READ: 3 lines, last: - cite\nREAD: 9 lines, last: other\n")
+    none = _receipt(root, copy, theirs + "READ: 9 lines, last: other\n")
     assert none.returncode == 1 and "none of its 2 READ: lines matches it" in none.stdout, none
-    twice = _receipt(root, copy, "READ: 2 lines, last: - a rule\n" * 2)
+    twice = _receipt(root, copy, mine * 2)
     assert twice.returncode == 1 and "2 READ: lines match it" in twice.stdout, twice
-    labelled = _receipt(root, copy, "MAP READ: 2 lines, last: - a rule\n")
+    labelled = _receipt(root, copy, "MAP " + mine)
     assert labelled.returncode == 1 and "no READ: line" in labelled.stdout, labelled
 
 
@@ -533,3 +580,230 @@ def test_the_arm_is_marked_begun_and_known_to_close_arms():
     assert "2b-map" in close_arms.ARMS and "2b-map" in close_arms.EXIT_ARMS
     arm = (SKILL / "steps" / "2b-map.md").read_text(encoding="utf-8")
     assert "convention_map.py run" in arm and "READ: <N> lines, last:" in arm and "review_pins.py receipt" in arm
+
+
+# ── Phase 530 (`Q-736`'s map-only leg): the built-in cut when no program is declared ─────────────
+# Wade's rulings (2026-12-10): every `TOTAL`, by Sysop's own per-target cut. A consumer with a
+# convention map and no `map:` line gets `security_map_filter.cut`'s strict glob cut of it, written
+# where a program's copy goes, so the receipt, `path` and the resume carry need nothing new.
+
+OVERLAY = ("# Project map\n\n## `src/*.py` — Source\n\n- src rule\n\n"
+           "## `docs/**` — Docs\n\n- docs rule\n")
+SHIPPED = ("# Pack map\n\npack preamble\n\n## `<api module>/*.py` — API\n\n- api rule\n\n"
+           "## `lib/*.py` — Lib\n\n- lib rule\n")
+
+
+def _mapped(tmp_path, overlay=OVERLAY, shipped=SHIPPED, claude="# P\n\n## Conventions\n\n- c\n",
+            change="src/a.py", program=None):
+    """A repository on `main` with the maps, and a branch `feat` that adds `change`."""
+    root = repo(tmp_path, claude, program=program)
+    if overlay is not None:
+        (root / ".claude").mkdir(exist_ok=True)
+        (root / ".claude/convention_map.project.md").write_text(overlay, encoding="utf-8")
+    if shipped is not None:
+        (root / ".claude").mkdir(exist_ok=True)
+        (root / ".claude/convention_map.md").write_text(shipped, encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "maps", "--allow-empty")
+    git(root, "checkout", "-qb", "feat")
+    (root / change).parent.mkdir(parents=True, exist_ok=True)
+    (root / change).write_text("x = 1\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-qm", "change")
+    git(root, "checkout", "-q", "main")
+    return root
+
+
+@pytest.mark.parametrize("overlay,shipped,listed", [
+    (OVERLAY, SHIPPED, ".claude/convention_map.project.md, .claude/convention_map.md"),
+    (OVERLAY, None, ".claude/convention_map.project.md"),
+    (None, SHIPPED, ".claude/convention_map.md"),
+])
+def test_check_with_a_map_and_no_program_is_the_built_in_arm(tmp_path, overlay, shipped, listed):
+    r = wrap(_mapped(tmp_path, overlay, shipped), "check")
+    assert (r.returncode, r.stdout.strip()) == (3, f"MAP: built-in ({listed})"), r
+
+
+def test_check_with_neither_a_program_nor_a_map_is_no_arm(tmp_path):
+    r = wrap(_mapped(tmp_path, None, None), "check")
+    assert (r.returncode, r.stdout.strip()) == (0, "MAP: none"), r
+
+
+def test_the_built_in_cut_keeps_what_the_diff_may_reach(tmp_path):
+    root = _mapped(tmp_path)
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 0, r
+    copy = _copy(root, "feat")
+    body = sections_of(copy.read_text(encoding="utf-8"), copy.name)
+    assert "- src rule" in body                      # matched
+    assert "- api rule" in body                      # a placeholder glob cannot rule a path out
+    assert "pack preamble" in body                   # the text above a map's first section
+    assert "- docs rule" not in body and "- lib rule" not in body  # concrete and unmatched
+    assert body.index("- src rule") < body.index("- api rule")    # the overlay first
+    lines = r.stdout.splitlines()
+    assert "MATCHED: ## `src/*.py` — Source" in lines
+    assert "OMITTED: ## `docs/**` — Docs" in lines and "OMITTED: ## `lib/*.py` — Lib" in lines
+    assert lines[-1] == f"COPY: {copy} ({len(body)} characters)"
+
+
+def test_the_built_in_copy_takes_the_receipt_and_path_finds_it(tmp_path):
+    root = _mapped(tmp_path)
+    assert wrap(root, "run", "feat", "main").returncode == 0
+    copy = _copy(root, "feat")
+    text = copy.read_text(encoding="utf-8")
+    last = [ln for ln in text.splitlines() if ln.strip()][-1]
+    ok = _receipt(root, copy, f"READ: {len(text.splitlines())} lines, last: {last}\n")
+    assert ok.returncode == 0 and "RECEIPT OK" in ok.stdout, ok
+    p = wrap(root, "path", "feat")
+    assert (p.returncode, p.stdout.strip()) == (0, f"COPY: {copy}"), p
+
+
+NOTHING = "No `##` section of the convention map reaches this target's diff.\n"
+
+
+@pytest.mark.parametrize("preamble", ["", "# Project map\n\n> a note above the first section\n\n"])
+def test_a_cut_that_keeps_no_section_says_so(tmp_path, preamble):
+    """Lens B (Phase 530's round): every installed map opens with a `#` title and a preamble the
+    cut always keeps, so a test on the kept text alone never fired on a real map."""
+    root = _mapped(tmp_path, overlay=preamble + "## `docs/**` — Docs\n\n- docs rule\n", shipped=None)
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 0, r
+    copy = _copy(root, "feat")
+    body = sections_of(copy.read_text(encoding="utf-8"), copy.name)
+    assert "- docs rule" not in body
+    assert body.endswith(NOTHING), body
+
+
+def test_a_cut_that_keeps_a_section_does_not_say_none_reaches(tmp_path):
+    root = _mapped(tmp_path)
+    assert wrap(root, "run", "feat", "main").returncode == 0
+    assert NOTHING not in _copy(root, "feat").read_text(encoding="utf-8")
+
+
+def test_a_map_read_whole_counts_its_sections_as_kept(tmp_path):
+    root = _mapped(tmp_path, overlay="```\nnever closed\n\n## `docs/**` — Docs\n\n- docs rule\n",
+                   shipped=None)
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 0 and "WHOLE: .claude/convention_map.project.md" in r.stdout, r
+    body = _copy(root, "feat").read_text(encoding="utf-8")
+    assert "- docs rule" in body and NOTHING not in body
+
+
+def test_an_overlay_appended_to_the_shipped_map_is_cut_once(tmp_path):
+    root = _mapped(tmp_path, shipped=SHIPPED + "\n" + OVERLAY)
+    assert wrap(root, "run", "feat", "main").returncode == 0
+    assert _copy(root, "feat").read_text(encoding="utf-8").count("- src rule") == 1
+
+
+def test_a_built_in_cut_that_cannot_run_stops_and_leaves_no_copy(tmp_path):
+    root = _mapped(tmp_path)
+    assert wrap(root, "run", "feat", "main").returncode == 0
+    r = wrap(root, "run", "feat", "no-such-branch")
+    assert r.returncode == 2 and r.stdout.startswith("STOP:"), r
+    assert not _copy(root, "feat").exists()
+
+
+def test_a_declared_program_wins_over_the_built_in_cut(tmp_path):
+    root = _mapped(tmp_path, claude=MAP, program=GOOD)
+    c = wrap(root, "check")
+    assert (c.returncode, c.stdout.strip()) == (3, "MAP: scripts/lookup.py review"), c
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 0, r
+    assert "for feat on main with ['review']" in _copy(root, "feat").read_text(encoding="utf-8")
+
+
+def test_the_verdict_key_covers_the_built_in_cut_s_code_when_a_map_exists(tmp_path):
+    import gate_verdict
+    key = _key(_mapped(tmp_path)).stdout.strip()
+    code = ",".join(hashlib.sha256(p.read_bytes()).hexdigest() for p in gate_verdict.BUILTIN_CUT)
+    assert key == f":map:built-in:{code}", key
+    assert [p.name for p in gate_verdict.BUILTIN_CUT] == [
+        "convention_map.py", "security_map_filter.py", "security_partition.py"]
+    (tmp_path / "n").mkdir()
+    assert _key(_mapped(tmp_path / "n", None, None)).stdout.strip() == ""
+
+
+def test_the_step_text_names_the_built_in_arm_check_prints():
+    arm = (SKILL / "steps" / "2b-map.md").read_text(encoding="utf-8")
+    zero = (SKILL / "steps" / "2b-no-conventions.md").read_text(encoding="utf-8")
+    assert "`MAP: built-in (<the maps>)`" in arm
+    assert "placeholder in angle brackets" in arm
+    # The shipped doctrine (`/security-audit`, `/codebase-review`): an unresolved placeholder
+    # section binds nothing. Lens B (Phase 530's round): "apply it when it plainly describes the
+    # file" revived a pack rule a consumer's overlay had restated without.
+    flat = " ".join(arm.split())
+    assert "binds nothing until the project replaces the placeholder: route no file to it, " \
+           "and block on none of its rules." in flat
+    assert "plainly describes" not in arm
+    assert "`MAP: none`" in zero and "no convention map" in zero
+
+
+# ── Phase 530's round (lens A) ───────────────────────────────────────────────────────────────────
+
+FILTER = SCRIPTS / "security_map_filter.py"
+
+
+def test_a_glob_field_holding_prose_cannot_be_ruled_out(tmp_path):
+    """Lens A's MEDIUM: BeanRider's `## \\`ledger.beancount\\` and any code that opens it — …` was
+    read as the one glob `ledger.beancount`, so the cut dropped it from a change to a module that
+    opens the ledger."""
+    sys.path.insert(0, str(SCRIPTS))
+    import security_map_filter
+    assert security_map_filter.strict("`ledger.beancount` and any code that opens it — Ledger") == []
+    assert security_map_filter.strict("`a/*.py`, `b/**` — Two") == ["a/*.py", "b/**"]
+    overlay = ("## `ledger.beancount` and any code that opens it — Ledger\n\n- append only\n\n"
+               "## `docs/**` — Docs\n\n- docs rule\n")
+    root = _mapped(tmp_path, overlay=overlay, shipped=None)
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 0, r
+    body = _copy(root, "feat").read_text(encoding="utf-8")
+    assert "- append only" in body and "- docs rule" not in body
+
+
+def test_a_kept_placeholder_section_is_not_called_nothing(tmp_path):
+    """A mutant keyed the sentence on no `MATCHED:` line, which a kept placeholder section is not."""
+    root = _mapped(tmp_path, overlay=None, shipped="## `<api module>/*.py` — API\n\n- api rule\n",
+                   change="other/x.py")
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 0, r
+    body = _copy(root, "feat").read_text(encoding="utf-8")
+    assert "- api rule" in body and NOTHING not in body
+    assert "PLACEHOLDER: ## `<api module>/*.py` — API" in r.stdout.splitlines()
+
+
+def test_a_glob_git_cannot_expand_is_unmatchable_and_kept(tmp_path):
+    glob = "`x/" + "{a,b}" * 12 + "`"
+    root = _mapped(tmp_path, overlay=f"## {glob} — Wide\n\n- wide rule\n", shipped=None,
+                   change="other/x.py")
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 0, r
+    assert any(ln.startswith("UNMATCHABLE: ") for ln in r.stdout.splitlines()), r.stdout
+    assert "- wide rule" in _copy(root, "feat").read_text(encoding="utf-8")
+
+
+def test_a_map_path_that_is_a_directory_is_no_map(tmp_path):
+    root = _mapped(tmp_path, None, None)
+    (root / ".claude" / "convention_map.md").mkdir(parents=True)
+    (root / ".claude" / "convention_map.md" / "x").write_text("x", encoding="utf-8")
+    r = wrap(root, "check")
+    assert (r.returncode, r.stdout.strip()) == (0, "MAP: none"), r
+    assert _key(root).stdout.strip() == ""
+
+
+@pytest.mark.parametrize("overlay,shipped", [(OVERLAY, None), (None, SHIPPED)])
+def test_the_key_takes_the_built_in_cut_with_either_map_alone(tmp_path, overlay, shipped):
+    assert _key(_mapped(tmp_path, overlay, shipped)).stdout.startswith(":map:built-in:")
+
+
+def test_whole_lines_print_before_a_later_map_stops_the_cut(tmp_path):
+    """Lens A's NIT: the extraction printed `WHOLE:` only after the cut returned, so a later map's
+    refusal lost it, where the pre-extraction loop had printed it first."""
+    root = _mapped(tmp_path, overlay="```\nnever closed\n", shipped=None)
+    (root / ".claude" / "convention_map.md").write_bytes(b"## `x` \xff\xfe bad\n")
+    r = wrap(root, "run", "feat", "main")
+    assert r.returncode == 2 and "WHOLE: .claude/convention_map.project.md" in r.stdout, r
+    (root / ".claude" / "security_map.project.md").write_text("```\nnever closed\n", encoding="utf-8")
+    (root / ".claude" / "security_map.md").write_bytes(b"## `x` \xff\xfe bad\n")
+    s = subprocess.run([sys.executable, str(FILTER), "feat", "main"], cwd=root, capture_output=True,
+                       text=True, env=ENV)
+    assert s.returncode == 2 and "WHOLE: .claude/security_map.project.md" in s.stdout, s

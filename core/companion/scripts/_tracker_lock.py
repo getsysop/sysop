@@ -5,7 +5,8 @@ Shared by `archive_review_tasks.py` (`review_tasks.md`) and the three Python wri
 and `clear_user_action.py`. Not a command.
 
 It is the SAME mutex `_git_lib.sh`'s `tracker_lock_acquire` takes for the bash writers
-(`batch_work.sh`, `close_batch.sh`, `claim_task.sh --commit-claim` and `--release`), not a
+(`batch_work.sh`, `close_batch.sh`, `claim_task.sh --commit-claim`, `--release` and
+`--commit-release`), not a
 Python one beside it. A mutex one writer skips is not a mutex: a writer that reads the file,
 lets a rival's flip land, and then replaces the file from its first read loses that flip
 with every command reporting success. Every detail below is there so a bash holder and a
@@ -32,6 +33,10 @@ Where it differs from the bash helper, on purpose:
     locks dir. The bash writers cannot run outside a repository at all, so there is no
     rival to exclude there; refusing would only stop a write that is safe. Two Python
     writers given the same anchor still exclude each other.
+  * A failed create that leaves nothing at the path is retried without a count. Here the
+    errno says the path was occupied, so an empty path afterwards is a holder that
+    released; bash's `set -C` cannot tell that from a write fault, so the bash helper
+    names a write failure on the third such failure in a row.
 
 Not broken automatically when stale, for `_git_lib.sh`'s reason: a PID check is unsound
 across containers, and breaking a live lock is the lost update this exists to prevent. The
@@ -44,6 +49,7 @@ import contextlib
 import os
 import re
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -156,8 +162,14 @@ def acquire(locks_dir, what, consequences="nothing was written", *, holder):
 
     # A non-regular file here (a directory, a fifo) can never be acquired, and the
     # `rm -f` remedy below cannot remove a directory — so it gets its own diagnosis
-    # with a remedy that works, as in the bash helper.
-    if os.path.exists(lock_file) and not os.path.isfile(lock_file):
+    # with a remedy that works, as in the bash helper. One look: `exists()` then
+    # `isfile()` read a holder that released between them as "not a regular file" and
+    # pointed `rm -rf` at the next holder's live lock.
+    try:
+        st = os.stat(lock_file)
+    except OSError:
+        st = None
+    if st is not None and not stat.S_ISREG(st.st_mode):
         print(f"❌ {lock_file} exists but is NOT a regular file.", file=sys.stderr)
         print(f"   Refusing {what} — {consequences}.", file=sys.stderr)
         print("   The tracker mutex must be a regular file. Inspect and remove it:",
@@ -183,11 +195,24 @@ def acquire(locks_dir, what, consequences="nothing was written", *, holder):
         try:
             fd = os.open(lock_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
         except FileExistsError:
-            # Discriminate before naming a cause: EEXIST on a path that does not EXIST
-            # is a dangling symlink, so the write failed and no rival holds anything.
-            # Reporting a rival there sends the operator hunting for a process that is
-            # not there.
-            if not os.path.exists(lock_file):
+            # Discriminate before naming a cause, in ONE look: `lexists()` then `exists()`
+            # read a holder that released between them as a dangling symlink. EEXIST says
+            # something was at the path at the create. Nothing there now means its holder
+            # released in between, so the lock may be free: try again at once (before the
+            # wait's break, so a zero wait retries too). Each such retry needs a rival to
+            # have taken and released the file, so it cannot spin on its own. A symlink
+            # whose target is missing is one no create gets past, and no holder ever
+            # writes a symlink, so that verdict cannot be raced: the write failed and no
+            # rival holds anything, and naming a rival sends the operator hunting for a
+            # process that is not there. Anything else is a holder.
+            try:
+                st = os.lstat(lock_file)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                _report_lock_write_failed(lock_file, runtime_dir, what, consequences)
+                return None
+            if stat.S_ISLNK(st.st_mode) and not os.path.exists(lock_file):
                 _report_lock_write_failed(lock_file, runtime_dir, what, consequences)
                 return None
         except OSError:
