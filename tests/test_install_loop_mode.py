@@ -89,6 +89,8 @@ EXCLUDED_SCRIPTS = {
     # `/claim-task` (7f) that became scripts. Loop mode installs neither skill.
     "clone_sync.py", "smoke_detect.py", "pending_doc_collect.py", "close_index.py",
     "claim_record.py",
+    # Phase 567 (`Q-828`): `/document-work`'s two heredocs (Step 2's probe, Step 3b's check).
+    "trailer_probe.py", "follow_up_check.py",
     # Phase 387: review-close's remaining always-run heredocs (2a, 2b, 2e, 3b, 3c, 4a, 4c).
     "feature_branch.py", "convention_size.py", "convention_map.py", "claim_artifacts.py", "workspace_locate.py",
     "smoke_record.py", "pr_head_check.py", "close_check.py",

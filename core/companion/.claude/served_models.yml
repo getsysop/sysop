@@ -42,8 +42,11 @@
 #              (two of them the same), and four of the five `high` misses were the same
 #              finding filed as a note under APPROVED. A missed block is silent, so the
 #              twin's default is the reasoning model and its effort is `reasoning`'s.
-#              Last re-evaluated 2026-10-19; next on 2027-01-14, or sooner when a model
-#              ships or a new measurement moves the evidence. To put the convention
+#              On 2026-12-23 the same eight were re-run once each on Sonnet 5.6, Opus 5.6
+#              and Opus 5.5, all at `high`: each caught 5 of the 8 as a violation. The
+#              bar for Sonnet, set before the run, was 6, so the default stayed.
+#              Last re-evaluated 2026-12-23; next when a model ships or a new
+#              measurement moves the evidence. To put the convention
 #              gate on the reasoning tier too, one key: `convention-gate: reasoning`
 #              (a role may name another role, and then follows it, model and effort).
 #              `security-gate: sonnet` takes the cheaper twin back, and runs it at the
@@ -67,9 +70,11 @@
 #              while at `medium` it departed from the plan once. Two tasks is a
 #              small sample. On 2026-12-23 Sonnet 5.6 at `high` was run against
 #              Sonnet 5.5 at `high` on one Medium task, two runs each, and showed no
-#              regression, so the default stayed; no other role's default rests on a
-#              5.6 measurement yet. The roles were last re-evaluated 2026-10-19, next on 2027-01-14, or
-#              sooner when a model ships. With the executor on Sonnet it is also a different model
+#              regression, so the default stayed. The executor and the security gate
+#              are the two seats measured on 5.6. The roles were last re-evaluated
+#              2026-12-23. `convention-gate` is the exception: it is a gate on the cheaper
+#              tier with no measurement on 5.6, so its own re-evaluation stays due on
+#              2027-01-14; the rest are next when a model ships. With the executor on Sonnet it is also a different model
 #              from the reasoning-tier plan review, which is the independence
 #              `_shared/adversarial-review.md` asks for. `executor: reasoning`
 #              puts it back on the reasoning model; it keeps `high` unless you also
@@ -133,8 +138,8 @@ about:
   plan-review:     "adversarially reviews a plan before anything is built"
   executor:        "implements the reviewed plan; most of the spend. At high, Sonnet 5.5 matched Opus 5.5 on two tasks, and 5.6 held level with 5.5 on one"
 reevaluated:
-  last: "2026-10-19"
-  next: "2027-01-14, or sooner when a model ships"
+  last: "2026-12-23"
+  next: "2027-01-14 for convention-gate, and every role when a model ships"
 cost_shape: >-
   A skill you invoke runs in your main conversation, on its own role's model and at your
   session's effort; the agents it spawns take their role's model and effort. /review-close

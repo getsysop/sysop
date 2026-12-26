@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 2b-fix b0106ea543b2e871 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 2b-fix c01cf5c08b7ebeee "<skill directory>"
 ```
 
 It prints `LOADED: 2b-fix`. **Exit 2**: stop and show its stderr.
@@ -14,7 +14,7 @@ Step 2b step 4 found a `VERDICT: BLOCKED` or a void verdict, and the HARD RULE's
 
    Options:
    - `Fix it on the branch now`: offered only when all of these hold:
-     - every `VERDICT: BLOCKED` or void verdict the target got is a `VERDICT: BLOCKED` a reviewer returned: none is void, and none is the security gate's own `VERDICT: BLOCKED` for a gate that could not be computed (Step 2b step 3b, its exit 2 or any other but 0 and 3);
+     - every `VERDICT: BLOCKED` or void verdict the target got is a `VERDICT: BLOCKED` a reviewer returned: none is void (a verdict step 4's re-run replaced does not count), and none is the security gate's own `VERDICT: BLOCKED` for a gate that could not be computed (Step 2b step 3b, its exit 2 or any other but 0 and 3);
      - the target is the unpushed-main group, or a branch whose workspace is a linked worktree of this repository (the path Step 1a printed for it);
      - the flags you gave `close_arms.py begin` do not hold `--dry-run`;
      - this arm has not already made a fix commit for this target in this close.
@@ -51,10 +51,10 @@ Step 2b step 4 found a `VERDICT: BLOCKED` or a void verdict, and the HARD RULE's
       It writes nothing. `NO DOC:`, `NO TIP:`, `UNKNOWN TIP:`, `UNREADABLE:` and `CURRENT:` lines need no answer. After an `ASK:` line, ask with `AskUserQuestion`, showing its `DOC:` and `SUMMARY:` lines and the fix commit's files: `Re-stamp it: the summary still describes the branch`, or `Hold it out: re-run /document-work first`. Mark `Re-stamp it` (Recommended) when the fix changed no behaviour the summary describes. On `Re-stamp it`, run the same command with `--write` added; it prints a `RESTAMPED:` line per doc. **Exit 5** (`REFUSED:`) from either run: hold the branch out, and carry the line to Step 8's row: re-running `/document-work` on the branch refreshes the doc. **Any other non-zero exit**: stop and show its output.
    3. Run Step 2a step 3a's `ignored_refs.py` command for the branch again, with its workspace and `<base>` written out, and not that step's `exited` command. **Any exit but 0**: hold the branch out, with its lines on Step 8's row.
 
-4. **Re-check the target.** Run Step 2b again for this one target, at its new commit, from step 0 through step 4, then the HARD RULE's checks: step 1's diff, step 2's baseline, step 3's pin and prompt, step 3b's security gate, step 4's receipts, and the five checks. Change two things only:
+4. **Re-check the target.** Run Step 2b again for this one target, at its new commit, from step 0 through step 4, then the HARD RULE's checks: step 1's diff, step 2's baseline, step 3's pin and prompt, step 3b's security gate, step 4's model check, reply check and receipts, and the five checks. Change two things only:
    - Each prompt gains a `## Violations being fixed` block after `## Diff`. List in it, verbatim, each violation the earlier verdict gave, then this line: *"For each violation above, say whether this diff closes it. For each test the fix commit adds, say whether it would fail with the fix reverted, and BLOCK a test that would not."*
    - Run no `gate_verdict.py record` for this target.
 
-   `VERDICT: APPROVED` from every reviewer the re-run spawned: the target goes on as approved, and its `NOTES:` join Step 2b's for `4a-fix`. Anything else (a `VERDICT: BLOCKED`, a void verdict, or no verdict) brings the target back to this arm: item 1 asks again, and `Fix` is not offered. The fix commit stays on the branch.
+   `VERDICT: APPROVED` from every reviewer the re-run spawned: the target goes on as approved, and its `NOTES:` join Step 2b's for `4a-fix`. Anything else (a `VERDICT: BLOCKED` or a void verdict) brings the target back to this arm: item 1 asks again, and `Fix` is not offered. The fix commit stays on the branch.
 
 See `REFERENCE.md` § *Step 2b — a BLOCKED target*.

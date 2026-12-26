@@ -27,7 +27,10 @@ branch added are not in <default>'s tip` with the missing lines by file, or `SIN
 its newest common ancestor with `<default branch>` or `origin/<default branch>`, or where a
 usable recorded PR head and the branch meet when the branch has commits past that head, computed
 by `gate_verdict.py`'s `ends`, so the verdict key and the reviewed diff share one base. It exits 3
-on a placeholder and 2 when git cannot compute it.
+on a placeholder and 2 when git cannot compute it. When the branch's last commit, merges
+aside, has a `Checks-Pending:` line, which an executor writes before its checks and removes after
+them, it prints `CHECKS PENDING: <commit> <subject>`, then a line saying what clears it, and no
+base, and exits 4.
 `keep-ignored` (step 3a) carries out the answers about gitignored files the branch reads:
 `commit` adds every path it is given to the branch in one commit (refused, exit 5, outside a
 linked worktree; a symlink among them, or a failed add or commit, exits 4 and leaves none of
@@ -270,12 +273,30 @@ elif _SUBCOMMAND == 'base':
     if len(sys.argv) != 3 or any(not a.strip() or re.search(r"<[^<>]*>", a) for a in sys.argv[1:]):
         print("UNSUBSTITUTED or empty operand — write the branch and the default branch out. STOP.")
         sys.exit(3)
-    from gate_verdict import Refuse, ends
+    from gate_verdict import GIT_ENV, Refuse, ends
     try:
         _tip, _base = ends(sys.argv[1], sys.argv[2])
     except Refuse as e:
         print(f"feature_branch.py base: {e}", file=sys.stderr)
         sys.exit(2)
+    # The branch's last commit of its own: a commit made on top is somebody's later decision about
+    # the branch, and a merge that only brings the default branch in is not. `_base` is excluded so
+    # a line that reached the default branch in a squash message marks no branch cut there.
+    # A whole line anywhere in the message, in any case and indented or not, not a parsed trailer:
+    # git reads trailers from the last paragraph only, and a miss here lets the branch through.
+    import os, subprocess
+    _r = subprocess.run(["git", "log", "-1", "--first-parent", "--no-merges",
+                         "--format=%h %s%n%B", _tip, "^" + _base, "--"],
+                        capture_output=True, env=GIT_ENV)
+    if _r.returncode:
+        print("feature_branch.py base: cannot read the last commit's message: "
+              + os.fsdecode(_r.stderr).strip(), file=sys.stderr)
+        sys.exit(2)
+    _named, _, _message = os.fsdecode(_r.stdout).partition("\n")
+    if re.search(r"(?mi)^[ \t]*Checks-Pending:", _message):
+        print("CHECKS PENDING: " + _named)
+        print("  To clear it: run the project's pre-merge checks in the branch's workspace and fix what they find, then commit on top of it (`--allow-empty` when nothing changed) and run /document-work.")
+        sys.exit(4)
     print(f"BASE: {_base}")
 
 elif _SUBCOMMAND == 'keep-ignored':

@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" prepare-resume 1f6394acec18c34f "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" prepare-resume fdc7eab9a1da7d93 "<skill directory>"
 ```
 
 It prints `LOADED: prepare-resume`. **Exit 2**: stop and show its stderr.
@@ -44,9 +44,9 @@ A prepare runs Steps 1, 2, 3 and 3c for real, asks the human nothing, records th
    The parks: Step 2a step 3a → the verdict **SKIP — ignored file unanswered**; Step 2d → **Hold for fix**; a Step 3c signal with a `BRANCH:` line → **Hold just this branch**; a Step 3c signal without one → the resume halts before Step 3b.
    - **Step 2a step 3a and Step 2d:** carry the branch on through Steps 2b–2e, 3 and 3c as approved, with its verdict marked `pending Q<n>`. Step 3a commits and copies nothing.
    - **Step 3:** item 5's ask, a silently denied command, or a killed one records no question. Write why in `<DIR>/close.md` and leave Step 3 not run; the resume runs it attended.
-   - **Step 3c:** record each signal as its own question, with its `SOURCE:`, `READ:`, `KEY:`, `BRANCH:`, `NOT MERGING:` and `ALREADY MERGED:` lines, each `EXECUTOR RESULT:` line with its section, and its four options. When Step 3c's step 2 would give "Already ran it manually — proceed" its accept description, add a line under `Options:` reading `Option note: "Already ran it manually — proceed" also accepts the executor's PASS quoted above.` Record nothing with the recorder, and drive nothing.
+   - **Step 3c:** record each signal as its own question, with its `SOURCE:`, `READ:`, `KEY:`, `BRANCH:`, `NOT MERGING:` and `ALREADY MERGED:` lines, each `EXECUTOR RESULT:` line with its section, and the options step 2 offers it. When Step 3c's step 2 would give "Already ran it manually — proceed" its accept description, add a line under `Options:` reading `Option note: "Already ran it manually — proceed" also accepts the executor's PASS quoted above.` For a drive in a branch's workspace, add `Option note: "I'll drive the smoke" runs in the branch's own workspace; the branch is not merged.` Record nothing with the recorder, and drive nothing.
 
-3. **A `VERDICT: BLOCKED` from Step 2b on a branch stops that branch, not the prepare.** Write its violations, with their `file:line` citations, into the branch's state, keep the branch out of Steps 2d, 3 and 3c, and go on with the others. A `VERDICT: BLOCKED` on the unpushed-main group halts the prepare (item 4). A void verdict (Step 2b step 4's receipt) is handled as a `VERDICT: BLOCKED` is, on a branch and on the group, with its `VOID:` line written before any violations it listed. **With `--agent <name>`**, also hold the branch, with the first violation as the reason (for a void verdict, its `VOID:` line is the body instead):
+3. **A `VERDICT: BLOCKED` from Step 2b on a branch stops that branch, not the prepare.** Write its violations, with their `file:line` citations, into the branch's state, keep the branch out of Steps 2d, 3 and 3c, and go on with the others. A `VERDICT: BLOCKED` on the unpushed-main group halts the prepare (item 4). A void verdict (Step 2b step 4's receipt, or its second `FALLBACK:`) is handled as a `VERDICT: BLOCKED` is, on a branch and on the group, with its `VOID:` line written before any violations it listed. **With `--agent <name>`**, also hold the branch, with the first violation as the reason (for a void verdict, its `VOID:` line is the body instead):
 
    ```bash
    python3 sysop/scripts/close_run.py hold "<run-id>" "<branch>" - <<'SYSOP_REASON_EOF'
@@ -56,11 +56,11 @@ A prepare runs Steps 1, 2, 3 and 3c for real, asks the human nothing, records th
 
    The reason goes on stdin, never inside double quotes: the gate's text carries backticks, which `dontAsk` denies there and any other mode runs. No line of it may read `SYSOP_REASON_EOF`.
 
-   A Step 2b reviewer that returns no `VERDICT:` line halts the prepare (item 4), with its last output as the reason.
+   A Step 2b reviewer whose re-run is no verdict (step 4), and is not void, halts the prepare (item 4), with its last output as the reason.
 
 4. **Every other stop halts the prepare:** any halt, failure or refusal the text gives in Steps 1 to 3c, and any exit it gives no instruction for. Write the step and the reason to `<DIR>/halted.md`, report them with the run id, and stop. Before item 1 has opened the run (a stop in Step 1), there is no `<DIR>`: report the step and the reason, and stop.
 
-5. **Write the state as you go.** Each branch's `STATE` file holds Step 1a's class and any Step 1-pre line; Step 2a's verdict, its reason and any step 0, 0a or 0b line; Step 2b's verdicts and `NOTES:` from both fleets, or why a fleet skipped; Step 2d's tally; Step 2e's report; its `ON DISK` line; and the numbers of its pending questions. `<DIR>/close.md` holds Step 1's other lines, Step 2b's verdicts and `NOTES:` for the unpushed-main group, Step 2c's result, Step 3's `Verification:` line or why it did not run, Step 3c's output verbatim (its first line, the carried lines and every signal block), and every Step 8 row these steps produced. Write `questions.md` even when it holds no question.
+5. **Write the state as you go.** Each branch's `STATE` file holds Step 1a's class and any Step 1-pre line; Step 2a's verdict, its reason and any step 0, 0a or 0b line; Step 2b's verdicts, `NOTES:` and `answered` lines from both fleets, or why a fleet skipped; Step 2d's tally; Step 2e's report; its `ON DISK` line; and the numbers of its pending questions. `<DIR>/close.md` holds Step 1's other lines, Step 2b's verdicts, `NOTES:` and `answered` lines for the unpushed-main group, Step 2c's result, Step 3's `Verification:` line or why it did not run, Step 3c's output verbatim (its first line, the carried lines and every signal block), and every Step 8 row these steps produced. Write `questions.md` even when it holds no question.
 
 6. **Finish** at the end of Step 3c, with the close id `begin` printed:
 
@@ -104,7 +104,7 @@ Run the default-branch resolve and the permission guard above first. Then, in th
 
 4. **Ask the recorded questions** not set aside in item 3, except a gone or SKIP branch's, from `<DIR>/questions.md` in one pass, at most four to an `AskUserQuestion` call, each with its options verbatim, and an `Option note:` line as that option's description. Skip any question `<DIR>/answers.md` already answers. As each answer is given, append `## Q<n>` and the option chosen to `answers.md`. A question that closes without an answer takes its `If unanswered:` line: that is a park, never an answer.
 
-5. **Apply each answer `answers.md` does not mark `applied`**, as its step prescribes: Step 2a step 3a's commit or copy (a branch's `Commit` answers in one commit, then its re-stamp, as that arm says), Step 2d's holds and waivers, and Step 3c's. Load Step 2a step 3a's arm and Step 3c's first (the next two paragraphs). Record a Step 3c "Already ran it manually" or "Unrunnable as specified" with Step 3c's recorder; "I'll drive the smoke" means drive it now. A drive's FAIL and could-not-finish asks, and an "Unrunnable as specified" answer's Continue-or-Stop ask, are asked live. After applying an answer, append `applied` under it.
+5. **Apply each answer `answers.md` does not mark `applied`**, as its step prescribes: Step 2a step 3a's commit or copy (a branch's `Commit` answers in one commit, then its re-stamp, as that arm says), Step 2d's holds and waivers, and Step 3c's. Load Step 2a step 3a's arm and Step 3c's first (the next two paragraphs). Record a Step 3c "Already ran it manually" or "Unrunnable as specified" with Step 3c's recorder; "I'll drive the smoke" means drive it now. A drive's FAIL and could-not-finish asks, its ask again when the drive cannot start, and an "Unrunnable as specified" answer's Continue-or-Stop ask, are asked live. After applying an answer, append `applied` under it.
 
    **When `<DIR>/questions.md` holds a Step 2a step 3a question item 3 did not set aside** (its `## Q<n> · <step> · …` heading names Step 2a step 3a), **load Step 2a step 3a's arm before you apply any answer**, once per close, answered or parked: its rules apply both. Run, from the main checkout's top level, with the close id `begin` printed:
 
@@ -124,7 +124,7 @@ Run the default-branch resolve and the permission guard above first. Then, in th
 
    It prints `ARM: 3c-signals`. **Exit 2**: stop and show its stderr.
 
-   **When it printed `ARM: 3c-signals`**, read `steps/3c-signals.md` in the skill directory you wrote in this file's first command, with your file tool, and run its first command. Where it says `<skill directory>`, write that directory. Then apply its rules to the answers and parks item 4 left. Do not ask its step 2 again: item 4 asked each recorded question.
+   **When it printed `ARM: 3c-signals`**, read `steps/3c-signals.md` in the skill directory you wrote in this file's first command, with your file tool, and run its first command. Where it says `<skill directory>`, write that directory. Then apply its rules to the answers and parks item 4 left. Do not ask its step 2 again, except for a drive that cannot start: item 4 asked each recorded question.
 
    **Every answer given live, in this item or item 6, also goes in `answers.md`:** as a line `live: <the ask> → <the option>, applied` under the `## Q<n>` it followed, or under a new `## L<n> · <step> · <branch, or close>` heading. A question that closed without an answer is not written, so a later resume asks it again.
 
@@ -140,7 +140,7 @@ Run the default-branch resolve and the permission guard above first. Then, in th
    - Unless the flags you gave `close_arms.py begin` hold `--unattended`, or you were given `--headless`, a branch the prepare SKIP'd as an unrecorded squash — run Steps 2a to 2e for it, so step 0b asks.
    - Unless the flags you gave `close_arms.py begin` hold `--unattended`, a branch the prepare SKIP'd on an `eligible` `OUT` line — run Steps 2a to 2e for it: an attended close does not read holds, and with `--agent`, *Under `--request-review`* item 2 selects it again.
 
-   If anything re-ran from Step 2a or Step 2b, run Steps 3 and 3c too. Run Step 3 as well when the prepare left it not run. **A question a re-run raises that `answers.md` already answers** (the same step, branch and text, or for Step 3c the same `KEY:`) **takes that answer's outcome: never apply or drive it twice.** Ask any new question live. A re-run Step 2b's `VERDICT: BLOCKED` goes to Step 2b's `2b-fix` stub, as in an attended close. A branch that re-ran nothing keeps its recorded verdict, `NOTES:`, tally and report, changed only by the answers item 5 applied.
+   If anything re-ran from Step 2a or Step 2b, run Steps 3 and 3c too. Run Step 3 as well when the prepare left it not run. **A question a re-run raises that `answers.md` already answers** (the same step, branch and text, or for Step 3c the same `KEY:`) **takes that answer's outcome: never apply or drive it twice.** Ask any new question live. A re-run Step 2b's `VERDICT: BLOCKED` or void verdict goes to Step 2b's `2b-fix` stub, as in an attended close. A branch that re-ran nothing keeps its recorded verdict, `NOTES:`, `answered` lines, tally and report, changed only by the answers item 5 applied.
 
 7. **Run Step 3b onward as an attended close**, on the recorded and re-run state: the approved set without held, rejected, BLOCKED, void, SKIP and gone branches; Step 2b's `NOTES:` for `4a-fix`; Step 3c's tally for Step 8. If a Step 3c question without a `BRANCH:` line is still unanswered, halt here. Immediately before Step 3b, run:
 

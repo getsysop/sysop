@@ -39,20 +39,34 @@ Records are `sysop/runtime/gate-verdicts/<gate>-<hash of target>.json` in the MA
 on each record. Only an `APPROVED` with `NOTES: none` is recorded: a reused verdict carries
 no notes, so one with notes must run again or `4a-fix` would lose them.
 
-Subcommands, both run from the repo root (the sources are read from the top level of the
+A record also names the model that answered and any advisor that did (`Q-825`), read from the
+agent's transcript. They are not in the key, because no lookup can know them before a spawn; the
+`REUSE` line prints them instead.
+
+Subcommands, run from the repo root (the sources are read from the top level of the
 checkout either way):
 
     lookup <gate> <target> <default-branch> <skill-dir> [<section>...]
-        Exit 0, printing `REUSE <target> — verdict reused from <utc> (<key>)`: the recorded
-        key equals this one. Exit 3, printing `MISS <target> (<key>): <why>`: no record, one
+        Exit 0, printing `REUSE <target> — verdict reused from <utc> (<key>), answered by
+        <model>[, advised by <model>]`: the recorded key equals this one. Exit 3, printing `MISS <target> (<key>): <why>`: no record, one
         for other inputs, or a spawn line with no effort; every miss but the last then prints
         `KEY: <the whole key>`. Run it before reading anything the agent will be handed, so
         that `record`'s comparison covers every read. Exit 2: the key could not be computed; the message says why.
-    record <gate> <target> <default-branch> <skill-dir> <echoed-sha> <key> [<section>...]
+    answered <agent-id>...
+        After the agents report, one line each, from the agent's transcript:
+        `ANSWERED: <id> by <model>[, advised by <model>]`; `UNREADABLE: <id> — <why>`, a verdict
+        that counts and that `record` refuses; or `FALLBACK: <id> started on <model> and
+        was taken over by <model>`, a verdict that is void. (The first model is left out when no
+        message names it.) Exit 4 when any line is `FALLBACK:`, else 0. Exit 2: no id, or one left as a placeholder. Under Codex or Antigravity it prints
+        `NOT CHECKED:` and exits 0: neither writes these transcripts.
+    record <gate> <target> <default-branch> <skill-dir> <echoed-sha> <key> <agent-id> [<section>...]
         After the agent returned `VERDICT: APPROVED` and `NOTES: none`. `<echoed-sha>` is the
         first line the agent reported, its pinned checkout's `HEAD`; `<key>` is the `KEY:` the
-        lookup printed. Exit 0, printing `RECORDED <target> (<key>)`. Exit 2, recording
-        nothing: the echo is not the target's commit now (a misplaced agent, or a tip that
+        lookup printed; `<agent-id>` is the agent `answered` checked, whose transcript is read
+        again here. Exit 0, printing `RECORDED <target> (<key>)`. Exit 2, recording
+        nothing: that transcript is `UNREADABLE:` or `FALLBACK:`, or never names the echoed
+        commit (the id of another target's agent; the target's other gate reviews the same
+        commit, so its id passes this); the echo is not the target's commit now (a misplaced agent, or a tip that
         moved after the spawn), `<key>` is not 64 hex characters, the key is not this one (an
         input moved after the lookup, so the agent reviewed other inputs), the spawn line names
         no effort, or the key could not be computed.
@@ -361,12 +375,135 @@ def spawn_line(section: str, role: str) -> tuple:
     return model.group(1), effort.group(1) if effort else ""
 
 
+# A model id as a transcript names it. It is printed and stored, so nothing else passes.
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,199}")
+AGENT_ID = re.compile(r"[A-Za-z0-9_-]+")
+# What Claude Code writes in place of a model on a message it made itself.
+SYNTHETIC = "<synthetic>"
+
+
+class Unread(Exception):
+    """The transcript cannot say which model answered."""
+
+
+def _model(value) -> str:
+    if not isinstance(value, str) or not MODEL_ID.fullmatch(value):
+        raise Unread("a message in its transcript names no model this script can read")
+    return value
+
+
+def transcript(agent: str) -> bytes:
+    """The one transcript Claude Code wrote for `agent`, in whichever session spawned it: agent
+    ids do not repeat, and a resumed close need not know the session. The path and the format
+    are Claude Code's own and undocumented, so every surprise is `Unread`."""
+    if not AGENT_ID.fullmatch(agent):
+        raise Unread("the id is not one a transcript file is named by")
+    try:
+        home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        # Resolved: a linked project directory shows one file twice.
+        found = {f.resolve() for f in home.glob(f"projects/*/*/subagents/**/agent-{agent}.jsonl")}
+        if len(found) != 1:
+            raise Unread(f"{len(found)} transcripts are named for it under {ascii(str(home / 'projects'))}, not 1")
+        return found.pop().read_bytes()
+    except (OSError, RuntimeError) as e:
+        raise Unread(f"its transcript could not be read ({type(e).__name__})") from e
+
+
+def _named(model) -> str:
+    """The model a fallback mark names: its id, or the block's `{"model": id}`."""
+    try:
+        return _model(model.get("model") if isinstance(model, dict) else model)
+    except Unread:
+        return "a model its transcript does not name"
+
+
+def answered_by(data: bytes) -> tuple:
+    """`(started, over, advisors)` from a transcript: the model the agent started on, every
+    model that took over from it, and every model that answered an advisor call, each without
+    repeats. An advisor call that got no answer advised nothing.
+
+    A takeover shows in any of three ways, and one is enough: two models wrote messages (a
+    refused one counts), the agent was told two identities, or one response was finished by
+    another model. The API marks that with a `fallback_message` usage entry and a `fallback`
+    content block, and it may show in no other way: every later message can then name the second
+    model alone. Anything that cannot be read makes the transcript `Unread` only when the rest
+    shows no takeover, and a mark that names no model is still a takeover.
+
+    Messages are compared with messages and identities with identities: a gateway can spell the
+    two differently, and the spawn line's alias can be mapped to any id. So a run on an
+    unexpected model from its first message is named by the line and not void."""
+    wrote, told, asked, fell, advisors, odd = [], [], [], [], [], None
+    for line in data.split(b"\n"):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+            note = row.get("attachment")
+            if isinstance(note, dict) and note.get("type") == "model":
+                told.append(_model(note["identity"]["modelId"]))
+            if row.get("type") != "assistant" or row["message"].get("model") == SYNTHETIC:
+                continue
+            usage = row["message"].get("usage")
+            turns = (usage.get("iterations") if isinstance(usage, dict) else usage) or []
+            content = row["message"].get("content")
+            # The takeover marks and the author first: a field that cannot be read stops the row.
+            blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+            fell += [_named(t.get("model")) for t in (turns if isinstance(turns, list) else []) if isinstance(t, dict) and t.get("type") == "fallback_message"]
+            fell += [_named(b.get("to")) for b in blocks if b.get("type") == "fallback"]
+            wrote.append(_model(row["message"].get("model")))
+            asked += [_model(t.get("model")) for t in turns if t.get("type") == "message" and t.get("model")]
+            advisors += [_model(t.get("model")) for t in turns if t.get("type") == "advisor_message"]
+        except Unread as e:
+            odd = odd or e
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as e:
+            odd = odd or Unread(f"its transcript is not in the form this script knows ({type(e).__name__})")
+    started = next((m for m in wrote + told + asked if m not in fell), "")
+    over = [m for m in dict.fromkeys(wrote + fell) if m != started] if fell or len(set(wrote)) > 1 else []
+    if not over and len(set(told)) > 1:
+        started, *over = dict.fromkeys(told)
+    if not over and odd:
+        raise odd
+    if not over and not wrote:
+        raise Unread("its transcript holds no message from a model")
+    return started, over, list(dict.fromkeys(advisors))
+
+
+def taken_over(started: str, over: list) -> str:
+    return (f"started on {started} and " if started else "") + f"was taken over by {', '.join(over)}"
+
+
+def by_line(model: str, advisors: list) -> str:
+    return f"by {model}" + (f", advised by {', '.join(advisors)}" if advisors else "")
+
+
+def cmd_answered(args: list) -> int:
+    harness, _ = active_harness()
+    if harness != "claude":
+        print(f"NOT CHECKED: {HARNESS_LABELS[harness]} writes no Claude Code transcript")
+        return 0
+    if not args or any(not a.strip() or re.search(r"[<>]", a) for a in args):
+        raise Refuse("pass the id each agent's completion notice names, one argument each")
+    void = False
+    for agent in args:
+        try:
+            started, over, advisors = answered_by(transcript(agent))
+        except Unread as e:
+            print(f"UNREADABLE: {agent if AGENT_ID.fullmatch(agent) else ascii(agent)} — {e}")
+            continue
+        if over:
+            void = True
+            print(f"FALLBACK: {agent} {taken_over(started, over)}")
+        else:
+            print(f"ANSWERED: {agent} {by_line(started, advisors)}")
+    return 4 if void else 0
+
+
 def key_fields(args: list, with_echo: bool) -> tuple:
-    need = 6 if with_echo else 4
+    need = 7 if with_echo else 4
     if len(args) < need:
         raise Refuse("missing arguments; see the usage in this script's docstring")
     gate, target, default, skill_dir = args[:4]
-    echo = (args[4], args[5]) if with_echo else None
+    echo = tuple(args[4:7]) if with_echo else None
     sections = args[need:]
     if gate not in GATES:
         raise Refuse(f"{gate!r} is not a gate: {' or '.join(GATES)}")
@@ -411,7 +548,10 @@ def cmd_lookup(args: list) -> int:
         rec = json.loads(data.decode("utf-8"))
         stored = {k: rec[k] for k in FIELDS}
         verdict, when = rec["verdict"], rec["recorded"]
-    except (UnicodeDecodeError, ValueError, KeyError, TypeError) as e:
+        if not isinstance(rec["advised_by"], list):
+            raise Unread("`advised_by` is not a list")
+        by = by_line(_model(rec["answered_by"]), [_model(m) for m in rec["advised_by"]])
+    except (ValueError, KeyError, TypeError, Unread) as e:
         print(f"MISS {target} ({key[:12]}): the record could not be read ({type(e).__name__})")
         print(f"KEY: {key}")
         return 3
@@ -420,7 +560,7 @@ def cmd_lookup(args: list) -> int:
         print(f"MISS {target} ({key[:12]}): {', '.join(moved)} changed since {when}")
         print(f"KEY: {key}")
         return 3
-    print(f"REUSE {target} — verdict reused from {when} ({key[:12]})")
+    print(f"REUSE {target} — verdict reused from {when} ({key[:12]}), answered {by}")
     return 0
 
 
@@ -429,7 +569,7 @@ def cmd_record(args: list) -> int:
     if harness != "claude":
         label = HARNESS_LABELS[harness]
         raise Refuse(f"{label} cannot write Claude Code gate verdicts. {harness_hint(harness, source)}")
-    target, fields, (echo, given) = key_fields(args, with_echo=True)
+    target, fields, (echo, given, agent) = key_fields(args, with_echo=True)
     echo = echo.strip().lower()
     if not SHA.fullmatch(echo) or echo != fields["tip"]:
         raise Refuse(f"not recorded: the agent echoed {echo!r} and {target} is {fields['tip']} now")
@@ -443,10 +583,20 @@ def cmd_record(args: list) -> int:
     if given != key:
         raise Refuse(f"not recorded: the key is {key[:12]} now and the lookup before the spawn "
                      f"printed {given[:12]!r}: an input moved while the agent ran")
+    try:
+        data = transcript(agent)
+        started, over, advisors = answered_by(data)
+    except Unread as e:
+        raise Refuse(f"not recorded: which model answered as {agent!a} could not be read: {e}") from e
+    if over:
+        raise Refuse(f"not recorded: {agent} {taken_over(started, over)}")
+    if echo.encode() not in data:
+        raise Refuse(f"not recorded: {agent}'s transcript never names {echo}: pass the id of the "
+                     "agent that echoed it")
     p = record_path(fields["gate"], target)
     p.parent.mkdir(parents=True, exist_ok=True)
     rec = {"key": key, "target": target, **fields, "verdict": "APPROVED", "notes": "none",
-           "recorded": utc()}
+           "answered_by": started, "advised_by": advisors, "recorded": utc()}
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".gate-verdict-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -460,10 +610,12 @@ def cmd_record(args: list) -> int:
     return 0
 
 
-COMMANDS = {"lookup": cmd_lookup, "record": cmd_record}
+COMMANDS = {"lookup": cmd_lookup, "answered": cmd_answered, "record": cmd_record}
 
 
 def main(argv: list) -> int:
+    if hasattr(sys.stdout, "reconfigure"):  # a locale that cannot print an em dash ends in a traceback
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     if not argv or argv[0] not in COMMANDS:
         print(f"usage: gate_verdict.py {{{'|'.join(COMMANDS)}}} ...", file=sys.stderr)
         return 2

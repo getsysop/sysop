@@ -329,8 +329,8 @@ def verdict_problems(text: str) -> list[str]:
         p.append("the drop is no longer gated on the check's output, between the two calls")
     for need, why in (
         ("`APPROVED` keeps the commit.", "something other than APPROVED may now keep the fix"),
-        ("`BLOCKED`, a mismatched echo, a void or unchecked receipt (its exit 1 or 2), or no verdict "
-         "at all drops the whole commit, and every note it carried goes to item 6.", "a failure shape no longer drops the fix and files its notes"),
+        ("`BLOCKED`, a mismatched echo, a second `FALLBACK:` or a model check that could not run, a void or "
+         "unchecked receipt (its exit 1 or 2), or no verdict at all drops the whole commit, and every note it carried goes to item 6.", "a failure shape no longer drops the fix and files its notes"),
         ("If the check printed anything else, or the drop fails, stop: report that the fix commit is "
          "still on the merge target, with the re-check's verdict.",
          "a drop that cannot run has no disposition"),
@@ -524,7 +524,7 @@ CONTROLS = [
     ("verdict", "   git rev-parse HEAD\n   ```\n", "   git rev-parse HEAD\n   git rebase --onto <fix-sha>~1 <fix-sha>\n   ```\n", VERDICT),
     ("verdict", "   The commit is unpushed and is `HEAD`", "   ```bash\n   git reset --hard HEAD~1\n   ```\n\n   The commit is unpushed and is `HEAD`"),
     ("verdict", "`APPROVED` keeps the commit.", "`APPROVED` or a mismatched echo keeps the commit."),
-    ("verdict", "`BLOCKED`, a mismatched echo, a void or unchecked receipt (its exit 1 or 2), or no verdict at all drops", "`BLOCKED` drops"),
+    ("verdict", "`BLOCKED`, a mismatched echo, a second `FALLBACK:` or a model check that could not run, a void or unchecked receipt (its exit 1 or 2), or no verdict at all drops", "`BLOCKED` drops"),
     ("verdict", "Only when that printed `<fix-sha>`, drop it:", "Then drop it:"),
     ("verdict", "If the check printed anything else, or the drop fails, stop:", "If the drop fails, carry on:"),
     ("verdict", "   git rebase --onto <fix-sha>~1 <fix-sha>\n", "   git rebase --onto <fix-sha>~1 <fix-sha>\n   git status\n", VERDICT),

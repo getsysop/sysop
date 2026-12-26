@@ -22,10 +22,11 @@ Read `.claude/settings.json` (and `.claude/settings.local.json` if present — a
 - `Bash(git push -u origin:*)`
 - `Bash(python3 sysop/scripts/git_check.py:*)` — Step 5's Rule A check, chained into the push
 - `Bash(git push origin:*)`
-- `Bash(python3 -:*)` — required by Step 2's trailer probe and Step 3b's heredoc'd follow-up-stub check
+- `Bash(python3 sysop/scripts/trailer_probe.py:*)` — Step 2's trailer probe
+- `Bash(python3 sysop/scripts/follow_up_check.py)` — Step 3b's follow-up stub check
 - `Bash(python3 sysop/scripts/pending_doc_hold.py:*)` — Step 3 step 2b's `guard`
 
-If any are missing, stop with the `_shared/permission-guard.md` § Algorithm step 5 message (one-line reason: "pushes the documented branch upstream as the final step before `/review-close`, after Step 3b's `python3` heredoc verifies named follow-up task IDs resolve in `tasks/index.yml`"). Do not proceed — unless the guard's step 3 mode check applies.
+If any are missing, stop with the `_shared/permission-guard.md` § Algorithm step 5 message (one-line reason: "pushes the documented branch upstream as the final step before `/review-close`, after Step 3b's `follow_up_check.py` verifies named follow-up task IDs resolve in `tasks/index.yml`"). Do not proceed — unless the guard's step 3 mode check applies.
 
 If `$ARGUMENTS` contains `--skip-permission-guard`, print a one-line warning and continue.
 
@@ -39,7 +40,7 @@ Parse `$ARGUMENTS` for the optional `--non-interactive` flag:
   - **Step 5 (Prepare)** — do NOT `git push`. `/review-close` owns the push from the orchestrator-driven flow.
 - **Bare invocation (no flag)** → interactive mode (default behavior). All three steps prompt or push as documented.
 
-Step 3b (HARD FAIL follow-up stub check) is identical in both modes — non-interactive callers honor the gate the same way.
+Step 3b (HARD FAIL follow-up stub check) runs in both modes. Under this flag a block ends the run as failed.
 
 A direct human invocation of `/document-work --non-interactive` is not blocked, but it's intended for orchestrator use; behavior in a non-orchestrator context is "skip the prompts" and may not produce the result a human expects.
 
@@ -68,6 +69,20 @@ substitute an empty value: `git diff ...HEAD` and `git rev-list --count ..<branc
 exit 0 on an empty operand, the second printing `0`, so an unresolved name reads as
 "no changes" rather than as an error. This step is Step 0 because Steps 1b, 1c and 2
 read the name before Step 5.
+
+**Then check that no stopped executor's work is here**, before Step 1b edits or Step 2 commits
+anything. Write `none` for `<TASK_ID>` when no task ID resolves:
+
+```bash
+python3 sysop/scripts/trailer_probe.py "<TASK_ID>" "<default branch>"
+```
+
+**`CHECKS PENDING:` (exit 4): stop, and edit, commit and write nothing.** An executor committed
+before its checks and never finished them, and a commit from this skill would pass that work off as
+finished. Show both lines it printed; the second says what clears it. Under `--non-interactive`, end
+the run as failed with them as the error. **Exit 0 or 1: go on;** those lines
+are Step 2's to read. **Any other exit: stop and show its stderr** (for `can't open file`, Step 3b's
+last exit says what is needed): the check did not run, and Step 2 does not always repeat it.
 
 ## Step 1b: Simplify Pass
 
@@ -120,60 +135,16 @@ If no `<TASK_ID>` can be derived from the branch (true adhoc work on `main` with
 **Trailer placement on existing commits.** If Step 2 enters with no uncommitted changes (the executor in `/claim-task` Step 7e or another upstream step already committed) and a `<TASK_ID>` resolves for the current branch (per the derivation rule below), look for `Doc-Work: <TASK_ID>` on **every** commit the branch adds to `<default branch>` (Step 0), not on the tip alone: a commit can land after the close-out commit, such as the one `/review-close` Step 2a makes for an ignored file the branch reads. Substitute both operands, quoted, and run:
 
 ```bash
-python3 - <<'PY' "<TASK_ID>" "<default branch>"
-import os, subprocess, sys
-task, base = (sys.argv[1], sys.argv[2]) if len(sys.argv) == 3 else ("", "")
-if not task.strip() or not base.strip() or "<" in task + base:
-    print("ERROR: substitute <TASK_ID> and <default branch> (Step 0), quoted", file=sys.stderr)
-    sys.exit(3)
-
-def git(*args):
-    r = subprocess.run(["git"] + list(args), capture_output=True)
-    return r.returncode, os.fsdecode(r.stdout), os.fsdecode(r.stderr).strip()
-
-def resolves(ref):
-    return git("rev-parse", "--verify", "--quiet", ref + "^{commit}")[0] == 0
-
-# The remote /sitrep reads: `origin` when it exists, else the only remote.
-remotes = [r for r in git("remote")[1].splitlines() if r.strip()]
-remote = ("origin" if git("symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")[0] == 0
-          or "origin" in remotes or len(remotes) != 1 else remotes[0])
-# The default branch, local and as last fetched: a workspace may hold either one.
-bases = [r for r in ("refs/heads/" + base, "refs/remotes/" + remote + "/" + base) if resolves(r)]
-if not bases:
-    print("ERROR: neither refs/heads/" + base + " nor refs/remotes/" + remote + "/" + base
-          + " resolves; re-run Step 0", file=sys.stderr)
-    sys.exit(2)
-if git("branch", "--show-current")[1].strip() == base:
-    # On the default branch, the tip alone.
-    walk, read = ["-1", "HEAD"], "the tip of " + base
-else:
-    # The branch's own commits, the set /sitrep reads the trailer from.
-    walk = ["HEAD", "--not"] + bases + ["--glob=refs/sysop/merged-pr-heads/*"]
-    read = "the commits HEAD adds to " + base
-rc, out, err = git("log", "--format=%H%x1f%s%x1f%(trailers:key=Doc-Work,valueonly,separator=%x1f)%x1e", *walk)
-if rc != 0:
-    print("ERROR: git log failed: " + err, file=sys.stderr)
-    sys.exit(2)
-if not out.strip():
-    print("NO COMMITS: HEAD adds no commit to " + base + ", so nothing can carry the trailer")
-    sys.exit(1)
-for rec in out.split("\x1e"):
-    f = rec.strip("\n").split("\x1f")
-    if len(f) > 2 and task in [v.strip() for v in f[2:]]:
-        print("CARRIED: " + f[0][:12] + " " + f[1])
-        sys.exit(0)
-print("NOT CARRIED: no commit in " + read + " carries Doc-Work: " + task)
-PY
+python3 sysop/scripts/trailer_probe.py "<TASK_ID>" "<default branch>"
 ```
 
-**Read the line it prints: `CARRIED:` and `NOT CARRIED:` both exit 0.** `CARRIED: <commit> <subject>`: the branch already carries the trailer, so Step 2 writes nothing — no amend, no new commit. `NO COMMITS:` (exit 1): the branch has no work of its own, and its tip is a `<default branch>` commit, so write nothing — no amend, no commit — and stop: tell the human, or under `--non-interactive` end the run as failed with this line as the error. **Any other non-zero exit: stop and show its stderr.** On `NOT CARRIED:`, and only then, **probe for an upstream first**:
+**Read the line it prints: `CARRIED:` and `NOT CARRIED:` both exit 0.** `CARRIED: <commit> <subject>`: the branch already carries the trailer, so Step 2 writes nothing — no amend, no new commit. `NO COMMITS:` (exit 1): the branch has no work of its own, and its tip is a `<default branch>` commit, so write nothing — no amend, no commit — and stop: tell the human, or under `--non-interactive` end the run as failed with this line as the error. `CHECKS PENDING:` (exit 4): stop as Step 0 says. **Any other non-zero exit: stop and show its stderr** (for `can't open file`, Step 3b's last exit says what is needed). On `NOT CARRIED:`, and only then, **probe for an upstream first**:
 
 ```bash
 git rev-parse --abbrev-ref --quiet '@{u}' >/dev/null 2>&1
 ```
 
-- If the probe **fails** (no upstream — the normal `/claim-task` → `/document-work` → `/review-close` pipeline state, since the executor in `/claim-task` Step 7e's Executor Prompt hard-constrains "Do NOT push"), amend the most recent commit to add the trailer: `git commit --amend --no-edit --trailer "Doc-Work: <TASK_ID>"`. Safe because the commit has not been pushed yet (the worktree branch has no upstream until `/review-close` Step 4a pushes it).
+- If the probe **fails** (no upstream — the normal `/claim-task` → `/document-work` → `/review-close` pipeline state, since the executor in `/claim-task` Step 7e's Executor Prompt hard-constrains "Do NOT push"), amend the most recent commit to add the trailer: `git commit --amend --no-edit --allow-empty --trailer "Doc-Work: <TASK_ID>"`. Safe because the commit has not been pushed yet (the worktree branch has no upstream until `/review-close` Step 4a pushes it).
 - If the probe **succeeds** (the branch already tracks a remote — e.g., `/document-work` invoked outside the claim-task pipeline on a pushed branch, or on `main` mid-direct-commit-flow), do **NOT** amend. Instead, write a fresh trailer-only commit so published history isn't rewritten: `git commit --allow-empty -m "chore: emit Doc-Work trailer (<TASK_ID>)" --trailer "Doc-Work: <TASK_ID>"`. `/sitrep` finds the trailer on this commit and classifies the branch identically to an amended one.
 
 This is the only Step-2 path that could use `--amend`, and the probe-then-branch shape hardens the no-upstream-yet pipeline invariant into a check that catches `/document-work` invocations outside the orchestrated flow before they can rewrite pushed history.
@@ -222,7 +193,7 @@ summary: "<one-sentence description of the work, including key files affected>"
 
 **`hold:` — only when this merge does not finish the task.** If a step outside this branch must still happen before a task in `roadmap_ids` may be marked `done` (a rollout, a check that can only run after deploy, a human step the body lists), add one line to the frontmatter: `hold: "<what is still to be done>"`, quoted like `summary:`. `/review-close` then merges the code and holds this doc, so the task stays `in_progress` until the human finishes the step and runs `python3 sysop/scripts/pending_doc_hold.py clear <TASK_ID>`. Omit the key otherwise, and never write it empty. **Do not use `user_action` for this:** that flag decides whether an agent may take the task, and it gets cleared for that reason. Never write `held_since:` either; `/review-close` stamps it.
 
-**A condition that must be met before the merge never goes in `hold:`**, which nothing reads until the merge is done. Write it in this doc's body under a `## Before merge` heading, or set `manual_smoke: true` in the frontmatter: either one makes `/review-close` Step 3c stop and ask the human before it merges, and the heading also shows them the condition.
+**A condition that must be met before the merge never goes in `hold:`**, which nothing reads until the merge is done. Write it in this doc's body under a `## Before merge` heading, or set `manual_smoke: true` in the frontmatter: either one makes `/review-close` Step 3c stop and ask the human before it merges, and the heading also shows them the condition. **A manual check or a step the work requires before the merge, and that is not done or whose last run did not pass on the final code, is such a condition: never leave it as prose**, which no step reads. When the task's body file already has it under a heading `tasks/schema.md` § *Manual smoke* lists, leave it there, because one written in both is asked twice. Otherwise write it here, and so with each `UNRUN CHECK:` line due before the merge that an executor's final message quoted; one due after it is a `hold:`. A check CI runs, one the task declines or a person has waived, and a UI-verify note on its own are not such conditions.
 
 **Two ID namespaces — each independently optional.** `roadmap_ids` and `review_task_ids` capture distinct lifecycles and have different consumers; either or both may be `[]`.
 
@@ -265,214 +236,33 @@ A fix or a drop puts no `<PREFIX>-<NAME>` token into the pending-docs prose, so 
 
 ## Step 3b: Follow-up Task Stub Check (HARD FAIL)
 
-The pending-docs body often names follow-up tasks like "filed as `TECH-FOO-BAR`" or "deferred to `BUG-BAZ`". Historically these were named in prose but no actual task stub was created — the follow-up rotted forever because `/next-task` never saw it.
+The pending-docs body often names follow-up tasks like "filed as `TECH-FOO-BAR`" or "deferred to `BUG-BAZ`". This step stops when one of them was never filed in `tasks/index.yml`, because `/next-task` never sees a follow-up that exists only in prose.
 
-Run this check on the just-written pending-docs file. The source of truth is `tasks/index.yml` (see `tasks/schema.md`). All ID resolution and whitelist lookups go through it via `python3 - <<'PY'` heredoc; never grep the file as text.
-
-**Scope and skip conditions:**
-
-- If `tasks/index.yml` does NOT exist at the project root (consumer hasn't run `install_tasks_scaffold` or deleted the file), log `Follow-up check: skipped (no tasks/index.yml)` and continue. The gate only protects projects that have opted into the `tasks/` system.
-- If `tasks/index.yml` exists but has no entries under `tasks:` (or the file is empty), the discovered prefix set is empty and no tokens are scanned. Log `Follow-up check: 0 task IDs named (no prefixes in tasks/index.yml)` and continue.
-
-**Algorithm:**
-
-1. **Discover the prefix vocabulary dynamically** from `tasks/index.yml` — collect the leading `^[A-Z][A-Z0-9]*` segment of every `tasks[].id`. Sysop's vocabulary is consumer-extensible (`roadmap_ids` covers FEAT/TECH/BUG-style prefixes; consumers can add their own). Reading from the index keeps the gate framework-agnostic. The check has no opinion on which prefixes a project uses — it only enforces that named tokens matching those prefixes resolve. **Known limitation:** a pending-doc that mentions a token with a prefix NOT yet present in the index (e.g., the very first `BUG-*` mentioned before any `BUG-*` task is filed) slips through unchecked. Once at least one task with that prefix is filed, all future mentions are gated. This is intentional — the gate cannot distinguish a typo from a genuinely novel prefix without an explicit allow-list, and the workflow encourages "file the stub first" anyway.
-2. **Token scan** the pending-docs body (after splitting YAML frontmatter) for `\b(?:<prefix1>|<prefix2>|...)-[A-Z0-9][A-Z0-9-]+\b` using the prefix set from step 1. Strip duplicates. Preserve 1-based line numbers (in the body, not the full file) for the error message.
-3. **Build the resolution set** from `tasks/index.yml`:
-   - Parse with `yaml.safe_load` (never `yaml.load` / `yaml.full_load`).
-   - Treat every value of `tasks[].id` as a known task ID. Match is case-sensitive on the token itself.
-4. **Build the bypass set:**
-   - **Parent task IDs** — read `roadmap_ids:` from the pending-docs frontmatter (see Step 3 for namespace semantics). Every ID listed there is a parent (the heading the work is documented under) and is subtracted from the check.
-   - **Pending-docs `whitelist:` frontmatter** — read the optional `whitelist:` list from the same frontmatter. IDs there are skipped (used when the body intentionally mentions external/non-task IDs).
-   - **Per-task `whitelist:` in `tasks/index.yml`** — for each parent task ID, look up its entry in `tasks/index.yml` and union its `whitelist:` list (if present) into the bypass set. The field is defined in `tasks/schema.md` and may be absent on most tasks — treat missing as `[]`.
-5. **For each grepped token, fail if it is NOT in the resolution set AND NOT in the bypass set.** If any such tokens remain, HARD FAIL with this message, listing each missing token with its line number:
-   ```
-   /document-work: blocked. Pending docs name follow-up task IDs that aren't filed in tasks/index.yml:
-     - TECH-FOO-BAR (line N of pending-docs body)
-     - BUG-BAZ (line M of pending-docs body)
-
-   File a stub for each in tasks/index.yml + tasks/open/<TASK-ID>.md (per tasks/schema.md),
-   then re-run /document-work.
-
-   Stub minimum: an entry in tasks/index.yml (id, title, phase, status: open, effort, user_action,
-   depends_on: [], surfaced_by: [<parent task id>], body: open/<TASK-ID>.md) plus a body file under
-   tasks/open/ whose first heading is `# <TASK-ID>`. Cross-reference from the parent task's body if
-   appropriate.
-
-   Quote the title: title: "<the title>". Unquoted, YAML reads ` #` (space then hash) as the
-   start of a comment, so `title: Fix the widget #define` lands as `Fix the widget`. A follow-up
-   stub is filed FROM a review finding, so an issue or PR number in the title is the normal
-   case here — see tasks/README.md § Authoring an entry by hand for the entry shape.
-   ```
-   Do NOT proceed to Step 4. Block until the user files the stubs.
-6. If all tokens resolve (either in `tasks/index.yml` or via the bypass set), log `Follow-up check: <N> task IDs named, all resolved` and continue.
-
-**Quote every `title:` you write** — `title: "<the title>"`. This step is an authoring path, not just a gate: it *requires* the stub above, so the title it asks for is composed here, by hand, with no template to copy. Unquoted, YAML reads ` #` (space then hash) as the start of a comment, so `title: Fix the widget #define` lands on disk as `Fix the widget`, and the rest is gone the first time anything reads the file. The validator stays green, because what survives is still a legal title. **This step is the most exposed of the four authoring paths**, not the least: a follow-up stub is filed *from* a review finding, so an issue number, a PR number or a heading fragment in the title is the ordinary case rather than the edge one. The entry shape to copy is `tasks/README.md` § *Authoring an entry by hand*.
-
-**Reference implementation** (copy-pasteable; run from repo root after writing the pending-docs file):
+From the root of the checkout whose pending doc you just wrote, run this line as it stands:
 
 ```bash
-# `python3` command word (not `.venv/bin/python3`, no PATH prefix, no `&&` compound) so
-# the allow-rule `Bash(python3 -:*)` matches as a single simple command. PyYAML — which
-# this heredoc imports — is resolved for venv-only consumers by the bootstrap below; the
-# pending-docs path (formerly a shell $PENDING assignment) is computed in-process too, so
-# the whole block is one command (BeanRider ISSUE-0049).
-python3 - <<'PY'
-import os, re, sys, subprocess
-try:
-    import yaml
-except ImportError:  # PyYAML lives only in the project venv (BeanRider ISSUE-0049)
-    import glob, os, subprocess
-    _sites = []
-    try:
-        _r = subprocess.run(
-            ["git", "rev-parse", "--git-common-dir"],
-            capture_output=True, text=True, timeout=5,
-            env=dict((_k, _v) for _k, _v in os.environ.items()
-                 if _k not in ("GIT_DIR", "GIT_WORK_TREE",
-                               "GIT_COMMON_DIR", "GIT_INDEX_FILE")),
-        )
-        _g = _r.stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        _g = ""
-    for _root in ([os.path.dirname(os.path.abspath(_g))] if _g else []) + ["."]:
-        for _layout in (".venv", "venv"):
-            _sites += glob.glob(os.path.join(_root, _layout, "lib/python*/site-packages"))
-    sys.path[:0] = _sites
-    try:
-        import yaml
-    except ImportError:
-        print("ERROR: Step 3b requires PyYAML. Install it in the project venv "
-              "(e.g. `.venv/bin/pip install pyyaml` from the main checkout) — a "
-              "PEP-668 system Python refuses a bare `pip install`.", file=sys.stderr)
-        sys.exit(2)
-
-try:
-    branch = subprocess.check_output(["git", "branch", "--show-current"], text=True).strip()
-except UnicodeDecodeError as e:
-    print(f"ERROR: the current branch name is not UTF-8 ({e})", file=sys.stderr)
-    sys.exit(2)
-# The doc Step 3 step 2b chose: `guard` names it again, since the doc it wrote is the
-# unstamped candidate (a held one is never chosen). Without the script nothing can have
-# written a sibling, so the base name is the doc.
-pending_path = f"sysop/runtime/pending-docs/{branch.replace('/', '-')}.md"
-_g, _hold = None, os.path.join("sysop", "scripts", "pending_doc_hold.py")
-if os.path.exists(_hold):
-    _g = subprocess.run([sys.executable, _hold, "guard", pending_path],
-                        capture_output=True, text=True, errors="replace")
-    pending_path = next((ln[len("WRITE: "):] for ln in _g.stdout.splitlines()
-                         if ln.startswith("WRITE: ")), "")
-if _g is not None and (_g.returncode != 0 or not pending_path):
-    print(f"ERROR: pending_doc_hold.py guard failed ({_g.returncode}): {_g.stderr.strip()}",
-          file=sys.stderr)
-    sys.exit(2)
-try:
-    with open(pending_path, encoding="utf-8") as f:
-        raw = f.read()
-except (OSError, UnicodeDecodeError) as e:
-    print(f"ERROR: {pending_path} could not be read ({type(e).__name__}: {e})", file=sys.stderr)
-    sys.exit(2)
-
-# Split YAML frontmatter from body
-fm = {}
-body = raw
-m = re.match(r"\ufeff?---\n(.*?)\n---(?:\n|$)", raw, re.DOTALL)   # /review-close Step 3b's reader
-if m:
-    try:
-        fm = yaml.safe_load(m.group(1)) or {}
-        if not isinstance(fm, dict):
-            raise ValueError(f"frontmatter is a {type(fm).__name__}, not a mapping")
-    except Exception as e:
-        print(f"ERROR: {pending_path} could not be parsed ({type(e).__name__}: {e})", file=sys.stderr)
-        sys.exit(2)
-    body = raw[m.end():]
-
-# Skip if no tasks/ system
-if not os.path.exists("tasks/index.yml"):
-    print("Follow-up check: skipped (no tasks/index.yml)")
-    sys.exit(0)
-
-try:
-    with open("tasks/index.yml", encoding="utf-8") as f:
-        idx = yaml.safe_load(f) or {}
-    if not isinstance(idx, dict) or not isinstance(idx.get("tasks") or [], list):
-        raise ValueError("the index is not a mapping whose tasks: is a list")
-except Exception as e:
-    print(f"ERROR: tasks/index.yml could not be read ({type(e).__name__}: {e})", file=sys.stderr)
-    sys.exit(2)
-tasks_by_id = dict((t["id"], t) for t in (idx.get("tasks") or []) if isinstance(t, dict) and t.get("id"))
-known_ids = set(tasks_by_id)
-
-# 1. Dynamic prefix discovery
-prefix_re = re.compile(r"^[A-Z][A-Z0-9]*")
-prefixes = set()
-for tid in known_ids:
-    m = prefix_re.match(tid)
-    if m:
-        prefixes.add(m.group(0))
-
-if not prefixes:
-    print("Follow-up check: 0 task IDs named (no prefixes in tasks/index.yml)")
-    sys.exit(0)
-
-# 2. Token scan with line numbers
-token_re = re.compile(
-    r"\b(?:" + "|".join(sorted(prefixes)) + r")-[A-Z0-9][A-Z0-9-]+\b"
-)
-found = {}  # id -> first line number (1-based, in body)
-for i, line in enumerate(body.splitlines(), start=1):
-    for m in token_re.finditer(line):
-        found.setdefault(m.group(0), i)
-
-# 3+4. Bypass set: parent roadmap_ids, frontmatter whitelist, per-parent whitelist
-bypass = set()
-parents = fm.get("roadmap_ids") or []
-bypass.update(parents)
-bypass.update(fm.get("whitelist") or [])
-for parent in parents:
-    task = tasks_by_id.get(parent)
-    if task:
-        bypass.update(task.get("whitelist") or [])
-
-# 5. Missing = found - bypass - known
-missing = [(tok, ln) for tok, ln in found.items() if tok not in bypass and tok not in known_ids]
-if missing:
-    print(
-        "/document-work: blocked. Pending docs name follow-up task IDs "
-        "that aren't filed in tasks/index.yml:"
-    )
-    for tok, ln in missing:
-        print(f"  - {tok} (line {ln} of pending-docs body)")
-    print(
-        "\nFile a stub for each in tasks/index.yml + tasks/open/<TASK-ID>.md "
-        "(per tasks/schema.md),\nthen re-run /document-work."
-        "\n\nQuote the title: title: \"<the title>\". Unquoted, YAML reads ' #' "
-        "(space then hash) as\nthe start of a comment, so `title: Fix the widget "
-        "#define` lands as `Fix the widget`.\nA follow-up stub is filed FROM a "
-        "review finding, so a number in the title is the normal\ncase here. Entry "
-        "shape: tasks/README.md section 'Authoring an entry by hand'."
-    )
-    sys.exit(1)
-
-print(f"Follow-up check: {len(found)} task IDs named, all resolved")
-PY
+python3 sysop/scripts/follow_up_check.py
 ```
 
-A non-zero exit is the hard-fail; block Step 4 until the consumer files the missing stubs (or bypasses them via one of the two whitelist paths below). Exit 2 is not a missing stub: PyYAML is absent, the branch name is not UTF-8, or the pending doc or `tasks/index.yml` could not be read or parsed, and stderr names which.
+It finds the doc Step 3 wrote by itself. **Run the script, and never a check of your own in its place**, not even when the script fails: a rewritten one drops rules without saying so.
 
-**Why this gate:** prevents the recurring drift where pending-docs prose claims "filed as TECH-X" but TECH-X never makes it into `tasks/index.yml`. The failure mode is invisible without the gate — the close-out commit lands clean, the follow-up disappears into prose, and `/next-task` never surfaces it.
+- **Exit 0** (`Follow-up check: …`): continue to Step 4. A `skipped` line or `0 task IDs named` is exit 0 too.
+- **Exit 1, printing `/document-work: blocked.`**: do NOT proceed to Step 4. Each line under it names an ID that is not filed and its line in the doc's body. **Under `--non-interactive`, end the run as failed with those lines as the error**; the caller does not retry. Otherwise show the user the lines and wait until each one is settled:
+  - **misspelt, or filed under another name:** correct the doc;
+  - **a follow-up nobody filed:** a stub, written by the user or by you when they say so. That is an entry in `tasks/index.yml` (`id`, `title`, `phase`, `status: open`, `effort`, `user_action`, `depends_on: []`, `surfaced_by: [<parent task id>]`, `body: open/<TASK-ID>.md`) and a body file under `tasks/open/` whose first heading is `# <TASK-ID>`, cross-referenced from the parent task's body if appropriate. Commit it and re-stamp the doc as Step 3 says;
+  - **no task of this project:** whitelist it, below.
 
-**Allowed bypass paths** — if a token is genuinely not a follow-up (e.g., the work documents an external system that happens to use this naming, or a permanent non-task prefix that shares a prefix with the project's vocabulary), pick one:
+  Then run the line above again.
+- **Any other non-zero exit, or exit 1 without that line: stop and show its stderr.** Nothing was checked. `can't open file` means this checkout's `sysop/scripts/` is older than this skill. Say what is needed: `install.sh --update` in the main checkout, committed there, unless it already has the script; then, on a branch, `<default branch>` merged into it.
 
-- **One-off, branch-local:** add the token to a `whitelist:` field in the pending-docs frontmatter:
-  ```yaml
-  whitelist: [SOME-EXTERNAL-ID]   # not a roadmap task — see context
-  ```
-- **Persistent, parent-task-scoped:** add the token to the parent task's `whitelist:` list in `tasks/index.yml` (the field is defined in `tasks/schema.md` line 60 + invariant 6). Use this when the same external reference will keep showing up across multiple documentation passes for that task.
+**To whitelist an ID that is not a follow-up** (an external system's name, say), pick one:
 
-Both bypass paths are visible in code review and intentional. `review_task_ids:` (`TASK-NNNN` from `review_tasks.md`) are NOT bypassed via this mechanism — review-task IDs use a prefix that doesn't appear in `tasks/index.yml`, so the dynamic prefix discovery naturally excludes them.
+- **For this doc only:** `whitelist: [SOME-EXTERNAL-ID]` in the pending doc's frontmatter.
+- **For every pass on this task:** the parent task's own `whitelist:` list in `tasks/index.yml` (`tasks/schema.md`), when the same external name will keep coming up. Commit that edit and re-stamp the doc as Step 3 says.
 
-**Non-interactive callers** (e.g., a future `/auto-build`-style orchestrator) treat the hard-fail identically: block close-out until stubs are filed.
+**Two kinds of ID are not seen, so file their stubs without waiting to be stopped:** one whose prefix no filed task uses yet, such as the first `BUG-*` a project names; and one that is not at least two capitals, digits or hyphens after its prefix's hyphen, such as `FEAT-9` or `FEAT-LOST_X`.
+
+**Quote every `title:` you write** — `title: "<the title>"`. This step is an authoring path, not just a gate: it *requires* the stub above, so the title it asks for is composed here, by hand, with no template to copy. Unquoted, YAML reads ` #` (space then hash) as the start of a comment, so `title: Fix the widget #define` lands on disk as `Fix the widget`, and the rest is gone the first time anything reads the file. The validator stays green, because what survives is still a legal title. **This step is the most exposed of the four authoring paths**, not the least: a follow-up stub is filed *from* a review finding, so an issue number, a PR number or a heading fragment in the title is the ordinary case rather than the edge one. The entry shape to copy is `tasks/README.md` § *Authoring an entry by hand*.
 
 ## Step 4: Verify Pending Docs
 

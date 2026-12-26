@@ -170,6 +170,10 @@ KNOWN_OUT_OF_RANGE = {
     # history paragraph, so the step file ends before the line Phases 464-465 cited.
     ("review-close/steps/2b-no-conventions.md", 13): "pre-Phase-504 line; the arm is 11 lines",
     ("core/skills/review-close/steps/2b-no-conventions.md", 13): "pre-Phase-504 line; the arm is 11 lines",
+    # Phase 567 (`Q-828`) moved `/document-work`'s two heredocs into scripts and Step 3b's
+    # algorithm with them, so the file ends before these historical lines.
+    ("document-work/SKILL.md", 351): "pre-Phase-567 line; the skill is 311 lines",
+    ("document-work/SKILL.md", 392): "pre-Phase-567 line; the skill is 311 lines",
 }
 
 

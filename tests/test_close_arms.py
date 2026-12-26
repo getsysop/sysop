@@ -353,7 +353,16 @@ MARKER = re.compile(r"^<!-- sysop:arm=(\S+) -->[ \t]*$")
 #: Phase 557 (#1110, -31, measured with `wc -c` against `main`): Step 4c item 5 passes the routed
 #: docs' names and says what they are for; its account of what item 4 had already committed is in
 #: `REFERENCE.md` § *Where §6's entries end*, and the permission rule's "takes no arguments" went.
-CORE_BUDGET_BYTES = 306_938
+#: Phase 562 (`Q-825`, Wade's three answers of 2026-12-23, +1,719 measured with `wc -c`): Step 2b
+#: step 4 runs `gate_verdict.py answered` over every reviewer before any verdict is acted on, and
+#: re-runs a reviewer another model took over; `record` takes the agent's id; the tallies name
+#: advised, unreadable and re-run verdicts. The check runs on every close that spawns, and its
+#: re-run line is shorter than an arm's stub. The rationale is `REFERENCE.md` § *Step 2b — which
+#: model answered*.
+#: Phase 564 (`Q-826` (c), Wade's rulings of 2026-12-23, +1,181 measured with `wc -c` against `main`):
+#: Step 2b step 4 says what a reply with no verdict, the wrong commit or no commit does, and the
+#: tally counts them. Every close that spawns reads it. The rationale is in the same section.
+CORE_BUDGET_BYTES = 309_832
 
 GIT_ENV = {k: v for k, v in os.environ.items()
            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE")}

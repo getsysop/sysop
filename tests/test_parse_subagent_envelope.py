@@ -174,6 +174,43 @@ def test_parse_envelope_returns_all_documented_fields_lowercased():
     assert "_raw_block" in parsed
 
 
+@pytest.mark.parametrize("line, stored", [
+    ("", None),
+    ("UNMEASURED:\n", None),
+    ("UNMEASURED:   \n", None),
+    ("UNMEASURED: none\n", "none"),
+    ("UNMEASURED: None\n", "none"),
+    ('UNMEASURED: "none"\n', "none"),
+    ("  UNMEASURED: none.\n", "none"),
+    ('UNMEASURED: "none".\n', "none"),
+    ("UNMEASURED: ' none '\n", "none"),
+    ('UNMEASURED: ""\n', None),
+    ("UNMEASURED: null\n", None),
+    ("UNMEASURED: ~\n", None),
+    ("  UNMEASURED: TIMEOUT: x\n", "TIMEOUT: x"),
+    ("UNMEASURED: none ; KILLED: npm test\n", "none ; KILLED: npm test"),
+    ("UNMEASURED:\n  - TIMEOUT: x\n", None),
+    ("UNMEASURED: TIMEOUT: pytest -q ; KILLED: npm test \u2014 out of memory\n",
+     "TIMEOUT: pytest -q ; KILLED: npm test \u2014 out of memory"),
+])
+def test_unmeasured_keeps_none_apart_from_not_stated(line, stored):
+    """`none` is an answer; a missing or empty line is not one, and never takes the next field's text."""
+    parsed = pse._parse_envelope(f"```yaml\nTASK: FEAT-0010\nSTATUS: EXECUTED\n{line}WORKTREE: /tmp/wt\n```\n")
+    assert parsed is not None
+    assert parsed["unmeasured"] == stored
+    assert parsed["status"] == "EXECUTED" and parsed["worktree"] == "/tmp/wt"
+
+
+@pytest.mark.parametrize("line, stored", [("", None), ("UNMEASURED: none\n", "none"), ("UNMEASURED: TIMEOUT: x\n", "TIMEOUT: x")])
+def test_main_records_unmeasured(monkeypatch, tmp_path, line, stored):
+    monkeypatch.setattr(pse, "_main_repo_root", lambda cwd: str(tmp_path))
+    assert _run_main_with_stdin(monkeypatch, {
+        "last_assistant_message": f"```yaml\nTASK: FEAT-0123\nPHASE: exec\nSTATUS: EXECUTED\n{line}ERROR: none\n```\n",
+        "session_id": "s", "agent_id": "a", "cwd": str(tmp_path)}) == 0
+    payload = json.loads((tmp_path / pse.ENVELOPES_DIR / "FEAT-0123.exec.json").read_text(encoding="utf-8"))
+    assert "unmeasured" in payload and payload["unmeasured"] == stored
+
+
 def test_parse_envelope_no_block_returns_none():
     assert pse._parse_envelope("nothing fenced here") is None
 

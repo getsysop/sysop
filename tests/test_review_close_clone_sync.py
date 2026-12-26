@@ -922,8 +922,8 @@ def test_every_word_the_heredoc_prints_is_routed():
 
 def test_the_skip_reaches_steps_6_and_8():
     text = text_of(CLOSE)
-    assert "Step 1a classified the worktree as `dirty`, or step 0a's clone pre-check):" in text
-    assert "or, for step 0a's clone pre-check, the Step 1-pre line + its remedy>" in text
+    assert "Step 1a classified the worktree as `dirty`, or step 0a's clone pre-check, or step 1's `CHECKS PENDING:`):" in text
+    assert "or, for step 0a's clone pre-check, the Step 1-pre line + its remedy, or step 1's two lines>" in text
     assert "\nClone sync:    <Step 1-pre's lines" in text
 
 

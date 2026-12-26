@@ -66,31 +66,43 @@ INVOCATIONS = [
     ("review-close", 'python3 sysop/scripts/pr_head_check.py "<branch>" "<merge target>" '
                      '"<default branch>" "<base>"'),  # Phase 539: Step 2's base
     ("review-close", 'python3 sysop/scripts/close_check.py "<routed doc>.md" "<routed doc>.md"'),  # Phase 557: #1110
+    ("document-work", 'python3 sysop/scripts/trailer_probe.py "<TASK_ID>" "<default branch>"'),
+    ("document-work", 'python3 sysop/scripts/follow_up_check.py'),
     ("codebase-review", 'python3 sysop/scripts/round_receipt.py "<ROUND_MARKER path from Pre-flight>"'),
     ("security-audit", 'python3 sysop/scripts/round_receipt.py "<ROUND_MARKER path from Pre-flight>"'),
 ]
 SCRIPTS = sorted({name for name, _ in FORMER_HEREDOCS})
 LOOP_SHIPPED = {"round_receipt.py"}
 # A script the skill runs with no arguments is seeded as the exact command, as
-# `validate_tasks.py`'s bare form is. Empty since Phase 557, when `close_check.py` took names.
-NO_ARGS: set = set()
+# `validate_tasks.py`'s bare form is.
+NO_ARGS = {"follow_up_check.py"}
 
 # `Q-665`, Phase 380's round: 9,990 characters admitted, 10,010 denied.
 DONTASK_LIMIT = 9_990
 
 
+#: A command a skill runs at more than one step. `/document-work` runs the probe at Step 0, to
+#: stop on `CHECKS PENDING:` before any step edits, and at Step 2 for the trailer (Phase 569).
+LIVE_LINES = {'python3 sysop/scripts/trailer_probe.py "<TASK_ID>" "<default branch>"': 2}
+
+
 @pytest.mark.parametrize("skill,line", INVOCATIONS, ids=[f"{s}:{l.split()[1]}" for s, l in INVOCATIONS])
 def test_each_skill_runs_its_program_by_the_prescribed_invocation(skill, line):
-    """Exactly once, alone on its line, inside an executable fence: a line in prose, a
+    """Exactly once, or the count `LIVE_LINES` gives, alone on its line, inside an executable fence: a line in prose, a
     comment, a `text` fence or an HTML comment is not a command (Phase 386's round, lens B)."""
     text = text_of(SKILLS / skill / "SKILL.md")
     live = [ln.strip() for _, body in _executable_fences(text) for ln in body.split("\n")]
-    assert live.count(line) == 1, f"{skill}: {live.count(line)} live invocation lines for {line!r}"
+    want = LIVE_LINES.get(line, 1)
+    assert live.count(line) == want, f"{skill}: {live.count(line)} live invocation lines for {line!r}, not {want}"
     # Reached, too: a line after an `exit` or `return` in its own fence never runs
     # (Phase 387's round, lens B).
-    body = next(b for _, b in _executable_fences(text) if line in [ln.strip() for ln in b.split("\n")])
-    before = body.split("\n")[:[ln.strip() for ln in body.split("\n")].index(line)]
-    assert not _unconditional_exits(before), (skill, line, _unconditional_exits(before))
+    # Every one of them, since `LIVE_LINES` allows a second.
+    for _, body in _executable_fences(text):
+        lines = body.split("\n")
+        for at, ln in enumerate(lines):
+            if ln.strip() == line:
+                exits = _unconditional_exits(lines[:at])
+                assert not exits, (skill, line, exits)
 
 
 def _unconditional_exits(lines):

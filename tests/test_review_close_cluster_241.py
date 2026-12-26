@@ -325,15 +325,19 @@ def test_the_check_run_probe_exists_and_precedes_the_merge():
     Presence alone would pass on a probe appended below the merge, which is the
     exact defect (`4d-1` already 'handled' the zero-checks case — post-merge).
     """
+    # Phase 563 (`Q-826` (a)): the wait, this probe and the merge are three calls, so the order is
+    # read across Step 2's text. `test_merge_gate_calls.py` pins that no two share a block.
     fence = _fence_containing(_skill(), "statusCheckRollup")
+    step2 = _skill()[locate(_skill(), "**Step 2 — wait for checks").start():
+                     locate(_skill(), "##### 4d-1.").start()]
     assert "--jq '.statusCheckRollup | length'" in fence, (
         "the probe no longer counts the rollup"
     )
     # Index on the COMMAND, not the word: `statusCheckRollup` also appears in the
     # `# 4b.` comment above it, and that comment stays put when the command moves
     # below the merge — battery row O02 walked through the bare-word version.
-    probe_at = fence.index("--json statusCheckRollup --jq")
-    merge_at = fence.index("gh pr merge")
+    probe_at = step2.index("\ngh pr view \"<PR>\" --json statusCheckRollup --jq")
+    merge_at = step2.index("\ngh pr merge")
     assert probe_at < merge_at, (
         "the check probe no longer runs BEFORE `gh pr merge` — a count read after "
         "the squash cannot prevent it"
@@ -343,7 +347,7 @@ def test_the_check_run_probe_exists_and_precedes_the_merge():
     # command's deletion — battery row O03 walked through the bare-phrase version.
     # Eighth instance of this class in one phase, and every one had the same cause:
     # a rationale comment beside a command supplies the token the guard checks for.
-    checks_at = fence.index('gh pr checks "<PR>" --watch --fail-fast')
+    checks_at = step2.index('\ngh pr checks "<PR>" --watch')
     assert checks_at < probe_at, (
         "the probe no longer runs after command 4's wait, so a count of 0 cannot be "
         "read as could-not-measure — checks may simply not have finished"

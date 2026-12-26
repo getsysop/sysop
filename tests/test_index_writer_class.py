@@ -99,6 +99,9 @@ INDEX_READERS = {
     "core/companion/scripts/backfill_completed_dates.py",
     "core/companion/scripts/claim_task.sh",
     "core/companion/scripts/clear_user_action.py",
+    # Phase 567 (`Q-828`): `/document-work` Step 3b's check. Its message asks for a stub entry,
+    # and `test_both_copies_of_step_3bs_hard_fail_carry_the_rule` holds the quoting rule there.
+    "core/companion/scripts/follow_up_check.py",
     # Phase 526 (`Q-804`): names a staged `tasks/index.yml` as the usual foreign path its
     # refusal stops on; reads and writes only `review_tasks.md`.
     "core/companion/scripts/close_batch.sh",
@@ -980,11 +983,11 @@ def test_flat_normalises_emphasis_so_a_pin_cannot_be_disarmed_by_bold():
 
 
 def test_both_copies_of_step_3bs_hard_fail_carry_the_rule():
-    """`/document-work` ships the Step 3b block TWICE and only one of them runs.
+    """`/document-work` states Step 3b's rule TWICE: in its prose, and in the message
+    the check prints when it stops (`follow_up_check.py`, a heredoc until Phase 567).
 
-    The prose block is what a reader sees; the "Reference implementation" heredoc
-    at the bottom is the copy-pasteable one an agent actually executes, and it
-    prints its own error message. The round's execute lens ran the shipped
+    The prose is what a reader sees; the message is what an agent reads after the
+    script it ran has failed. The round's execute lens ran the shipped
     heredoc against a scratch project and found its message carried neither the
     new quoting rule nor the pre-existing "Stub minimum" paragraph — so this
     phase's first cut stated the rule only on the path that does not run, while
@@ -994,12 +997,12 @@ def test_both_copies_of_step_3bs_hard_fail_carry_the_rule():
     matters: both must teach the quoting rule.
     """
     text = (REPO_ROOT / "core/skills/document-work/SKILL.md").read_text(encoding="utf-8")
-    marker = "Reference implementation"
-    at = text.index(marker)
-    prose, runnable = text[:at], text[at:]
+    prose = text[text.index("## Step 3b:"):text.index("## Step 4:")]
+    script = (REPO_ROOT / "core/companion/scripts/follow_up_check.py").read_text(encoding="utf-8")
+    runnable = script[script.index("\nif missing:"):]
 
-    for half, label in ((prose, "the prose block"), (runnable, "the runnable heredoc")):
-        assert re.search(r"quote the title", half, re.I), (
+    for half, label in ((prose, "the prose"), (runnable, "the script's message")):
+        assert re.search(r"quote (?:the|every) `?title", half, re.I), (
             f"{label} of /document-work's Step 3b hard fail no longer tells the "
             "author to quote the title. Both copies teach the same contract; a "
             "rule in only one of them reaches only half the authors, and the "

@@ -100,7 +100,7 @@ LOOP_EXCLUDE_SHARED="agy-lifecycle codex-lifecycle decomposition-rubric guided-m
 # modes, sources it to resolve the protected branch) and default_branch.sh (the
 # command that hook's fallback warning tells the operator to run), and git_check.py
 # (Phase 526, `Q-804`: both review skills check the index before each of their commits).
-LOOP_EXCLUDE_SCRIPTS="_lifecycle_common.py agy_hooks.py agy_lifecycle.py backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py codex_lifecycle.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py feature_branch.py convention_size.py convention_map.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py published_merge.py reverted_heads.py _closed_tasks.py _key_value.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
+LOOP_EXCLUDE_SCRIPTS="_lifecycle_common.py agy_hooks.py agy_lifecycle.py backfill_completed_dates.py batch_work.sh claim_task.sh clear_user_action.py cleanup_worktrees.sh close_batch.sh close_gate.py close_run.py codex_lifecycle.py ignored_refs.py clone_sync.py smoke_detect.py pending_doc_collect.py close_index.py claim_record.py trailer_probe.py follow_up_check.py feature_branch.py convention_size.py convention_map.py gate_verdict.py security_map_filter.py claim_artifacts.py workspace_locate.py resolve_append_conflict.py smoke_record.py pr_head_check.py published_merge.py reverted_heads.py _closed_tasks.py _key_value.py _doc_drift.py _ignored_link.py close_check.py close_arms.py git_ro.py review_pins.py close_state.py next_task.py parse_subagent_envelope.py pending_doc_hold.py permission_denied_hook.py pr_dependabot.py scope_overlap.py sitrep_survey.py validate_tasks.py"
 # `Q-671`: set when `--update --mode loop` runs over a full install's lock. The
 # sweep then removes the lifecycle paths (they leave MANAGED_PATHS), and
 # install_permissions strips the full-only allow rules and Sysop's hooks, since
@@ -5190,7 +5190,7 @@ install_permissions() {
       return 0
     fi
     # Fail CLOSED: if the filter can't be built, do NOT fall back to the full
-    # master — that would over-grant the 128-rule allow-list AND re-add the hooks
+    # master — that would over-grant the 130-rule allow-list AND re-add the hooks
     # block referencing scripts loop mode never installs (broken at runtime).
     # Skip settings.json instead (the consumer sees more permission prompts, but
     # no over-grant and no dangling hooks); the loud error keeps it visible.

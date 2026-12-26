@@ -1792,7 +1792,8 @@ one. `gate_verdict.py` keys each gate's `APPROVED` to every input the review dep
   another. A line with no effort (a role mapped to a model with no `efforts:` entry) runs at the
   session's effort, which no key can see, so it is never reused. The model is the alias the spawn line names
   (`sonnet`, `opus`), not the version it resolves to, so an alias moving to a new model does not
-  invalidate a record by itself; that is a stated residual, not a measured one. The record keeps both. It is not yet what the filed replay instrument needs: that
+  invalidate a record by itself; that is a stated residual, not a measured one. The record keeps the
+  alias, the effort and the model that answered (next section). It is not yet what the filed replay instrument needs: that
   replays blocked verdicts, and only approvals are recorded, one per gate and target.
 
 **Only `APPROVED` with `NOTES: none` is recorded.** A reused verdict spawns nobody, so it has no
@@ -1821,6 +1822,62 @@ whose branch re-ran nothing keeps its recorded verdict and never looks up. `clos
 `RERUN 2b` when `CLAUDE.md` or a map changed, which are hashed inputs, so the gate whose inputs
 changed misses on every target; the other gate can still reuse. A dry run records
 too: 2b already writes runtime files then, and its verdict is a real one.
+
+## Step 2b — which model answered
+
+In a replay of past closes, a safety classifier stopped a security review partway, and Claude Code
+finished it on an older model, which wrote the report and its `VERDICT: BLOCKED`. The session that
+spawned it saw an ordinary hand-back. In a close, a clean `APPROVED` written that way would have
+been recorded, and reused, under the role's alias. Separately, a user's `advisorModel` setting
+offers every spawned agent a second model to consult: on one consumer's closes it answered 11 of the
+16 gate reviews that ran on the 5.6 models. Nothing said so.
+
+**Why the script reads the transcript.** The completion notice names the agent, its tokens and its
+time, and no model. An agent asked to name its model gives a self-report, and it is not told which
+model its advisor is. The transcript Claude Code keeps for each agent names the model on every
+message and on every advisor answer. One response can also be finished by another model: the API
+marks that with a `fallback_message` usage entry and a `fallback` content block, and every later message may then name the second
+model alone. The script reads every sign. The transcript's path and form are undocumented, so a row
+it cannot read makes the transcript `UNREADABLE:`, unless the rest already shows a takeover.
+
+**What each answer does is the maintainer's ruling (2026-12-23):**
+
+- **`FALLBACK:` is void, and re-run once.** It binds a `BLOCKED` as much as an `APPROVED`. A second
+  one is not re-run: attended, the `2b-fix` arm asks; a prepare stops the branch, as for any void
+  verdict.
+- **An advised verdict counts and can be reused.** A re-run would be offered the advisor again, so
+  voiding it could not end. The record and the report name the advisor instead. An advisor call that
+  got no answer (a rate limit) advised nothing and is not named.
+- **`UNREADABLE:` counts and is never reused.** Stopping would let one Claude Code release block
+  every close; reusing it would let the same release turn the check off without a word.
+
+**`record` reads the transcript again**, so skipping `answered` does not store a taken-over verdict,
+and it refuses an id whose transcript never names the echoed commit. That binds the id to the commit
+and not to the gate: a target's two reviewers read the same commit, so the other one's id passes.
+
+**What it cannot see.** Models are compared with each other, never with the alias, because a gateway
+or an environment variable can map an alias to any id. An agent on an unexpected model from its first
+message is therefore named in the `ANSWERED:` line and not voided. A new kind of usage entry is ignored.
+
+**A reply that is no verdict takes the same single re-run** (the maintainer's rulings, 2026-12-23). A
+reviewer can stop before its `VERDICT:` line, and one placed at the wrong commit is told to stop
+without reviewing. Step 4 once gave an attended close no outcome for either. Given such replies, six
+attended runners on that text let none through, and answered three ways: a re-run, or one of two menus.
+
+- **The commit is judged by what the reply says of its checkout, not by its first line.** Over 81
+  reviewers' replies, 78 gave the right commit on the first line, two gave it lower down, and three
+  cited another commit for some other reason. A rule on the first line would have re-run good reviews.
+- **A reply that names no commit counts, and is not saved.** One of the 81 did that, and its
+  transcript shows the right one. What this accepts: a reviewer in the wrong tree that also leaves
+  the line out would pass, for that one close.
+- **One re-run in all, whichever reason came first**, so a takeover followed by a cut-off reply cannot
+  go on. Attended, the second is void and `2b-fix` asks. Unattended, it stops the run where a second
+  takeover holds the branch: a reviewer that fails twice more likely means the run is broken, and one
+  halt is less to clear than a hold on every branch. The other approvals are recorded first, so the next run
+  reuses them, and the reviewers' checkouts are removed and checked, so its baseline does not take in a leak.
+- **`4a-fix`'s re-check does not take it.** Its item 5 drops the fix commit on a mismatched commit or
+  a missing verdict, which merges nothing unreviewed and costs no second review. Under Codex and Antigravity the review
+  command refuses such a reply, and a refusal halts Step 2b as it did.
 
 ## Step 2b — a BLOCKED target
 
@@ -2925,6 +2982,41 @@ signal's key, so the next close asks it again.
 **"Hold just this branch" needs a `BRANCH:` line.** A signal from a doc on no approved branch, or a
 task no approved branch claims, has no branch to demote, so only halt and waive are offered.
 
+### Why a drive names the branch's workspace
+
+Step 3c runs before Step 3b collects and before Step 4a merges, so an approved branch's code is only
+in its own workspace. The drive option used to say only to read the steps and run them. Run in the
+main checkout, a procedure tests the default branch's code and can pass over a broken branch. One
+that edits tracked files there is stopped at Step 3b, but one that moves or deletes ignored data
+changes the only copy and nothing sees it.
+
+**A merged branch is driven in the main checkout.** A held doc whose branch merged at an earlier close
+usually prints `ALREADY MERGED:`, and `NOT MERGING: … is already in HEAD` when this run did not approve
+the branch. Its code is on the default branch, and there is often no workspace left. A PR recorded as
+merged is read from its recorded head, not from the local branch, so a checkout that has not been
+synced since can still lack it. The count reads what the fetch just wrote:
+against a tracking ref as old as the checkout it would print `0`. Any other `NOT MERGING:` is
+a branch this close is not merging, and its worktree can be someone's paused work, so it is not
+driven. A worktree doc whose `branch:` is missing or wrong prints neither line, only a `READ:
+workspace of` label, or a `KEY:` line naming the doc by its path in the worktree; Step 3b refuses that
+doc later, so it is not driven either.
+
+**Why the workspace's commit is read.** `workspace_locate.py` takes a clone that holds the branch's
+ref, because a finished clone often steps back onto the default branch. For the collect that is
+right. For a drive it is the defect this rule closes. A linked worktree needs no check: git lists it
+on the branch and it shares the branch's ref. A clone's commit is read with `ls-remote`, because
+`dontAsk` denies `git -C`; it also prints the clone's `refs/remotes/origin/HEAD`, which is not the answer.
+
+**A drive that cannot start asks again, and does not take the could-not-finish arm.** That arm
+offers a halt or "Cannot be completed as written", which files a defect. A tool that cannot reach a
+sibling directory is not a defect in the procedure, and the person may be able to run it.
+
+**Why the workspace is left as it was found.** Measured in scratch repositories: a commit makes the
+collect exit 6, a tracked edit or an untracked file makes `git worktree remove` refuse, and a new
+ignored directory that is not a known cache or build output makes `ignored_refs.py --preserve` exit
+4. Each skips the branch, after the person has watched its smoke pass. Nothing is copied in, because
+cleaning up a copied `.env` could delete one the workspace already had.
+
 ### Why an executor's smoke result is shown and never counted
 
 A consumer's `/claim-task` executor ran a task's manual smoke and wrote the evidence, a FAIL on an
@@ -3508,6 +3600,34 @@ the flag, the branch is already gone before Step 6 runs, and the next close stop
 the close that consolidates the doc, whose step 0b approves the branch as landed and whose Step 6
 then deletes it. A repository configured to delete head branches on merge removes the remote copy
 regardless; step 1b and step 0b read the local ref, and 0b's `ls-remote` finds nothing to compare.
+
+### The wait, the gate and the merge are separate calls
+
+Step 4d's commands 4 to 6 were one fenced block, with command 4b's stop stated after it, so a runner
+that sent the block as one call had merged before it could read the count. Command 4 named no
+timeout either, and 4b read any count of 1 or more as "command 4 already waited". Neither was seen
+to happen: of one consumer's last 94 close PRs, none had a check that finished after the merge.
+
+The routes read what the checks say now, because the way the wait ended cannot be trusted. In `gh`
+2.102.0 (`pkg/cmd/pr/checks/checks.go`) `--watch` loops until nothing is pending, `--fail-fast` leaves
+the loop at the first failure with the rest still pending. A Bash tool timeout does not end it at all:
+Claude Code 2.1.357 moves the command to the background and says not to start a second copy, so the text
+has the runner stop that task first.
+With `--fail-fast` a second wait would return at once on the same failure, so it is not used.
+`--watch` exits 0 on a cancelled check, which is why `cancel` is read from its bucket. The buckets
+`pass` and `skipping` are the conclusions `close_run.py`'s `CHECK_PASSED` names, so an attended close
+and the unattended land mean the same thing by a passed check. The rollup count is read first
+because `gh pr checks --json` prints nothing and exits 1 on a PR with no checks. That flag is absent from
+`gh` 2.49.2 and present in 2.50.0. `state` is the first route because a person who merges the PR during a
+stop leaves its failed check in place, and a resume would read a merged PR as stuck and skip Step 6.
+
+A failed check that GitHub does not require used to be merged over with nothing said, while the
+unattended land refuses it. The maintainer's ruling (2026-12-23) is that an attended close stops and
+asks. `mergeStateStatus` separates the two kinds of failure: `gh pr merge` refuses `BLOCKED`, `BEHIND`
+and `DIRTY` itself (`blockedReason` in `pkg/cmd/pr/merge/merge.go`), so asking there would offer a merge that
+cannot happen. GitHub refuses a `DRAFT` one. Replayed over those 94 close PRs, the question would have come up 5 times, each
+on a dependency audit. A second cut-off wait stops the close by the same day's ruling: about twenty
+minutes, and nothing merges over a running check.
 
 ### A check that never started
 

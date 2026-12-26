@@ -7,6 +7,99 @@ a check that now runs. Each entry is dated by the snapshot's publication and nam
 private development phases it carries. The per-phase journal those phases were recorded in is the
 maintainer's working record and is not in the public tree.
 
+## 2026-12-26 — v0.2.13, private phases 561–570
+
+- **`v0.2.13`.** This snapshot is tagged `v0.2.13`, with a GitHub Release carrying this entry.
+  The next two bullets are what to do; the rest are what changed. `--ref` pins to it as it does to
+  the earlier tags, once the tag is fetched into your clone.
+- **Read this first: run `install.sh --update` together with the plugin update.** With only one of
+  the two updated, `/review-close` stops at its first command, before anything changes, and names
+  the fix. An update from `v0.2.12` exits 0, leaves every script equal to this release's, and adds
+  no Antigravity file and no Codex link you did not ask for (measured on a scratch install).
+- **Then check these. Each has its own entry below.**
+  - **`/review-close` under `pr` merge policy needs `gh` 2.50 or later.** Ubuntu 24.04 packages an
+    older one.
+  - **Expect more review at your next close.** Every project's next close re-runs its Step 2b
+    reviews once.
+  - **Expect your pre-commit hook to run more than once per task.** The executors now commit before
+    their checks and amend that commit afterwards.
+  - **If you keep your own copy of `/review-close`, make it again from this release's skill.** An
+    older copy stops at its first command against these scripts.
+- **The new executor steps were run before this release.** Three headless runs of `/claim-task`'s
+  executor prompt on Sonnet 5.6, each on a small scratch project, followed them: one with nothing wrong, one with a
+  check that ran out of time, and one with a test that already failed. `/auto-build`'s executor, a review
+  batch, a resumed run and a `BLOCKED` one were not tried.
+- **`/claim-task` and `/auto-build` say when a check was killed, and when nobody said.** A check that
+  ran out of time measured nothing, but that was reported only in the executor's prose, so a
+  forgotten line read as a clean run. The executor's result now has an `UNMEASURED:` line, and the
+  report prints what it names, or `not reported` when neither the line nor the message says. The automatic step to
+  `/document-work` still goes ahead, because `/review-close` runs your checks again on the merged tree
+  and stops on a kill it cannot settle by running the check again or in parts. A script changed, so run `install.sh --update`; until then the line is read
+  from the executor's message.
+- **A check that already failed before the branch is fixed or filed, not blamed on the branch.** The
+  executor must first show the same failure where the branch began. It then fixes it, or files a task
+  holding the evidence and finishes. A filed one is still red at `/review-close`. Under the `pr` merge policy
+  that can ask you about failing tests the command names; anything else, such as a lint finding, stops the close until
+  it is fixed, and so do `direct` and a run with nobody to answer.
+- **`/claim-task` says when an executor may stop on a question, and what a review batch records.** A
+  batch has no task file, so its test decision and extra fixes go in the commit message, and the
+  check that reads them from a task file is skipped for it.
+- **`/document-work`'s follow-up check is a script, so an agent no longer retypes it.** Step 3b stops when the
+  pending doc names a task that was never filed. It was a 137-line program in the skill's text, and in one project's
+  transcripts 13 sessions had run a shorter one they wrote themselves: six stopped first on a
+  missing PyYAML, and eight had no exit that could block. The step now runs `follow_up_check.py`, and Step 2's trailer probe
+  is `trailer_probe.py`. What they check has not changed; the step now also says to correct a misspelt ID. Two scripts and two permission rules are new, so run
+  `install.sh --update` with the plugin update; without it `/document-work` stops and says so.
+- **A manual check or step still owed before the merge is asked about at the close.** When a task
+  requires one and `/claim-task` or `/auto-build` leaves it undone, or its last run failed, the executor now
+  writes it under `## Manual smoke required` in the task body, where `/review-close` finds it and asks
+  you. Before, one could be left in a paragraph that no step reads, and the task was archived with it
+  never raised. `/document-work` follows the same rule in its own doc. An unattended close parks on such a branch.
+- **"I'll drive the smoke" runs the branch's own code.** The branch is not merged when `/review-close`
+  asks, so a drive in the main checkout would test the default branch. The step now drives it in the
+  branch's workspace, or in the main checkout once that holds the merge, and asks you again without the
+  option when it cannot start there.
+- **Each semgrep scan uses two threads, so gates that run at once stop starving one another.** semgrep starts a
+  thread for most of the machine's cores, so side-by-side scans held one another up until rules ran out of
+  time and their findings went missing. `run_checks.sh` said `degraded`, which does not block. A rule may
+  now take 30 seconds on a file, not 5, as a backstop for slower machines. On a 14-core Mac, ten scans at once of
+  one project went from 27–35 seconds with findings missing from every scan to 5 seconds with none missing.
+  A scan running alone on a large repository is slower: 34 seconds in place of 25 on one of about 4,500 files.
+  A script changed, so run `install.sh --update`.
+- **`/review-close` merges its PR only after it has read the checks.** Under `pr` merge policy the
+  close now reads how many checks passed, and which did not, in a call of its own before the merge.
+  If checks are still running when a ten-minute wait is cut off, it waits once more, then stops with
+  the PR open. If a check GitHub does not require has failed, it names the check and asks you
+  whether to merge, unless GitHub would refuse the merge anyway; before, nothing told it to ask. With
+  `--headless` it stops instead. This needs `gh` 2.50 or later: Ubuntu 24.04 packages an older one.
+- **`/review-close` says what happens when a gate reviewer gives no usable verdict.** A reply that is
+  neither approved nor blocked, or that reports the wrong commit, is now discarded and that reviewer runs
+  once more. If the second is no better, the close asks you whether to hold the branch, waive the review
+  or stop; a `--prepare`, `--unattended` or `--headless` run stops. Before, the step did not say what an
+  attended close does. A verdict that names no commit counts for that close, is not reused, and is
+  counted in the report.
+- **`/review-close` checks which model wrote each gate review.** Claude Code can finish a review on
+  another model when a safety classifier stops the first one, and the close used to take that
+  verdict, and record a clean approval, as the gate's own. Step 2b now reads each reviewer's
+  transcript. A review another model took over is void and runs once more; if that one is taken over
+  too, the close asks you, or leaves the branch out of a `--prepare` run. If your `advisorModel`
+  setting let a second model advise a review, the verdict still counts, and the report and the saved
+  verdict name the advisor. When a transcript cannot be read, the verdict counts for that close and
+  is not reused. Every project's next close re-runs its Step 2b reviews once. A script changed, so
+  run `install.sh --update` with the plugin update.
+- **Checks that read a branch's changed files now see an executor's work.** The executors in
+  `/claim-task` and `/auto-build` ran the convention check and your `### Ratchet` commands before they
+  had committed, and `git diff <base>...HEAD` reads commits only, so on a first run those checks passed
+  over an empty list. They now commit first, with a `Checks-Pending:` line in the message, and amend that
+  commit when the checks are done. A pre-commit hook therefore runs more than once. While a branch's last
+  commit has the line, `/review-close` skips the branch and `/document-work` stops before it changes
+  anything. Both say what clears it. Scripts changed, so run `install.sh --update` with the plugin update.
+- **The security gate stays on the reasoning model, on a second measurement.** Eight closes the
+  security twin had blocked were re-run on Sonnet 5.6, Opus 5.6 and Opus 5.5. Each raised 5 of the 8
+  findings as a violation, and Sonnet needed 6 to take the seat. No role, model or effort changes.
+  `docs/configuration.md` § Models has the measurement, and `check_skill_models.py --defaults` prints
+  the new re-evaluation dates.
+
 ## 2026-12-23 — v0.2.12, private phases 517–560
 
 - **`v0.2.12`.** This snapshot is tagged `v0.2.12`, with a GitHub Release carrying this entry.

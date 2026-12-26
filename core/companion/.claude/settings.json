@@ -64,6 +64,8 @@
       "Bash(python3 sysop/scripts/pending_doc_collect.py:*)",
       "Bash(python3 sysop/scripts/close_index.py:*)",
       "Bash(python3 sysop/scripts/claim_record.py:*)",
+      "Bash(python3 sysop/scripts/trailer_probe.py:*)",
+      "Bash(python3 sysop/scripts/follow_up_check.py)",
       "Bash(python3 sysop/scripts/round_receipt.py:*)",
       "Bash(python3 sysop/scripts/feature_branch.py:*)",
       "Bash(python3 sysop/scripts/convention_size.py:*)",

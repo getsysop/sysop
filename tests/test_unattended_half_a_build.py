@@ -179,7 +179,7 @@ def test_the_section_states_the_no_human_rule_and_the_timing_rule() -> None:
     assert ("**Also durable, though before Step 4-pre:** Step 3b's collect exit 5, the rollback's "
             "exit 4, and a rollback that leaves main still holding a doc claiming the branch.") in u
     assert "4a-SKIPs that branch, with both values as the reason" in u
-    assert "A reviewer that returns no `VERDICT:` line parks the close early" in u
+    assert "A reviewer whose re-run is no verdict (step 4), and is not void, parks the close early" in u
 
 
 def test_the_timing_rule_reproduces_every_ruled_park_of_the_close() -> None:

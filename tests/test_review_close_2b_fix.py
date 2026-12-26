@@ -434,7 +434,7 @@ def test_the_arm_offers_fix_only_where_a_fix_can_clear_it():
     arm = _flat(ARM.read_text(encoding="utf-8"))
     for clause in (
         "every `VERDICT: BLOCKED` or void verdict the target got is a `VERDICT: BLOCKED` a reviewer "
-        "returned: none is void, and none is the security gate's own `VERDICT: BLOCKED` for a gate "
+        "returned: none is void (a verdict step 4's re-run replaced does not count), and none is the security gate's own `VERDICT: BLOCKED` for a gate "
         "that could not be computed",
         "A branch Step 2a rejected stays rejected",
         "Under `--headless`, ask nothing: each target is `Stop the close`.",

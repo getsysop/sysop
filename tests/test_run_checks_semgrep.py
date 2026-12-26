@@ -69,6 +69,55 @@ def _semgrep_json(tmp_path, *, check_id="rules.python.audit.dangerous-eval",
     })
 
 
+class TestScanLimits:
+    """Gates run side by side, so one scan may not take the whole machine."""
+
+    def _scan_call(self, tmp_path, tracked, ids, report):
+        _semgrep_dir(tmp_path)
+        for name in tracked:
+            (tmp_path / name).parent.mkdir(exist_ok=True)
+            (tmp_path / name).write_text("x = 1\n")
+        with patch("run_checks.semgrep.subprocess.run",
+                   side_effect=_semgrep_run_stub(
+                       _completed('{"results": [], "errors": []}'),
+                       tracked=tracked)) as run:
+            semgrep._run_semgrep(str(tmp_path), ids, report)
+        calls = [c for c in run.call_args_list if c.args[0][0] == "semgrep"]
+        assert len(calls) == 1, f"{len(calls)} scans, expected 1"
+        return calls[0]
+
+    @pytest.mark.parametrize("tracked", [("src/a.py",), ("tests/t_a.py",)],
+                             ids=["no-recovered-tests", "recovered-tests"])
+    @pytest.mark.parametrize("ids", [["semgrep-x"], ["semgrep-x", "semgrep-y", "semgrep-z"]],
+                             ids=["one-check", "three-checks"])
+    @pytest.mark.parametrize("reported", [True, False])
+    def test_every_scan_runs_exactly_this_command(self, tmp_path, tracked, ids, reported):
+        """The whole command, so a limit applied in one mode only, a flag that
+        undoes one, or a repeated flag (semgrep exits 2 on it) all show."""
+        report = RunReport([{"id": i} for i in ids]) if reported else None
+        call = self._scan_call(tmp_path, tracked, {i: {"id": i} for i in ids}, report)
+        argv = call.args[0]
+        root = str(tmp_path)
+        assert argv[:argv.index(root)] == [
+            "semgrep", "scan",
+            "--config", os.path.join(root, ".claude", "semgrep"),
+            "--exclude", os.path.join(".claude", "semgrep", "fixtures"),
+            "--jobs", "2", "--timeout", "30",
+            "--json", "--metrics=off", "--quiet"]
+        recovered = [os.path.join(root, n) for n in tracked if n.startswith("tests/")]
+        assert argv[argv.index(root):] == [root] + recovered
+
+    def test_one_hopeless_file_cannot_use_up_the_whole_scan(self, tmp_path):
+        """semgrep gives a file up after three rules time out on it. Three of
+        those must fit well inside the whole-scan limit, whose expiry records
+        `failed` for every rule where a slow file records `degraded`."""
+        call = self._scan_call(tmp_path, ("src/a.py",), {"semgrep-x"}, None)
+        argv = call.args[0]
+        per_file = 3 * int(argv[argv.index("--timeout") + 1])
+        assert call.kwargs["timeout"] == 300
+        assert 0 < per_file <= call.kwargs["timeout"] / 2
+
+
 class TestParser:
     def test_emits_finding_per_result(self, tmp_path):
         _semgrep_dir(tmp_path)

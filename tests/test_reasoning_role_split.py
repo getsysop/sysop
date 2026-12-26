@@ -520,10 +520,10 @@ def test_the_effort_guidance_ships_beside_the_executor_knob():
         assert re.search(r"[Bb]elow Claude Code 2\.1\.292", text), "the pre-2.1.292 fallback is gone"
         assert re.search(r'"modelSettings"\s*:\s*\{\s*"claude-sonnet-5-5"\s*:\s*\{\s*"effortLevel"\s*:\s*"high"', text)
         assert "CLAUDE_CODE_EFFORT_LEVEL" in text, "the variable that overrides every role effort is unnamed"
-        assert re.search(r"last re-evaluated (?:on )?2026-10-19", text, re.I), "the last re-evaluation date is gone"
+        assert re.search(r"last re-evaluated (?:on )?2026-12-23", text, re.I), "the last re-evaluation date is gone"
         assert re.search(r"efforts:\s*(?:\n?\s*#?\s*executor:\s*none|\{\s*executor:\s*none\s*\})", text), (
             "the `none` escape is not shown")
-        assert "2027-01-14" in text, "the re-evaluation date is gone"
+        assert "2027-01-14" in text, "the convention gate's re-evaluation date is gone"
     assert "**Effort is a key of its own.**" in doc
     # Whole sentences, because lens 3 inverted each claim while keeping every token the
     # presence pins above look for (the precedence, the fallback, "keeps", "refuses").
@@ -558,7 +558,16 @@ def test_the_effort_guidance_ships_beside_the_executor_knob():
     # Round 1 (lens B): the comment's lead sentence reversed to `sonnet` while the pinned
     # sentence below it said the opposite, so a shipped file could self-contradict unseen.
     assert "`security-gate` follows `reasoning` since Phase 389 (2026-10-19)" in flat_cfg
-    assert "Last re-evaluated 2026-10-19; next on 2027-01-14" in flat_cfg
+    assert "Last re-evaluated 2026-12-23; next when a model ships" in flat_cfg
+    # The data `--defaults`, the installer, /intake and /onboard print, not only the comment.
+    assert re.search(r'(?m)^reevaluated:\n  last: "2026-12-23"\n  next: "2027-01-14 for convention-gate, '
+                     r'and every role when a model ships"$', CONFIG.read_text(encoding="utf-8")), (
+        "the printed re-evaluation dates no longer say what Phase 561 decided")
+    # Phase 561 (Wade, 2026-12-23): that date covers every role but the convention gate.
+    assert ("`convention-gate` is the exception: it is a gate on the cheaper tier with no measurement "
+            "on 5.6, so its own re-evaluation stays due on 2027-01-14;") in flat_cfg
+    assert ("The convention gate is the exception: it is a gate on the cheaper tier with no measurement "
+            "on Sonnet 5.6, so its own re-evaluation stays due on 2027-01-14.") in flat_doc
     wf = (REPO_ROOT / "core/companion/docs/WORKFLOW.md").read_text(encoding="utf-8")
     assert "following `reasoning` again since Phase 389" in wf, (
         "WORKFLOW.md § 8.4 no longer says where the security twin went (round 1, lens B)")
