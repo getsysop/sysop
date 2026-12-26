@@ -21,8 +21,8 @@ fresh resume sessions. If each command gets a fresh shell, prefix each Sysop
 command with `SYSOP_AGY_LIFECYCLE=1`. Antigravity is **never** auto-selected
 from ambient environment variables (without `SYSOP_AGY_LIFECYCLE=1`, Sysop keeps
 Claude Code / Codex selection identical to installs without Antigravity). This
-applies to `close_arms.py begin`, both `gate_verdict.py` commands (lookup and
-record), and the `close_run.py` resume commands (`resumable`, `load`, `check`,
+applies to `close_arms.py begin`, the `gate_verdict.py` commands (lookup,
+answered and record), and the `close_run.py` resume commands (`resumable`, `load`, `check`,
 `reviewed` and `consume`).
 
 Use Antigravity's tool approvals in place of the Claude Code permission-list
@@ -224,10 +224,12 @@ start a fresh Antigravity session in the primary checkout and run
   actions, or an invalid verdict.
 - Use stdout as the reviewer's final message. Skip the Claude Code
   `review_pins.py own` call. Preserve the parent's READ receipt, `clean`,
-  `check` and pre-merge head checks. A missing reviewer verdict halts Step 2b.
+  `check` and pre-merge head checks. A missing reviewer verdict halts Step 2b,
+  in place of step 4's re-run: the command itself refuses such a reply.
   A void receipt follows Step 2b's `BLOCKED` disposition, including the
   branch-specific disposition in `--prepare`. On a fix re-check follow item
   5's unapproved-fix handling. If its rollback is denied, stop and report the
   unreviewed fix SHA so the human can recover it.
 - Follow the cache-miss path without a key for both fleets. Antigravity skips
-  lookup and refuses recording in the Claude Code verdict cache.
+  lookup, prints `NOT CHECKED:` for `answered` (it needs no id), and refuses
+  recording in the Claude Code verdict cache.

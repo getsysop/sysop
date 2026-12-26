@@ -283,6 +283,12 @@ def test_the_two_marker_clears_stay_identical():
     assert a == b
 
 
+def _step_3b() -> Path:
+    """Step 3b's check, a shipped script since Phase 567 (`Q-828`)."""
+    return invoked_script_containing(SKILLS / "document-work/SKILL.md",
+                                     "Follow-up check: skipped (no tasks/index.yml)")
+
+
 def _doc_work(tmp_path, pending: bytes, index: bytes):
     repo = _repo(tmp_path / "r", index=index)
     _git(repo, "commit", "-q", "--allow-empty", "-m", "seed")
@@ -290,9 +296,7 @@ def _doc_work(tmp_path, pending: bytes, index: bytes):
     d = repo / "sysop/runtime/pending-docs"
     d.mkdir(parents=True)
     (d / "feat-x.md").write_bytes(pending)
-    body = heredoc_containing(SKILLS / "document-work/SKILL.md",
-                              "Follow-up check: skipped (no tasks/index.yml)")
-    return _run_body(body, [], repo)
+    return _run_script(_step_3b(), [], repo)
 
 
 def test_document_work_3b_an_unreadable_pending_doc_is_exit_2_not_missing_stubs(tmp_path):
@@ -674,9 +678,7 @@ def test_document_work_3b_a_branch_name_that_is_not_utf8_is_exit_2(tmp_path):
     with open(repo / ".git" / "packed-refs", "ab") as fh:
         fh.write(head.encode() + b" refs/heads/caf\xe9\n")
     (repo / ".git" / "HEAD").write_bytes(b"ref: refs/heads/caf\xe9\n")
-    body = heredoc_containing(SKILLS / "document-work/SKILL.md",
-                              "Follow-up check: skipped (no tasks/index.yml)")
-    r = _run_body(body, [], repo)
+    r = _run_script(_step_3b(), [], repo)
     assert r.returncode == 2, (r.returncode, r.stderr)
     assert "the current branch name is not UTF-8" in r.stderr and "Traceback" not in r.stderr
 

@@ -58,8 +58,8 @@ the one thing a sweep cannot infer.
 
 WHAT THIS CANNOT DO.
 
-* **Prose citation forms are invisible.** `document-work/SKILL.md:401` cites
-  "`tasks/schema.md` line 60" in words; the sweep's regex wants `file:NN`. The
+* **Prose citation forms are invisible.** `document-work/SKILL.md` cited
+  "`tasks/schema.md` line 60" in words until Phase 567; the sweep's regex wants `file:NN`. The
   registry cannot pin what the sweep cannot find, and widening the regex to
   natural language is the judgement this module declines to make.
 * **Extensionless forms** (`review-close:387`, `/auto-build:671`) are out of
@@ -199,7 +199,7 @@ CITATION_ANCHORS = {
     # `claim_record.py`, so its citation names the script and its sibling's line moved up.
     ("core/skills/review-close/SKILL.md", "claim_record.py:93"):
         'emits `fence + "markdown"` below',
-    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1692"):
+    ("core/skills/review-close/SKILL.md", "claim-task/SKILL.md:1708"):
         "and not line.strip().strip(mark[0])",
     ("core/skills/auto-fix/SKILL.md", "archive_review_tasks.py:175"):
         "Merged|Complete",

@@ -25,7 +25,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _heredoc_population import heredoc_containing  # noqa: E402
+from _shipped_scripts import invoked_script_containing  # noqa: E402
 from skill_runner_text import text_of  # noqa: E402
 from test_review_close_smoke_gate import _run as _smoke_run, _seed_main  # noqa: E402
 
@@ -62,12 +62,13 @@ def _commit(cwd: Path, name: str, message: str) -> str:
     return _git(cwd, "rev-parse", "HEAD")
 
 
-def _probe_body() -> str:
-    return heredoc_containing(SKILL, 'print("NOT CARRIED: no commit in "')
+def _probe_script() -> Path:
+    """Step 2's probe, a shipped script since Phase 567 (`Q-828`)."""
+    return invoked_script_containing(SKILL, 'print("NOT CARRIED: no commit in "')
 
 
 def _probe(cwd: Path, task: str = TASK, base: str = "main") -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-", task, base], input=_probe_body(), cwd=str(cwd),
+    return subprocess.run([sys.executable, str(_probe_script()), task, base], cwd=str(cwd),
                           capture_output=True, text=True, env=_env())
 
 
@@ -203,6 +204,14 @@ def test_an_operand_it_cannot_use_stops_and_never_reads_as_none(pushed_branch, t
     assert r.stdout == "" and r.stderr.startswith("ERROR: "), (r.stdout, r.stderr)
 
 
+@pytest.mark.parametrize("args", [(), (TASK,), (TASK, "main", "extra")])
+def test_a_missing_or_extra_operand_stops(pushed_branch, args) -> None:
+    wt, _ = pushed_branch
+    r = subprocess.run([sys.executable, str(REPO_ROOT / "core/companion/scripts/trailer_probe.py"), *args],
+                       cwd=wt, capture_output=True, text=True)
+    assert r.returncode == 3 and r.stdout == "" and r.stderr.startswith("ERROR: "), (r.returncode, r.stdout)
+
+
 def _make(cwd: Path) -> None:
     _git(cwd, "config", "user.name", "t")
     _git(cwd, "config", "user.email", "t@example.invalid")
@@ -302,7 +311,7 @@ def test_step_2_acts_on_the_printed_line() -> None:
     assert tail.endswith("On `NOT CARRIED:`, and only then, **probe for an upstream first**:"), tail
     # The upstream probe's two arms are the only writes, and they follow that line.
     arms = step2[step2.index(para) + len(para):]
-    assert arms.index("git rev-parse --abbrev-ref --quiet") < arms.index("--amend --no-edit --trailer")
+    assert arms.index("git rev-parse --abbrev-ref --quiet") < arms.index("--amend --no-edit --allow-empty --trailer")
 
 
 def test_the_trailer_rule_applies_only_with_a_task_id() -> None:
@@ -387,8 +396,8 @@ SPANS: dict[str, tuple[str, str]] = {
 }
 
 PINS = {
-    "step 2 answers": "482c6b417a8c4aa0",
-    "step 3 pre-merge line": "17db09670d9c2422",
+    "step 2 answers": "471fc8b39c0a367e",  # Phase 569 (`Q-830`): `CHECKS PENDING:` stops as Step 0 says
+    "step 3 pre-merge line": "eb31181407916f70",  # Phase 566 (Q-817, Q-818): an unrun manual check is never prose, and is written once
 }
 
 

@@ -18,7 +18,7 @@ invoke. This guard exists so a skill fails *loudly* and *early* if that file
 is missing or has been edited to drop a rule the skill depends on.
 
 **The allow-list is not a sandbox.** It is the set of commands that
-run without a prompt. The seeded `Bash(python3 -:*)`, which six skills'
+run without a prompt. The seeded `Bash(python3 -:*)`, which five skills'
 heredocs need, and `Bash(python3 -c:*)`, seeded beside it though no skill runs
 `-c`, admit any code, so a command the other rules deny still runs when it is
 wrapped in Python. Under `dontAsk`

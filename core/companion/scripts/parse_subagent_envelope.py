@@ -46,6 +46,7 @@ their final envelope in this YAML shape):
   STATUS: EXECUTED | FAILED                        # /auto-build variant
   BLOCKER_QUESTION: <if BLOCKED, else "none">      # /claim-task only
   PARKED_REASON: none                              # /auto-build only
+  UNMEASURED: <killed checks, else "none">         # executors only
   WORKTREE: <abs path>
   BRANCH: <branch name>
   ERROR: <if FAILED, else "none">
@@ -219,6 +220,9 @@ _FIELD_REGEXES = {
     name: re.compile(_FIELD_RE_TEMPLATE.format(name=re.escape(name)), re.MULTILINE)
     for name in _ENVELOPE_FIELDS
 }
+
+# Read apart from `_ENVELOPE_FIELDS`: see `_extract_unmeasured`.
+_UNMEASURED_RE = re.compile(r"^[ \t]*UNMEASURED[ \t]*:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 
 # Same grammar as validate_tasks.py's _TASK_ID_RE and tasks/schema.md § Task ID.
 # Deliberate duplicate rather than an import: this file is a hook, executed by the
@@ -464,6 +468,23 @@ def _extract_field(block: str, name: str) -> str | None:
     return value
 
 
+def _extract_unmeasured(block: str) -> str | None:
+    """Return the `UNMEASURED:` value, `none` kept as text, or None when it is not stated.
+
+    `_extract_field` maps `none` to None, which would make an executor that said "nothing was
+    killed" and one that left the line out look the same. The parent reports the second. The
+    separator stops at the end of the line, so an empty value cannot take the next field's text.
+    """
+    m = _UNMEASURED_RE.search(block)
+    if not m:
+        return None
+    value = m.group(1)
+    bare = value.strip("\"'. \t").lower()
+    if re.fullmatch(r"(null|~)?", bare):  # empty, or a YAML null
+        return None
+    return "none" if bare == "none" else value
+
+
 def _parse_envelope(text: str) -> dict[str, Any] | None:
     block = _find_envelope_block(text)
     if block is None:
@@ -471,6 +492,7 @@ def _parse_envelope(text: str) -> dict[str, Any] | None:
     parsed: dict[str, Any] = {}
     for field in _ENVELOPE_FIELDS:
         parsed[field.lower()] = _extract_field(block, field)
+    parsed["unmeasured"] = _extract_unmeasured(block)
     parsed["_raw_block"] = block
     return parsed
 
@@ -750,6 +772,7 @@ def main() -> int:
         "error": envelope.get("error"),
         "blocker_question": envelope.get("blocker_question"),
         "parked_reason": envelope.get("parked_reason"),
+        "unmeasured": envelope.get("unmeasured"),
         "review_report_raw": review_report_block,
         "session_id": session_id,
         "agent_id": agent_id,

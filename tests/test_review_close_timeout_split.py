@@ -61,15 +61,16 @@ def test_the_claim_time_verification_runs_pass_it_too():
     for skill in ("claim-task", "auto-build"):
         text = flat(text_of(SKILLS / skill / "SKILL.md"))
         assert "Pass `timeout: 600000` to each Bash tool call (10 min). A command the tool kills" in text, skill
-        assert "`KILLED: <command> — <cause>`, and change no code for it." in text, skill
+        assert ("`KILLED: <command> — <cause>`, write the same in the envelope's `UNMEASURED:` line, "
+                "and change no code for it.") in text, skill
         # The orchestrator relays the line, or the report shows an unmeasured run as executed.
-        assert "any `TIMEOUT:` or `KILLED:` line" in text and "that verification run measured nothing." in text, skill
+        assert "measured nothing. With no value and no quoted line," in text and "`UNMEASURED: not reported`" in text, skill
     assert "Treat any other non-zero exit like an implementation finding — fix the cause," in flat(text_of(SKILLS / "claim-task" / "SKILL.md"))
     # /auto-build treats a non-zero exit as a finding to fix; a kill must be carved out of that.
     build = flat(text_of(SKILLS / "auto-build" / "SKILL.md"))
     assert ("A command the tool kills answered nothing and is not a finding: report it in your final "
-            "message as `TIMEOUT: <command>`, or `KILLED: <command> — <cause>`, and change no code "
-            "for it. Treat any other non-zero exit like an implementation finding:") in build
+            "message as `TIMEOUT: <command>`, or `KILLED: <command> — <cause>`, write the same in "
+            "the envelope's `UNMEASURED:` line, and change no code for it. Treat any other non-zero exit like an implementation finding:") in build
 
 
 def test_a_kill_at_step_3_is_recorded_and_the_close_continues():

@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" 3c-signals fd970c5ad700145a "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" 3c-signals f95c018ece7371a1 "<skill directory>"
 ```
 
 It prints `LOADED: 3c-signals`. **Exit 2**: stop and show its stderr.
@@ -10,10 +10,29 @@ Each block's `READ:` line names what its text was read from. **A task body is re
 
 **2. For each signal, call `AskUserQuestion`.** Present the section text verbatim with its `SOURCE:`, `READ:` and any `NOT MERGING:`, `BRANCH:` or `ALREADY MERGED:` line, and each `EXECUTOR RESULT:` line with its section verbatim. Four options (single-select):
 
-- **"I'll drive the smoke"** — agent attempts to run the procedure using available MCP tools (chrome-devtools-mcp, playwright, project-specific CLI tooling). The agent reads the section's step list, drives it, and reports the outcome.
+- **"I'll drive the smoke"** — agent attempts to run the procedure using available MCP tools (chrome-devtools-mcp, playwright, project-specific CLI tooling). The agent reads the section's step list, drives it, and reports the outcome. Offer it only where *Where a drive runs* below names a place, and for a branch's workspace say in this option's description that the branch is not merged and the drive runs there.
 - **"Already ran it manually — proceed"** — human confirms they ran the smoke; record as confirmed. Keep this label exactly. When the signal has at least one `EXECUTOR RESULT:` line, every one reads `PASS`, and the quoted record names the steps this signal's procedure asks for, its description says the human ran the smoke or accepts the executor's PASS quoted above; either is recorded as confirmed. Otherwise keep the plain description.
 - **"Unrunnable as specified"** — the procedure cannot be completed as written, so no re-run can help: an input the job cannot reach, or a step the environment rejects. Record the reason. Step 3 files the blocking defect.
 - **"Skip with waiver"** — record as waived, with the source label, for Step 8's report.
+
+**Where a drive runs.** The main checkout holds only merged code, so read the signal's lines, first match wins:
+
+- An `ALREADY MERGED:` line, or a `NOT MERGING:` line that says the branch `is already in HEAD`: the main checkout.
+- A `BRANCH:` line: that branch's workspace.
+- Any other `NOT MERGING:` line, or, with no `BRANCH:` line, a `READ: workspace of` line or a `KEY:` line whose doc is outside the main checkout: nowhere. Do not offer the drive.
+- None of these lines: the main checkout.
+
+**When the person picks the drive, check that place first,** from the main checkout's top level. For `ALREADY MERGED: PR #`, the main checkout may not hold that merge yet: `git fetch origin "refs/heads/<default branch>"` must succeed, and then `git rev-list --count HEAD..FETCH_HEAD` must print `0`. For a branch's workspace, find it:
+
+```bash
+python3 sysop/scripts/workspace_locate.py "<branch>"
+```
+
+The directory is everything between `workspace=` and ` shape=`. A `shape=worktree` one is on the branch. Any other can be a clone that is back on `<default branch>` or behind: there, the line `git ls-remote "<directory>" HEAD` ends in a bare `HEAD` must carry the commit `git rev-parse "refs/heads/<branch>"` prints here.
+
+**When a check fails or cannot run, there is no directory, or the procedure needs what that place lacks or a tool that cannot reach it, do not start the drive:** say why, and ask the signal again without this option.
+
+Drive a branch's procedure in its workspace, never in the main checkout, where it would run `<default branch>`'s code and could change the only copy of ignored data. The workspace holds none of the main checkout's ignored files (data, `.env`), and a tool limited to the project directory may not reach it. A drive there commits nothing, and you copy nothing in. When it ends, passed or not, delete the files it created and undo the tracked edits it made, and nothing else: Step 3b skips a branch whose workspace gained a commit, an edit or an untracked file.
 
 Ask signals one at a time; track per-signal decisions in a structured tally (source → decision, and the reason for an unrunnable one). **Record each "Already ran it manually" or "Unrunnable as specified" answer to a signal with a `KEY:` line at once**, with step 4's recorder, before the next signal and before any halt below. Under `--dry-run`, offer only the other three options, record nothing and file nothing, and report the signals and each answer; a halt below ends the dry run at Step 8's report.
 
