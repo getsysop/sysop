@@ -263,6 +263,64 @@ fence inside a list item is indented that far, and there it is a fence. The writ
 a heading after `strip()`, so with that rule the heading a list item quotes inside its fence would
 be stripped as the body's own section, taking the quoted text with it.
 
+## Step 7e item 3a — the work is committed before the checks, and marked
+
+**The checks that list changed files read commits.** Item 4's `git diff --name-only <default>...HEAD`
+and a project's `### Ratchet` list show nothing until the work is committed, and an empty list passes.
+Item 7 used to make the only commit, after both, so on a first run they passed over nothing. Reading the
+working tree in item 4 alone would have fixed Sysop's own list and left every project's.
+
+**The commit is marked because an uncommitted tree was the first thing that stopped the close.**
+`/review-close` Step 1a skips a dirty worktree; the same work in one commit is clean and gets reviewed. For a
+claimed task the close still stops later: Step 3b refuses a locked branch that no pending doc names, and
+says to run `/document-work`, which would then have written the doc over unchecked work. A review
+batch is not refused there and would have merged. `Checks-Pending:` keeps the first skip for both, and
+`/document-work` stops on it before it edits or commits. The mark is not the `Doc-Work:` trailer's
+absence: a branch finished by hand has no trailer and is reviewed.
+
+**The branch's last commit is read, merges aside.** A commit made on top is a later decision about the
+branch, by a person or a resumed run, and taking a line off a commit further down would need a rebase.
+Bringing the default branch in decides nothing, so a merge does not clear the mark. A resumed run
+commits on top even when an earlier run left nothing to commit, because item 7 may amend only its own.
+
+**`claim_task.sh --release --delete-branch` no longer meets a dirty worktree here.** It refused one
+without `--force`; it deletes a marked branch as it deletes any committed one, and git prints the
+commit it removed.
+
+## Step 7e items 5 and 5a — a check that was killed, and a failure that was already there
+
+**`UNMEASURED:` is a field because a missing line read as clean.** A killed check used to be reported
+only in the executor's prose, so an executor that forgot the line and one with nothing to report looked
+the same. The field makes it answer. The parser keeps `none` as text and stores null only when the line
+is not there, so Step 8 can tell the two apart. An unstated value is reported and is not a malformed
+envelope: an install whose hook script is older than its skill writes no such key, and a missing answer
+must not cost more than a reported kill, which stops nothing.
+
+**The chain goes on past a killed check.** `/document-work` writes the branch's record and merges
+nothing, and `/review-close` runs the declared list again on the merged tree and stops on a kill it
+cannot settle by a re-run or a split. An
+unattended claim that stopped here would leave a finished branch with no pending doc. `/auto-build`
+has no stop at this point either: its executor runs `/document-work` itself.
+
+**An old failure needs proof because the cheap test is wrong in the bad direction.** "I did not touch
+that file" files a regression as old. The proof adapts the one `/review-close`'s pre-existing-failure
+ask uses (`steps/4a-post-failure.md`): the same named failures, with the same error, on code the probe
+loaded from its own tree. It differs in two ways: it reads the fork point, not the default branch's tip,
+and it takes a lint finding with a file and rule as well as a test ID. The probe borrows the branch's
+installed dependencies and local services, so one this branch changed breaks the fork point too and
+proves nothing. Anything unproven stays this branch's. A finding from a changed-files check is never
+old, because `/review-close` holds that touching a file means cleaning it. The filed task's body
+carries the evidence, since a final message is not kept. The failure is still red at the close, which
+can ask about it only when that step's five conditions hold: among them a `pr` merge policy, a command
+that names its failing tests and ran them all, and someone to answer. Otherwise it stops, so a filed
+lint finding holds the close until it is fixed. Under `dontAsk` the proof cannot run at all, because a
+command inside the probe needs a `cd`, which binds no rule; the failure then stays this branch's.
+
+**A review batch records in its commit message.** Its tasks live in the shared `review_tasks.md`, so
+there is no body to hold a test decision, and Step 8's read-back had no path to read. The record is for
+a person reading the branch: `/review-close` Step 2d never enters a batch branch, so nothing there
+reads it.
+
 ## Step 7e item 5b — the ignored-file check reports and files nothing
 
 A gate that reads the working tree passes on an ignored file the commit will not carry. The
@@ -287,6 +345,26 @@ directory into a tracked file and a PR. It is indented four spaces because the g
 pattern reads raw lines, fenced or not, and a pasted `# … smoke test` line would raise a new
 signal. Why `/review-close` shows the record and never counts it is in `review-close/REFERENCE.md`
 § *Step 3c — provenance*.
+
+## Step 7e item 6c — what a person still owes goes under a heading
+
+An executor did not run a manual check its task required, and wrote "Manual check for
+`/review-close`" as bold text inside the body's `## Resolution`. Step 3c finds a procedure by its
+heading, so the close asked nothing and archived the task. The detector stays on headings on
+purpose: over 1,472 task bodies in two projects, a prose pattern for unrun checks matched 40 bodies
+with no procedure heading. At least six of them held something due before the merge: that check, a
+test plan's smoke, and four sets of operator steps, two of them recorded as done. That is why the
+item says "a check or a step". A check that ran and failed is owed too: `## Smoke result` raises no signal alone.
+
+The exclusions keep the ask rare. Each new heading is a question at the close and parks an
+unattended one. A UI-verify note is left out because one comes back for any frontend diff where the browser
+walk could not run, but it covers only itself: a browser check the task requires is still owed. The heading is a section of
+its own because a section runs to the next heading of its level: nested in `## Resolution`, it would
+carry that section's prose into the question. `manual_smoke:` stays unset because the unattended
+close gate reads it as a gating field, and the heading asks without it. The item writes the copy of
+the body item 3 wrote, because a body that is untracked in the main checkout stops the merge when
+the branch adds its own. A review batch has no body, so its check goes through the final message to
+the pending doc, whose headings Step 3c reads too.
 
 ## Step 8 — the auto-mode chain names UI-verify catalogue rows, not a summary of them
 

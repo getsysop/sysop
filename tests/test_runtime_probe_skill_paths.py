@@ -78,7 +78,9 @@ NAMED_WRITERS = {"auto-build", "auto-fix", "auto-judge", "document-work"}
 # of the grammar's reach (`os.path.join(".pending-docs", …)`, `$WT/.auto-build/…`)
 # drop out of the derivation silently while its sibling kept the floor met. A skill
 # that genuinely adds or removes a write updates this, with the reason.
-EXPECTED_SITES = {"auto-build": 4, "auto-fix": 2, "auto-judge": 2, "document-work": 2}
+# (`document-work` was 2 until Phase 567: the second was a path inside Step 3b's heredoc, which only
+# read the pending doc, and is `follow_up_check.py` now.)
+EXPECTED_SITES = {"auto-build": 4, "auto-fix": 2, "auto-judge": 2, "document-work": 1}
 # Skills whose runner executes with the worktree as its working directory, so a
 # bare relative path is an in-worktree write.
 CWD_IS_WORKTREE = {"document-work"}

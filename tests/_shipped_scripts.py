@@ -114,6 +114,9 @@ FORMER_HEREDOCS = (
     ("smoke_record.py", None),
     ("pr_head_check.py", None),
     ("close_check.py", None),
+    # Phase 567 (`Q-828`): `/document-work`'s Step 2 probe and Step 3b check.
+    ("trailer_probe.py", None),
+    ("follow_up_check.py", None),
 )
 
 

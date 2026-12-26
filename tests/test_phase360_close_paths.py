@@ -379,7 +379,7 @@ JQ = shutil.which("jq")
 def _jq_filters() -> tuple[str, str]:
     import re
     text = _close()
-    checks = re.search(r"gh pr checks \"<PR>\" --json name,bucket,link --jq '([^']*)'", text)
+    checks = re.search(r"gh pr checks \"<PR>\" --json name,bucket,link --jq '(\.\[\] [^']*)'", text)
     jobs = re.search(r'gh api "repos/\{owner\}/\{repo\}/actions/jobs/<job id>" --jq \'([^\']*)\'',
                      text)
     assert checks and jobs, "Step 4d-1's two filters moved"
@@ -469,10 +469,10 @@ SPANS: dict[str, tuple[Path, str, str, bool]] = {
     "step 8 branches": (CLOSE_MD, "Branches:      <merged list", "\nBatches:", True),
     "2a direct arm prose": (CLOSE_MD, "**`LANDED: in <ref>`** means no recorded head", " **`NOT LANDED", False),
     # Round 1, lens A: two Phase 360 edits deletable with every test green.
-    "4d command 5 comment": (CLOSE_MD, "# 5. confirm mergeability, then squash-merge", "\ngh pr view", True),
+    "4d command 5 comment": (CLOSE_MD, "# 5. squash-merge (blocks until landed", "\ngh pr merge", True),
     "4d denied escape": (CLOSE_MD, "**If a `gh pr` command is silently denied**", "\n", False),
     # The author battery's one survivor after round 1 (P10).
-    "4d-1 report carries after merge": (CLOSE_MD, "- **Report** the PR URL and the failing check name(s)", "\n", False),
+    "4d-1 report carries after merge": (CLOSE_MD, "- **Report** the PR URL and the name of each check that failed, was cancelled or is still running", "\n", False),
     # Round 2, lens E: deletable with every test green.
     "WORKFLOW step 8 delete-branch": (WORKFLOW_MD, "squash-merge its PR with a normal authenticated `gh pr merge --squash` (with",
                                       "**not** `--auto`", False),
@@ -486,9 +486,9 @@ PINS = {
     "step 6 direct landed included": "d5b064330debb2a0",
     "step 8 branches": "e035237e081dc163",
     "2a direct arm prose": "2ac2c67c4d179c3e",  # Phase 541 rounds (Q-727): the UNRECORDED SQUASH: arm, rewritten; on a changed-since line it runs feature_branch.py since first
-    "4d command 5 comment": "b515e737d1704198",
+    "4d command 5 comment": "2dabf37facbf9859",  # Phase 563 (`Q-826`): the merge has a block of its own; the mergeability read moved to command 4b
     "4d denied escape": "c242ff64b3d4e9a3",  # Phase 393's round: "the `direct`-policy push above" names its step file, `steps/4d-direct.md`
-    "4d-1 report carries after merge": "dd52d0e94d672b7b",  # Phase 523 (`Q-703`): its default-branch operands read `refs/heads/<default branch>`; nothing else moved. Phase 416's round (lens A): the report carries the close id, and Step 8's `check` waits for the recovery
+    "4d-1 report carries after merge": "3401fd2817a927c9",  # Phase 563 (`Q-826`): names a check still running too. Phase 523 (`Q-703`): its default-branch operands read `refs/heads/<default branch>`; nothing else moved. Phase 416's round (lens A): the report carries the close id, and Step 8's `check` waits for the recovery
     "WORKFLOW step 8 delete-branch": "75431f128e51c545",
 }
 

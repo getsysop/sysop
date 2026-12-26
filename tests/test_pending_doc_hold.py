@@ -750,9 +750,10 @@ def test_document_work_runs_the_guard_as_written(tmp_path):
 def test_document_work_step_3b_reads_the_doc_guard_chose(tmp_path):
     """Step 3b's follow-up check must read the file step 2b wrote, not the base name."""
     text = DOCWORK.read_text(encoding="utf-8")
-    m = re.search(r"python3 - <<'PY'\n(.*?)\nPY\n", text[text.index("## Step 3b:"):], re.DOTALL)
-    body = m.group(1)
+    (cmd,) = re.findall(r"^python3 sysop/scripts/follow_up_check\.py.*$",
+                        text[text.index("## Step 3b:"):], re.M)
     main = _installed(tmp_path)
+    shutil.copy(SCRIPT.with_name("follow_up_check.py"), main / "sysop/scripts/")
     pd = main / "sysop/runtime/pending-docs"
     # `T-99` uses the index's own prefix (`T-1`), so Step 3b flags it as an unfiled task in
     # whichever doc it reads: a token with a prefix the index lacks is never scanned for, and
@@ -760,12 +761,12 @@ def test_document_work_step_3b_reads_the_doc_guard_chose(tmp_path):
     (pd / "main.md").write_text(_doc("main", "[T-1]", "held_since: '2026-10-01'\n")
                                 + "Filed as T-99.\n")
     (pd / "main--2.md").write_text(_doc("main", "[T-1]"))
-    r = subprocess.run([sys.executable, "-"], input=body, cwd=main, capture_output=True,
+    r = subprocess.run(["bash", "-c", cmd], cwd=main, capture_output=True,
                        text=True, env=_env_with_python3(tmp_path))
     assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
     assert "T-99" not in r.stdout + r.stderr, (r.stdout, r.stderr)
     (pd / "main--2.md").write_text(_doc("main", "[T-1]") + "Filed as T-99.\n")
-    r = subprocess.run([sys.executable, "-"], input=body, cwd=main, capture_output=True,
+    r = subprocess.run(["bash", "-c", cmd], cwd=main, capture_output=True,
                        text=True, env=_env_with_python3(tmp_path))
     assert r.returncode != 0 and "T-99" in r.stdout + r.stderr, (  # the control: it does scan
         r.returncode, r.stdout, r.stderr)
@@ -1305,6 +1306,9 @@ def test_document_work_declares_the_rule_its_step_2b_needs():
     text = DOCWORK.read_text(encoding="utf-8")
     guard = text[text.index("## Pre-flight: Permission Guard"):text.index("## Step 0")]
     assert "`Bash(python3 sysop/scripts/pending_doc_hold.py:*)`" in guard
+    # Phase 567 (`Q-828`): Steps 2 and 3b run shipped scripts, each under its own rule.
+    assert "`Bash(python3 sysop/scripts/trailer_probe.py:*)`" in guard
+    assert "`Bash(python3 sysop/scripts/follow_up_check.py)`" in guard
 
 
 def test_guard_does_not_carry_a_same_branch_siblings_hold(tmp_path, capsys):

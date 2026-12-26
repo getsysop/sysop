@@ -304,6 +304,7 @@ def seal_dispatch_envelope(
         "error": envelope.get("error"),
         "blocker_question": envelope.get("blocker_question"),
         "parked_reason": envelope.get("parked_reason"),
+        "unmeasured": envelope.get("unmeasured"),
         "review_report_raw": review_report_block,
         "session_id": session_id,
         "agent_id": agent_id,

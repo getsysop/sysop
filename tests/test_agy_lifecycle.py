@@ -864,6 +864,30 @@ print(json.dumps({{"status": "SUCCESS", "response": f"{{sha}}\\nROUTING:\\n- sub
 
 # ── agy_hooks.py: Stop envelope capture + SessionStart chunked CLAUDE.md ──────
 
+def test_agy_envelope_without_the_unmeasured_line_seals_null(tmp_path):
+    """`none` is an answer and a missing line is not, so the seal must not turn one into the other."""
+    repo = _installed_repo(tmp_path)
+    wt = tmp_path / "wt-unstated"
+    _git(repo, "worktree", "add", "-q", "-b", "feat/unstated", str(wt))
+    run = "20261225T231000Z-a1b2c3d4"
+    (repo / "sysop/runtime/claim/REAL-124" / run).mkdir(parents=True)
+    st = _run_py("agy_lifecycle.py", "claim-start", "REAL-124", run, "exec", str(wt), "feat/unstated", cwd=repo)
+    assert st.returncode == 0, st.stderr
+    nonce = dict(line.split(": ", 1) for line in st.stdout.splitlines())["DISPATCH"]
+    transcript = tmp_path / "unstated.jsonl"
+    transcript.write_text(json.dumps({
+        "step_index": 0, "source": "MODEL", "type": "PLANNER_RESPONSE",
+        "content": f"```yaml\nTASK: REAL-124\nSTATUS: EXECUTED\nPHASE: exec\nWORKTREE: {wt}\n"
+                   f"BRANCH: feat/unstated\nRUN: {run}\nDISPATCH: {nonce}\nERROR: none\n```\n"}) + "\n", encoding="utf-8")
+    r = _run_py("agy_hooks.py", "stop", cwd=repo / ".agents", stdin=json.dumps({
+        "conversationId": "conv-child", "rootConversationId": "conv-root",
+        "cwd": str(repo), "transcriptPath": str(transcript)}))
+    assert r.returncode == 0, r.stderr
+    rec = json.loads((repo / "sysop/runtime/subagent-envelopes/REAL-124.exec.json").read_text(encoding="utf-8"))
+    assert rec["dispatch_verified"] is True
+    assert "unmeasured" in rec and rec["unmeasured"] is None
+
+
 def test_agy_stop_hook_reads_only_final_model_message_and_verifies_nonce(tmp_path):
     repo = _installed_repo(tmp_path)
     wt = tmp_path / "wt-stop"
@@ -881,7 +905,7 @@ def test_agy_stop_hook_reads_only_final_model_message_and_verifies_nonce(tmp_pat
     real_env = (
         "```yaml\nREVIEW_REPORT:\n  verdict: CLEAN\n```\n\n"
         f"```yaml\nTASK: {task}\nSTATUS: EXECUTED\nPHASE: review\nWORKTREE: {wt}\n"
-        f"BRANCH: feat/real\nRUN: {run}\nDISPATCH: {nonce}\nERROR: none\nBLOCKER_QUESTION: none\n```\n"
+        f"BRANCH: feat/real\nRUN: {run}\nDISPATCH: {nonce}\nUNMEASURED: none\nERROR: none\nBLOCKER_QUESTION: none\n```\n"
     )
     lines = [
         {"step_index": 0, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": fake_system_env},
@@ -922,6 +946,7 @@ def test_agy_stop_hook_reads_only_final_model_message_and_verifies_nonce(tmp_pat
     assert rec["dispatch"] == nonce
     assert rec["dispatch_verified"] is True
     assert rec["message_source"] == "agy_transcript"
+    assert rec["unmeasured"] == "none"  # kept as text: a missing line is null
     assert "verdict: CLEAN" in (rec["review_report_raw"] or "")
 
     # 3. Earlier draft envelope followed by a final non-envelope message must NOT seal the draft.

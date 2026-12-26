@@ -629,6 +629,10 @@ CONDITIONAL_ALLOWLIST = (
     "This write is skipped more often than any other step in this sequence",  # 7e read-back rationale
     "the failure this closes is an executor skipping a sequence item",  # Step 8 arm's rationale
     "do not run /document-work",                                     # Step 8 arm's halt instruction
+    # Phase 568 (`Q-827`): a review batch has no body file, so there is nothing for either
+    # read-back to read. Both narrow a roadmap-only check; neither makes it optional.
+    "Skip item 3's read-back, and do not edit review_tasks.md",      # 7e, the batch paragraph
+    "Review batches skip this read-back",                           # Step 8's read-back
     # (Phase 476's round moved the `-A1` provenance clause that sat here into
     # `claim-task/REFERENCE.md` § *Step 7e item 3*, so it is no longer in the runner.)
     # WORKFLOW.md § 2.2

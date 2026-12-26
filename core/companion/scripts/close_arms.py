@@ -199,7 +199,7 @@ ARMS = frozenset({"1b-dirty-primary", "2a-ignored-refs", "2b-fix", "2b-leak", "2
 # same value as `scripts=<digest>`, so a skill and scripts from different Sysop commits meet
 # here and stop, instead of a later step passing an old script text it does not read.
 # `python3 tests/_scripts_stamp.py --write` refreshes both.
-SCRIPTS_DIGEST = "d7cd7d3135e55961"
+SCRIPTS_DIGEST = "285b1fd684ba529a"
 # Step 4-pre's two `pr` shapes: `policy` records it due when it reads `pr`.
 POLICY_ARM = "4-pre-pr"
 # (step, recorded policy) -> the arms that step runs, in the order `arm` prints them.

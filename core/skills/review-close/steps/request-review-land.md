@@ -1,7 +1,7 @@
 **First, record that this arm loaded**, from the main checkout's top level, with the close id `begin` printed and the skill directory the stub named written out:
 
 ```bash
-python3 sysop/scripts/close_arms.py loaded "<close-id>" request-review-land eb84e22f5b45b4b6 "<skill directory>"
+python3 sysop/scripts/close_arms.py loaded "<close-id>" request-review-land 2590f8a9a0554b48 "<skill directory>"
 ```
 
 It prints `LOADED: request-review-land`. **Exit 2**: stop and show its stderr.
@@ -64,9 +64,9 @@ No human is present. Never use `AskUserQuestion` and never relay a `!` command: 
 
    A Step 3c question with no `BRANCH:` line parks the close early (item 4).
 
-2. **Resume item 6.** A question a re-run raises that `answers.md` does not answer takes the park the prepare gives its step (*Under `--prepare`* item 2), with a hold as in item 1. A re-run Step 2b's `VERDICT: BLOCKED` on a branch holds the branch with *Under `--prepare`* item 3's command and leaves it out of the rest of the close; on the unpushed-main group it parks the close early. Step 3, when the prepare left it not run, parks the close early.
+2. **Resume item 6.** A question a re-run raises that `answers.md` does not answer takes the park the prepare gives its step (*Under `--prepare`* item 2), with a hold as in item 1. A re-run Step 2b's `VERDICT: BLOCKED` or void verdict on a branch holds the branch with *Under `--prepare`* item 3's command and leaves it out of the rest of the close; on the unpushed-main group it parks the close early. Step 3, when the prepare left it not run, parks the close early.
 
-3. **Step 2b.** A reviewer that returns no `VERDICT:` line parks the close early, with its last output as the reason.
+3. **Step 2b.** A reviewer whose re-run is no verdict (step 4), and is not void, parks the close early, with its last output as the reason.
 
 4. **Every other stop parks the close.** Wherever Steps 1 to 4d's Step 1, the items above, or Steps 7 and 8 say to stop, halt, ask or relay, and the step gives no outcome that needs no human:
    - **Before Step 4-pre, an early park.** Write the step and the reason to `<DIR>/halted.md`, report them on Step 8, and end the run. Leave locks, worktrees and branches as they are. Before `load` has printed `DIR:`, only report and end.
@@ -107,7 +107,7 @@ Run the default-branch resolve and the permission guard above first. Do not run 
    - **Exit 0, `VERDICT: ALREADY MERGED`** — skip to Step 4d's command 6.
    - **Exit 0, `VERDICT: MERGE`** — go on.
 
-2. **Merge, with Step 4d's Step 2 commands**, substituting `PR:`'s number for `"<PR>"` and never re-deriving it from HEAD: command 4, command 4b (and its note on a `0`), then command 5: its `gh pr view` line as written, and its merge as `gh pr merge "<PR>" --squash --delete-branch --match-head-commit "<HEAD>"`, with `HEAD:`'s SHA and without `--delete-branch` when `KEEP BRANCH: yes`. Then command 6. A state other than `MERGED` is Step 4d-1's stuck PR; recover on `BRANCH:` as item 1's park says, not by re-running `/review-close`.
+2. **Merge, with Step 4d's Step 2 commands**, substituting `PR:`'s number for `"<PR>"` and never re-deriving it from HEAD: command 4, then command 4b, routed as its note says, then command 5 as `gh pr merge "<PR>" --squash --delete-branch --match-head-commit "<HEAD>"`, with `HEAD:`'s SHA and without `--delete-branch` when `KEEP BRANCH: yes`. Then command 6. A failed or cancelled check that stopped at command 4b, a `CLOSED` PR, a `DIRTY` one, or a state other than `MERGED` after command 5, is Step 4d-1's stuck PR; recover on `BRANCH:` as item 1's park says, not by re-running `/review-close`. Any other stop at command 4b leaves nothing to fix and no review to ask for: report it, and run `--land` again later.
 
 3. **On `MERGED`**, record the head with Step 4d's record command, then:
 

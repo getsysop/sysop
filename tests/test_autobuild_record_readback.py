@@ -549,7 +549,7 @@ def _section(title: str) -> str:
 #: The recovered arm's whole text, hash-pinned: its condition, its substitution and its routing
 #: each changed alone, and a needle test passed on a negated or inverted sentence (Phase 474's
 #: round, lens 2). Re-pin only for an intended change, and say so in the commit.
-READ_BACK_SHA16 = "4470e66bdbfbc667"
+READ_BACK_SHA16 = "81945aa998229bf8"  # Phase 568: the follow-on lines carry the UI note, `PRE-EXISTING:` and what no check measured
 
 
 def test_the_recovered_arm_text_is_pinned():
@@ -561,7 +561,9 @@ def test_the_recovered_arm_text_is_pinned():
 def test_item_1_runs_phase_7_now_and_reporting_fails_a_failed_read_back():
     whole = " ".join(BUILD.read_text(encoding="utf-8").split())
     assert ("If neither yields an envelope that parses, run `## Phase 7: Envelope Recovery` for this "
-            "task now. After consuming the JSON file,") in whole
+            "task now. Hold the file's `unmeasured` value for the `Notes` step below. "
+            "**When the status is `FAILED` too**, recovered or not, copy what no check measured and any "
+            "`PRE-EXISTING:` line into that task's `Notes`, as item 1‑record says. After consuming the JSON file,") in whole
     rep = " ".join(_section("Reporting in Step 8").split())
     assert ("A recovered task the read-back failed appears as `FAILED`, its `Notes` naming the "
             "recovery and then the read-back's printed lines.") in rep

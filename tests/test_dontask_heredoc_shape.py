@@ -113,6 +113,5 @@ def test_no_skill_heredoc_gains_a_shape_dontask_denies() -> None:
 def test_the_scan_reads_the_skill_heredocs() -> None:
     """With no ceiling left, an empty count is also what a scan that read nothing reports."""
     seen = {path.relative_to(REPO_ROOT).as_posix() for path, _, _, _ in shipped_heredocs()}
-    for rel in ("core/skills/claim-task/SKILL.md", "core/skills/auto-build/SKILL.md",
-                "core/skills/document-work/SKILL.md"):
+    for rel in ("core/skills/claim-task/SKILL.md", "core/skills/auto-build/SKILL.md"):
         assert rel in seen, f"the heredoc scan no longer reads {rel}"

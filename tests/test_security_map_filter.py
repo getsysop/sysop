@@ -18,6 +18,7 @@ This module pins, by running the script in scratch repositories:
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -707,9 +708,14 @@ def test_the_security_verdict_key_moves_with_the_filter(repo, tmp_path):
     assert first.returncode == 3, first.stderr
     key = re.search(r"^KEY: (\w{64})$", first.stdout, re.M).group(1)
     sha = git(repo, "rev-parse", "feat")
+    # The record reads the agent's transcript (Phase 562).
+    sub = repo.parent / "claude-config" / "projects" / "p" / "s" / "subagents"
+    sub.mkdir(parents=True)
+    (sub / "agent-a1.jsonl").write_text(json.dumps(
+        {"type": "assistant", "message": {"model": "claude-opus-5-6", "content": sha}}) + "\n", encoding="utf-8")
     rec = subprocess.run([sys.executable, str(scripts / "gate_verdict.py"), "record", "security",
-                          "feat", "main", str(skill), sha, key], cwd=repo, capture_output=True,
-                         text=True, env=GIT_ENV)
+                          "feat", "main", str(skill), sha, key, "a1"], cwd=repo, capture_output=True,
+                         text=True, env={**GIT_ENV, "CLAUDE_CONFIG_DIR": str(repo.parent / "claude-config")})
     assert rec.returncode == 0, rec.stderr
     assert lookup().returncode == 0
     for name in ("security_map_filter.py", "security_partition.py"):

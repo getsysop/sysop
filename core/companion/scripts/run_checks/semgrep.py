@@ -82,6 +82,24 @@ _OPERAND_BUDGET = 256 * 1024
 # measurement and the exec.
 _ARGV_SLACK = 64 * 1024
 
+# Threads per scan. semgrep's default is about 85% of the machine's cores, which
+# is right for one scan and wrong here: gates run side by side (a batch of
+# executors, several sessions). Ten scans of 12 threads each on 14 cores held one
+# another up until rules ran past semgrep's own 5 s limit, and their findings
+# were lost. At 2 threads each the same ten finished in 5 s, not 27 to 35 s, and
+# lost nothing. A lone scan pays for it only on a large tree: 34 s, not 25 s, over
+# 4,500 files.
+_JOBS = 2
+
+# Seconds semgrep may spend on one rule in one file; its default is 5. This is the
+# backstop for a slower or busier machine, not the fix: `_JOBS` is. The longest
+# any rule needed in the ten-scan pile-up above was 27 s. After three rules time
+# out on a file semgrep skips the rest for it, so one hopeless file costs about
+# 90 s of the 300 s the whole scan may take. The price: about seven hopeless files
+# at once use all of it, and the stage then reads `failed` with no findings, not
+# `degraded` with some. Lower this before raising that.
+_RULE_TIMEOUT_S = 30
+
 
 def _operand_budget():
     """Bytes available for recovered operands on this platform.
@@ -481,6 +499,7 @@ def _run_semgrep(repo_root, included_ids, report=None):
         r = subprocess.run(
             ["semgrep", "scan", "--config", semgrep_dir,
              "--exclude", fixtures_exclude,
+             "--jobs", str(_JOBS), "--timeout", str(_RULE_TIMEOUT_S),
              "--json", "--metrics=off", "--quiet", repo_root]
             + ignored_targets,
             capture_output=True, text=True, cwd=repo_root, timeout=300, env=env,

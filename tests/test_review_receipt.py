@@ -249,8 +249,8 @@ def test_step_4_checks_each_receipt_before_it_records_a_verdict() -> None:
     assert "the verdict is void" in rule and "record nothing for it" in rule
     assert "`VOID: <target> — <the printed line>`" in rule
     assert "handle it as a `VERDICT: BLOCKED` is" in rule  # Phase 534: a blocked target goes to `2b-fix`
-    assert "unless it was reused or void" in rule
-    assert "first check receipts and record the approvals as the two paragraphs below say" in flat, (
+    assert "unless it was reused, void, no verdict or named no commit" in rule
+    assert "first check the answering models and receipts and record the approvals as the four paragraphs below say" in flat, (
         "the BLOCKED path must route through the receipt check too (lens A, F9)")
     assert "that returned a `VERDICT:` line and was handed a copy by path" in rule
     assert "(step 1's conventions file, or the twin's `ARM: file` `COPY:`)" in rule
@@ -268,7 +268,7 @@ def test_the_twin_fix_recheck_and_prepare_carry_the_receipt() -> None:
     assert "whose `READ:` line you check with `review_pins.py receipt`" in fix
     assert "a void or unchecked receipt (its exit 1 or 2), or no verdict at all drops the whole commit" in fix
     prep = _flat(_step("prepare-resume"))
-    assert "A void verdict (Step 2b step 4's receipt) is handled as a `VERDICT: BLOCKED` is" in prep
+    assert "A void verdict (Step 2b step 4's receipt, or its second `FALLBACK:`) is handled as a `VERDICT: BLOCKED` is" in prep
     assert "its `VOID:` line written before any violations it listed" in prep
     assert "BLOCKED, void, SKIP and gone branches" in prep
 
@@ -279,5 +279,5 @@ def test_the_spliced_runner_text_reaches_every_receipt_site() -> None:
     flat = _flat(text_of(SKILL_DIR / "SKILL.md"))
     for needle in ("review_pins.py receipt", "READ: <N> lines, last:", "same paging rule and `READ:` line",
                    "whose `READ:` line you check with `review_pins.py receipt`",
-                   "A void verdict (Step 2b step 4's receipt)"):
+                   "A void verdict (Step 2b step 4's receipt, or its second `FALLBACK:`)"):
         assert needle in flat, needle

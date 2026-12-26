@@ -12,6 +12,8 @@ This module pins, by running the script in scratch repositories:
 * a recorded verdict is reused, and each input of the key, moved alone, stops the reuse;
 * text outside Step 2b, the one input not in the key, does not;
 * `record` refuses an echo that is not the target's commit, so a misplaced lens records nothing;
+* a verdict another model took over partway is void and never recorded, one whose transcript
+  cannot be read is never recorded, and an advisor is named in the record (Phase 562, `Q-825`);
 * a damaged or non-`APPROVED` record is a miss, never a reuse;
 * the shipped `SKILL.md` gives both roles one spawn line the script can read, and its commands
   name the script's gates and argument order.
@@ -128,13 +130,58 @@ def key_now(r, skill, gate="convention", target="feat", sections=SECTIONS) -> st
     return keys[0] if keys else ""
 
 
-def record(r, skill, echo=None, gate="convention", target="feat", sections=SECTIONS, key=None, env=GIT_ENV):
+AGENT = "a0123456789abcdef"
+SONNET, OPUS, OLDER, ADVISOR = "claude-sonnet-5-6", "claude-opus-5-6", "claude-sonnet-5", "claude-fable-5-2"
+
+
+def told(model) -> dict:
+    """The row Claude Code writes when it tells an agent which model it is."""
+    return {"type": "attachment", "isSidechain": True,
+            "attachment": {"type": "model", "identity": {"modelId": model, "marketingName": "M"}}}
+
+
+def wrote(model, text="ok", stop="end_turn", iterations=None) -> dict:
+    """A message row. `iterations` are the usage entries; an advisor's answer is one of them."""
+    return {"type": "assistant", "isSidechain": True, "agentId": AGENT,
+            "message": {"role": "assistant", "model": model, "stop_reason": stop,
+                        "content": [{"type": "text", "text": text}],
+                        "usage": {"output_tokens": 9, "iterations": iterations}}}
+
+
+def advice(model=ADVISOR) -> list:
+    return [{"type": "message", "model": SONNET}, {"type": "advisor_message", "model": model}]
+
+
+def config_dir(r) -> Path:
+    return r.parent / "claude-config"
+
+
+def transcript(r, rows, agent=AGENT, session="s1") -> Path:
+    """Write an agent's transcript where Claude Code does. `rows` are dicts, or raw bytes."""
+    d = config_dir(r) / "projects" / "-some-project" / session / "subagents"
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"agent-{agent}.jsonl"
+    f.write_bytes(rows if isinstance(rows, bytes) else b"".join(json.dumps(x).encode() + b"\n" for x in rows))
+    return f
+
+
+def answered(r, *agents, env=GIT_ENV):
+    return run(r, "answered", *agents, env={**env, "CLAUDE_CONFIG_DIR": str(config_dir(r))})
+
+
+def record(r, skill, echo=None, gate="convention", target="feat", sections=SECTIONS, key=None, env=GIT_ENV,
+           rows=None, agent=AGENT):
+    """`rows` is the agent's transcript; by default one model echoed the commit and finished."""
     if echo is None:
         echo = git(r, "rev-parse", target if target != "unpushed-main" else "HEAD")
     if key is None:
         key = key_now(r, skill, gate=gate, target=target, sections=sections)
-    return run(r, "record", gate, target, "main", str(skill), echo, key,
-               *(sections if gate == "convention" else ()), env=env)
+    if rows is None:
+        rows = [told(SONNET), wrote(SONNET, echo), wrote(SONNET, "VERDICT: APPROVED")]
+    transcript(r, rows)
+    return run(r, "record", gate, target, "main", str(skill), echo, key, agent,
+               *(sections if gate == "convention" else ()),
+               env={**env, "CLAUDE_CONFIG_DIR": str(config_dir(r))})
 
 
 def recorded(r, skill, **kw):
@@ -180,7 +227,8 @@ def test_a_missing_record_is_a_miss_and_a_recorded_approval_is_reused(repo):
     recorded(r, skill)
     p = lookup(r, skill)
     assert p.returncode == 0, p.stdout
-    assert re.fullmatch(r"REUSE feat — verdict reused from \d{8}T\d{6}Z \([0-9a-f]{12}\)\n", p.stdout)
+    assert re.fullmatch(r"REUSE feat — verdict reused from \d{8}T\d{6}Z \([0-9a-f]{12}\), answered by "
+                        r"claude-sonnet-5-6\n", p.stdout)
 
 
 def test_the_record_lives_in_the_main_checkout_even_from_a_linked_worktree(repo, tmp_path):
@@ -494,12 +542,14 @@ def test_workflow_md_row_matches_the_script_s_usage():
     row = next(ln for ln in (REPO / "core" / "companion" / "docs" / "WORKFLOW.md")
                .read_text(encoding="utf-8").splitlines() if ln.startswith("| `gate_verdict.py lookup"))
     doc = gate_verdict.__doc__
-    for sub in ("lookup", "record"):
+    for sub in gate_verdict.COMMANDS:
         usage = re.search(rf"^    {sub} (.+)$", doc, re.M).group(1)
         words = [w.strip("<>[].").upper().replace("-", "_") for w in usage.split()]
         documented = re.search(rf"`(?:gate_verdict\.py )?{sub} ([^`]+)`", row).group(1)
         got = [w.strip("<>[].") for w in documented.split()]
         assert [w for w in got if w] == [w for w in words if w], (sub, documented, words)
+    assert "exits 4 when another model took a review over" in row
+    assert re.search(r"Exit 4 when any line is `FALLBACK:`", doc)
 
 
 @pytest.mark.parametrize("argv", [
@@ -512,6 +562,11 @@ def test_workflow_md_row_matches_the_script_s_usage():
     ["lookup", "convention", "feat", "main", "{nowhere}", "Prevention Conventions"],
     ["record", "convention", "feat", "main", "{skill}"],
     ["record", "convention", "feat", "main", "{skill}", "{tip}", "Prevention Conventions"],
+    ["record", "convention", "feat", "main", "{skill}", "{tip}", "0" * 64],
+    ["answered"],
+    ["answered", ""],
+    ["answered", "<agent id>"],
+    ["answered", "a0123456789abcdef", "<agent id>"],
     ["reuse", "convention", "feat", "main", "{skill}"],
     [],
 ])
@@ -663,14 +718,17 @@ def test_the_shipped_cut_ends_at_step_2c():
 def test_the_skill_s_commands_name_the_script_s_gates_and_argument_order():
     text = text_of(CLOSE_DIR / "SKILL.md")
     cmds = re.findall(r"^\s*python3 sysop/scripts/gate_verdict\.py (.+)$", text, re.M)
+    answers = [c for c in cmds if c.startswith("answered ")]
+    assert answers == ['answered "<agent id>" "<agent id>"'], answers
+    cmds = [c for c in cmds if c not in answers]
     assert len(cmds) == 4, cmds
     for c in cmds:
         sub, gate, target, default, skill, *rest = re.findall(r'"[^"]*"|\S+', c)
         assert sub in gate_verdict.COMMANDS and gate in gate_verdict.GATES, c
         assert (target, default, skill) == ('"<target>"', '"<default branch>"', '"${CLAUDE_SKILL_DIR}"'), c
         if sub == "record":
-            assert rest[:2] == ['"<echoed SHA>"', '"<key>"'], c
-            rest = rest[2:]
+            assert rest[:3] == ['"<echoed SHA>"', '"<key>"', '"<agent id>"'], c
+            rest = rest[3:]
         # No section names for either gate: the convention set is derived by the script (`Q-473`).
         assert rest == [], c
 
@@ -697,5 +755,412 @@ def test_the_shipped_skill_records_only_a_notes_free_approval():
     # Item 4's stop on a BLOCKED must not come before the record: a relaunch after one branch
     # blocked is the case this exists for (Phase 394's round, lens B).
     # Phase 482 (`Q-735`): the receipt check sits between this sentence and the record paragraph.
-    assert "first check receipts and record the approvals as the two paragraphs below say, then list every violation" in text
+    assert "first check the answering models and receipts and record the approvals as the four paragraphs below say, then list every violation" in text
     assert "A `REUSE` verdict is not that case" in text
+
+
+# ── which model answered (Phase 562, `Q-825`) ──────────────────────────────────────────
+
+ARN = "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-sonnet-5-6-v1:0"
+
+
+def block(to, model=SONNET, iterations=()) -> dict:
+    """A response whose only sign of the second model is the content block the API puts at the handover."""
+    row = wrote(model, iterations=list(iterations))
+    row["message"]["content"].insert(0, {"type": "fallback", "from": {"model": SONNET}, "to": to})
+    return row
+
+
+USER = {"type": "user", "isSidechain": True, "message": {"role": "user", "content": "go on"}}
+
+
+def fell(to, asked=SONNET) -> list:
+    """The usage entries of a response the API finished on another model (its server-side fallback)."""
+    return [{"type": "message", "model": asked}, {"type": "fallback_message", "model": to}]
+
+
+# The one takeover on record: the refused message names the first model, then the second is told
+# who it is and writes the rest.
+TAKEN_OVER = [told(SONNET), wrote(SONNET, "{sha}"), wrote(SONNET, "", stop="refusal"), told(OLDER),
+              wrote(OLDER, "VERDICT: APPROVED")]
+
+
+@pytest.mark.parametrize("rows,line", [
+    ([told(SONNET), wrote(SONNET)], f"ANSWERED: {AGENT} by {SONNET}"),
+    ([told(SONNET), wrote(SONNET, iterations=advice())], f"ANSWERED: {AGENT} by {SONNET}, advised by {ADVISOR}"),
+    # Two answers from one advisor name it once; a call with no answer leaves no such entry.
+    ([wrote(OPUS, iterations=advice()), wrote(OPUS, iterations=advice())],
+     f"ANSWERED: {AGENT} by {OPUS}, advised by {ADVISOR}"),
+    ([wrote(OPUS, iterations=[{"type": "message", "model": OPUS}])], f"ANSWERED: {AGENT} by {OPUS}"),
+    # A gateway can spell the told identity and the answering id differently: not a takeover.
+    ([told("us.anthropic.claude-sonnet-5-6-v1:0"), wrote(SONNET)], f"ANSWERED: {AGENT} by {SONNET}"),
+    # Claude Code's own message carries no model's name.
+    ([wrote(SONNET), wrote("<synthetic>")], f"ANSWERED: {AGENT} by {SONNET}"),
+    # The id forms of Vertex, a Bedrock profile and a long-context model.
+    ([wrote("claude-sonnet-5-6@20261201")], f"ANSWERED: {AGENT} by claude-sonnet-5-6@20261201"),
+    ([wrote(ARN)], f"ANSWERED: {AGENT} by {ARN}"),
+    ([wrote("claude-opus-5-6[1m]")], f"ANSWERED: {AGENT} by claude-opus-5-6[1m]"),
+    ([{"type": "assistant", "message": {"model": SONNET}}], f"ANSWERED: {AGENT} by {SONNET}"),  # no usage
+    ([told(SONNET), USER, wrote(SONNET), USER], f"ANSWERED: {AGENT} by {SONNET}"),
+    (b"\n" + json.dumps(wrote(SONNET)).encode(), f"ANSWERED: {AGENT} by {SONNET}"),
+])
+def test_one_model_s_review_is_named_with_its_advisors(repo, rows, line):
+    r, _ = repo
+    transcript(r, rows)
+    p = answered(r, AGENT)
+    assert (p.returncode, p.stdout, p.stderr) == (0, line + "\n", "")
+
+
+@pytest.mark.parametrize("rows,by", [
+    (TAKEN_OVER, (SONNET, OLDER)),
+    ([wrote(SONNET), wrote(OLDER)], (SONNET, OLDER)),
+    # The first model never wrote a message: only the two identities show it.
+    ([told(SONNET), told(OLDER), wrote(OLDER)], (SONNET, OLDER)),
+    # The first model coming back does not undo the takeover.
+    ([wrote(SONNET), wrote(OLDER), wrote(SONNET)], (SONNET, OLDER)),
+    ([wrote(SONNET), wrote(OLDER), wrote(OPUS)], (SONNET, f"{OLDER}, {OPUS}")),
+    # The handover's block alone, with the usage entries empty.
+    ([told(SONNET), USER, block({"model": OLDER})], (SONNET, OLDER)),
+    # A mark that names no model is still a takeover, and an odd advisor entry before one hides nothing.
+    ([wrote(SONNET, iterations=[{"type": "fallback_message"}])], (SONNET, "a model its transcript does not name")),
+    ([block(None)], (SONNET, "a model its transcript does not name")),
+    ([wrote(SONNET, iterations=advice(None) + fell(OLDER))], (SONNET, OLDER)),
+    # Nor does a usage field of another type, on the row that shows it.
+    ([{**block({"model": OLDER}), "message": {**block({"model": OLDER})["message"], "usage": 7}}], (SONNET, OLDER)),
+    ([wrote(SONNET), wrote(OLDER, iterations=7)], (SONNET, OLDER)),
+    ([wrote(SONNET, iterations=advice() + fell(OLDER) + advice())], (SONNET, OLDER)),
+    # Only the usage entry names the first model, and a third one that wrote is named too.
+    ([wrote(OLDER, iterations=fell(OLDER))], (SONNET, OLDER)),
+    ([wrote(SONNET), wrote(OLDER, iterations=fell(OLDER)), wrote(OPUS)], (SONNET, f"{OLDER}, {OPUS}")),
+    # Claude Code's own message between the two ends nothing.
+    ([wrote(SONNET), wrote("<synthetic>"), wrote(OLDER)], (SONNET, OLDER)),
+    # One response finished by another model: a stream's message still names the first.
+    ([told(SONNET), wrote(SONNET, iterations=fell(OLDER))], (SONNET, OLDER)),
+    # Every message names the second model, and only the usage entry says it was a fallback.
+    ([told(SONNET), wrote(OLDER, iterations=fell(OLDER)), wrote(OLDER, iterations=fell(OLDER)[1:])], (SONNET, OLDER)),
+    # A row that cannot be read does not hide a takeover the others show, before it or after.
+    ([wrote(SONNET), wrote(OLDER), wrote("a b")], (SONNET, OLDER)),
+    ([wrote(SONNET), {"type": "assistant"}, wrote(OLDER)], (SONNET, OLDER)),
+])
+def test_a_review_another_model_took_over_exits_4_and_is_not_recorded(repo, rows, by):
+    r, skill = repo
+    sha = git(r, "rev-parse", "feat")
+    rows = json.loads(json.dumps(rows).replace("{sha}", sha))
+    p = record(r, skill, rows=[*rows, {"type": "user", "echo": sha}])
+    want = f"{AGENT} started on {by[0]} and was taken over by {by[1]}"
+    assert p.returncode == 2 and want in p.stderr, p.stderr
+    assert lookup(r, skill).returncode == 3
+    p = answered(r, AGENT)
+    assert p.returncode == 4 and p.stdout == f"FALLBACK: {want}\n"
+
+
+def test_a_fallback_whose_first_model_nothing_names_is_still_one(repo):
+    r, _ = repo
+    transcript(r, [wrote(OLDER, iterations=fell(OLDER)[1:])])
+    p = answered(r, AGENT)
+    assert (p.returncode, p.stdout) == (4, f"FALLBACK: {AGENT} was taken over by {OLDER}\n")
+
+
+def test_an_advised_takeover_is_refused_by_record(repo):
+    """The one takeover on record was advised too."""
+    r, skill = repo
+    sha = git(r, "rev-parse", "feat")
+    p = record(r, skill, rows=[wrote(SONNET, sha, iterations=advice()), wrote(OLDER)])
+    assert p.returncode == 2 and "was taken over by" in p.stderr, p.stderr
+
+
+def test_an_error_with_bytes_no_locale_reads_is_not_a_traceback(repo):
+    r, skill = repo
+    p = subprocess.run([sys.executable, str(SCRIPT), "lookup", "convention", b"\xff", "main", str(skill)], cwd=r,
+                       capture_output=True, env=GIT_ENV)
+    assert p.returncode == 2 and b"Traceback" not in p.stderr, p.stderr
+
+
+def test_a_cut_off_last_line_does_not_hide_a_takeover(repo):
+    r, _ = repo
+    transcript(r, b"".join(json.dumps(x).encode() + b"\n" for x in (wrote(SONNET), wrote(OLDER))) + b'{"type":"assis')
+    assert answered(r, AGENT).returncode == 4
+
+
+@pytest.mark.parametrize("shape", ["directory", "unreadable"])
+def test_a_transcript_that_is_not_a_readable_file_is_unreadable(repo, shape):
+    r, _ = repo
+    f = transcript(r, [wrote(SONNET)])
+    if shape == "directory":
+        f.unlink()
+        f.mkdir()
+    else:
+        f.chmod(0)
+        if os.access(f, os.R_OK):
+            pytest.skip("this user reads a file with no permissions")
+    p = answered(r, AGENT)
+    assert p.returncode == 0 and p.stdout.startswith("UNREADABLE: ") and p.stderr == "", (p.stdout, p.stderr)
+
+
+def test_a_linked_project_directory_is_not_a_second_transcript(repo):
+    r, _ = repo
+    transcript(r, [wrote(SONNET)])
+    (config_dir(r) / "projects" / "-linked").symlink_to(config_dir(r) / "projects" / "-some-project")
+    assert answered(r, AGENT).stdout == f"ANSWERED: {AGENT} by {SONNET}\n"
+
+
+@pytest.mark.parametrize("locale", [{"PYTHONIOENCODING": "ascii"}, {"LC_ALL": "en_US.ISO8859-1"}])
+def test_a_locale_with_no_em_dash_still_reads_every_agent(repo, locale):
+    """The crash exited 1 at the first `UNREADABLE:` line, and a later takeover was never printed."""
+    r, _ = repo
+    transcript(r, [wrote(SONNET), wrote(OLDER)])
+    p = subprocess.run([sys.executable, str(SCRIPT), "answered", "gone", AGENT], cwd=r, capture_output=True,
+                       env={**GIT_ENV, **locale, "CLAUDE_CONFIG_DIR": str(config_dir(r))})
+    assert p.returncode == 4 and p.stderr == b"", p.stderr
+    assert [ln.split()[0] for ln in p.stdout.decode("utf-8").splitlines()] == ["UNREADABLE:", "FALLBACK:"]
+
+
+def test_an_empty_config_variable_or_a_newline_in_it_prints_one_line(repo):
+    r, _ = repo
+    home = r.parent / "home"
+    home.mkdir()
+    p = run(r, "answered", AGENT, env={**GIT_ENV, "CLAUDE_CONFIG_DIR": "", "HOME": str(home)})
+    assert p.returncode == 0 and str(home / ".claude" / "projects") in p.stdout
+    p = run(r, "answered", AGENT, env={**GIT_ENV, "CLAUDE_CONFIG_DIR": f"{home}/a\nFALLBACK: b"})
+    assert p.returncode == 0 and p.stdout.count("\n") == 1
+
+
+DEEP = b'{"type":"assistant","message":' + b"[" * 200000 + b"]" * 200000 + b"}"
+
+
+@pytest.mark.parametrize("rows", [
+    b"", b"not json\n", b"[1]\n", b"\xff\xfe\n", DEEP,
+    [told(SONNET)],                                    # told, and never wrote
+    [wrote("<synthetic>")],
+    [wrote(None)], [wrote(7)], [wrote("a b")], [wrote("x\nRECORDED feat")], [wrote("")],
+    [{"type": "assistant"}], [{"type": "assistant", "message": "text"}],
+    [wrote(SONNET), {"type": "attachment", "attachment": {"type": "model"}}],
+    [wrote(SONNET, iterations=[{"type": "advisor_message"}])],
+    [wrote(SONNET, iterations=["advisor_message"])],
+    [wrote(SONNET, iterations=7)],
+    [{"type": "assistant", "message": {"model": SONNET, "usage": "x"}}],
+    json.dumps(wrote(SONNET)).encode() + b'\n{"type": "assistant", "mess',  # cut short
+])
+def test_a_transcript_it_cannot_read_keeps_the_verdict_and_records_nothing(repo, rows):
+    """Wade, 2026-12-23: the verdict counts for this close (exit 0) and is never reused."""
+    r, skill = repo
+    p = record(r, skill, rows=rows)
+    assert p.returncode == 2 and "could not be read" in p.stderr and "Traceback" not in p.stderr, p.stderr
+    assert lookup(r, skill).returncode == 3
+    p = answered(r, AGENT)
+    assert p.returncode == 0 and p.stderr == "", p.stderr
+    assert p.stdout.startswith(f"UNREADABLE: {AGENT} — ") and p.stdout.count("\n") == 1, p.stdout
+
+
+@pytest.mark.parametrize("agent", ["a*", "../s1/subagents/agent-x", "a[0]", "x\ny", "é"])
+def test_an_id_that_names_no_file_is_unreadable_and_matches_nothing(repo, agent):
+    r, _ = repo
+    transcript(r, [wrote(SONNET)])
+    p = answered(r, agent)
+    assert p.returncode == 0 and p.stdout.startswith("UNREADABLE: ") and p.stdout.count("\n") == 1, p.stdout
+
+
+def test_no_transcript_or_two_for_one_id_is_unreadable(repo):
+    r, _ = repo
+    p = answered(r, AGENT)
+    assert p.returncode == 0 and "0 transcripts are named for it" in p.stdout
+    transcript(r, [wrote(SONNET)])
+    assert answered(r, AGENT).stdout.startswith("ANSWERED: ")
+    transcript(r, [wrote(OLDER)], session="s2")
+    p = answered(r, AGENT)
+    assert p.returncode == 0 and "2 transcripts are named for it" in p.stdout
+
+
+def test_a_nested_transcript_is_found(repo):
+    r, _ = repo
+    f = transcript(r, [wrote(SONNET)])
+    (f.parent / "deeper").mkdir()
+    f.rename(f.parent / "deeper" / f.name)
+    assert answered(r, AGENT).stdout == f"ANSWERED: {AGENT} by {SONNET}\n"
+
+
+def test_the_default_config_directory_is_the_home_one(repo):
+    r, _ = repo
+    transcript(r, [wrote(SONNET)])
+    home = r.parent / "home"
+    home.mkdir()
+    config_dir(r).rename(home / ".claude")
+    env = {k: v for k, v in GIT_ENV.items() if k != "CLAUDE_CONFIG_DIR"}
+    p = run(r, "answered", AGENT, env={**env, "HOME": str(home)})
+    assert p.stdout == f"ANSWERED: {AGENT} by {SONNET}\n"
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 1, 0), (1, 0, 2)])
+def test_one_takeover_among_several_agents_exits_4_wherever_it_is(repo, order):
+    r, _ = repo
+    ids = ["a1", "a2", "a3"]
+    transcript(r, [wrote(SONNET)], agent="a1")
+    transcript(r, [wrote(SONNET), wrote(OLDER)], agent="a2")
+    p = answered(r, *(ids[i] for i in order))
+    words = {"a1": "ANSWERED:", "a2": "FALLBACK:", "a3": "UNREADABLE:"}
+    assert p.returncode == 4
+    assert [ln.split()[:2] for ln in p.stdout.splitlines()] == [[words[ids[i]], ids[i]] for i in order]
+
+
+def test_record_refuses_the_id_of_an_agent_that_never_named_the_commit(repo):
+    r, skill = repo
+    p = record(r, skill, rows=[wrote(SONNET, "0" * 40)])
+    assert p.returncode == 2 and "never names" in p.stderr
+    assert lookup(r, skill).returncode == 3
+
+
+def test_a_reused_advised_verdict_still_names_its_advisor(repo):
+    r, skill = repo
+    tip = git(r, "rev-parse", "feat")
+    recorded(r, skill, rows=[wrote(SONNET, tip, iterations=advice()), wrote(SONNET, iterations=advice(OPUS))])
+    p = lookup(r, skill)
+    assert p.returncode == 0
+    assert p.stdout.endswith(f", answered by {SONNET}, advised by {ADVISOR}, {OPUS}\n"), p.stdout
+
+
+@pytest.mark.parametrize("field,value", [
+    ("answered_by", None), ("answered_by", "x\nREUSE"), ("answered_by", "DROP"),
+    ("advised_by", "DROP"), ("advised_by", "claude"), ("advised_by", [None]), ("advised_by", ["a b"]),
+])
+def test_a_record_that_does_not_name_its_model_is_a_miss(repo, field, value):
+    """`DROP` is a record from before Phase 562: its answering model is unknown, so it is not reused."""
+    r, skill = repo
+    recorded(r, skill)
+    (f,) = (r / "sysop" / "runtime" / "gate-verdicts").glob("convention-*.json")
+    rec = json.loads(f.read_text(encoding="utf-8"))
+    if value == "DROP":
+        del rec[field]
+    else:
+        rec[field] = value
+    f.write_text(json.dumps(rec), encoding="utf-8")
+    p = lookup(r, skill)
+    assert p.returncode == 3 and "could not be read" in p.stdout and "\nKEY: " in p.stdout
+
+
+@pytest.mark.parametrize("env,name", [({"SYSOP_CODEX_LIFECYCLE": "1"}, "Codex"),
+                                      ({"SYSOP_AGY_LIFECYCLE": "1"}, "Antigravity")])
+@pytest.mark.parametrize("agents", [(), (AGENT,)])
+def test_another_harness_is_not_checked(repo, env, name, agents):
+    r, _ = repo
+    transcript(r, [wrote(SONNET), wrote(OLDER)])
+    p = answered(r, *agents, env={**GIT_ENV, **env})
+    assert p.returncode == 0 and p.stdout.startswith(f"NOT CHECKED: {name} ")
+
+
+def test_the_step_checks_the_model_before_anything_acts_on_a_verdict():
+    text = text_of(CLOSE_DIR / "SKILL.md")
+    item = text[text.index("4. Collect all verdicts"):text.index("5. **Record outcomes for Step 8.**")]
+    check = item.index("gate_verdict.py answered")
+    assert check < item.index("review_pins.py receipt") < item.index("gate_verdict.py record")
+    assert "spawn that reviewer once more now" in item and "A second `FALLBACK:` is not re-run" in item
+    # The re-run needs checkouts, which the HARD RULE's `clean` removes.
+    assert text.index("gate_verdict.py answered") < text.index("python3 sysop/scripts/review_pins.py clean")
+
+
+def test_the_fix_re_check_is_checked_too():
+    step = (CLOSE_DIR / "steps" / "4a-fix.md").read_text(encoding="utf-8")
+    # Before `clean`: a re-run spawned after it would leave a checkout nothing removes.
+    assert "and record its worktree, check which model answered, and check its receipts as above; its verdict replaces the first" in step
+    assert (step.index("spawn an Agent with") < step.index("gate_verdict.py answered")
+            < step.index("review_pins.py clean") < step.index("5. **Act on the verdict.**"))
+    drops = next(ln for ln in step.splitlines() if ln.startswith("5. **Act on the verdict.**"))
+    assert "a second `FALLBACK:`" in drops
+
+
+def test_the_report_names_what_the_check_found():
+    """Wade, 2026-12-23: the record and the report both name the advisor."""
+    text = text_of(CLOSE_DIR / "SKILL.md")
+    item = text[text.index("5. **Record outcomes for Step 8.**"):]
+    item = item[:item.index("\n")]
+    for part in ("; N advised by <model>", "; N answering model unreadable", "; N re-run`", "; N naming no commit"):
+        assert part in item, part
+    assert re.search(r"^Conventions: .*<each addition step 5 makes to the tally>", text, re.M)
+    assert re.search(r"^Security map: .*<the same additions>", text, re.M)
+    assert "what `answered` and any `REUSE` line said" in item
+    assert re.search(r"^2b BLOCKED: .*any advisor of its re-check", text, re.M)
+
+
+def test_a_prepare_writes_the_answers_its_resume_reports():
+    step = (CLOSE_DIR / "steps" / "prepare-resume.md").read_text(encoding="utf-8")
+    assert step.count("`NOTES:` and `answered` lines") == 2, "a branch's STATE file, and close.md for the group"
+    assert "keeps its recorded verdict, `NOTES:`, `answered` lines, tally and report" in step
+
+
+def test_a_reviewer_with_no_verdict_is_re_run_before_a_prepare_or_a_resume_stops():
+    """Wade, 2026-12-23: unattended, a second no verdict stops the run, where a second takeover
+    holds the branch."""
+    for name, does in (("prepare-resume", "halts the prepare (item 4)"), ("request-review-land", "parks the close early")):
+        step = (CLOSE_DIR / "steps" / f"{name}.md").read_text(encoding="utf-8")
+        assert f"reviewer whose re-run is no verdict (step 4), and is not void, {does}, with its last output as the reason." in step, name
+
+
+def _no_verdict() -> str:
+    text = text_of(CLOSE_DIR / "SKILL.md")
+    item = text[text.index("4. Collect all verdicts"):text.index("5. **Record outcomes for Step 8.**")]
+    paras = [p for p in item.split("\n\n") if p.strip().startswith("**Then read each reply not discarded or void above")]
+    assert len(paras) == 1
+    # After the model check, whose discard it reads, and before the receipt and the record.
+    assert (item.index("gate_verdict.py answered") < item.index(paras[0])
+            < item.index("review_pins.py receipt") < item.index("gate_verdict.py record"))
+    return paras[0]
+
+
+def test_what_is_no_verdict():
+    para = _no_verdict()
+    assert "a `BLOCKED` one too" in para, "`record` never sees a BLOCKED, so its echo check cannot stand in"
+    assert "It is **no verdict** when it has no `VERDICT: APPROVED` or `VERDICT: BLOCKED` line, or when the commit it gives for its pinned checkout is not the `PIN=`" in para
+    # 3 of 81 real replies put the commit lower down or left it out, and 3 cite another commit.
+    assert "That commit can stand anywhere in the reply, or be shortened; a commit alone on the first line is it, and other commits it cites do not count." in para
+    assert "A verdict that names no commit for its checkout counts, and is not recorded." in para
+
+
+def test_a_reviewer_is_re_run_once_whichever_the_reason():
+    para = _no_verdict()
+    assert "Discard it and spawn that reviewer once more, as for a `FALLBACK:`." in para
+    assert "**A reviewer is re-run once, whichever the reason**: a `FALLBACK:` on its re-run is a second one." in para
+    assert "A re-run that is no verdict stops the run under `--prepare` or `--unattended`, as the flag's step file says, once the other approvals are recorded and the HARD RULE's checks below have run; otherwise it is a void verdict" in para
+    assert "`no VERDICT: line` or `read <sha>, not <PIN>`" in para, "the void path reports a printed line, and no script prints one here"
+
+
+def test_a_verdict_that_names_no_commit_is_kept_out_of_the_record_step_too():
+    """`record` cannot refuse it when the runner fills in the `PIN=`: the prompt, and so the
+    agent's transcript, already holds that commit."""
+    text = text_of(CLOSE_DIR / "SKILL.md")
+    assert "unless it was reused, void, no verdict or named no commit, with the commit its agent gave for its checkout, in full," in text
+
+
+def test_the_fix_arms_re_check_reads_the_reply_too():
+    """Its list of what the re-check runs once left the reply check out, so an approval read at
+    the wrong commit went on."""
+    step = (CLOSE_DIR / "steps" / "2b-fix.md").read_text(encoding="utf-8")
+    assert "step 4's model check, reply check and receipts" in step
+    assert "Anything else (a `VERDICT: BLOCKED` or a void verdict) brings the target back to this arm" in step
+
+
+@pytest.mark.parametrize("name", ["codex", "agy"])
+def test_a_harness_whose_command_refuses_the_reply_says_it_halts(name):
+    text = (CLOSE_DIR.parent / "_shared" / f"{name}-lifecycle.md").read_text(encoding="utf-8")
+    assert "A missing reviewer verdict halts Step 2b, in place of step 4's re-run" in " ".join(text.split())
+
+
+def test_a_reply_that_is_no_verdict_gets_no_receipt_check():
+    """A receipt `MISMATCH:` on it would make it void, which holds one branch where a second no
+    verdict stops an unattended run."""
+    text = text_of(CLOSE_DIR / "SKILL.md")
+    assert "For every agent whose reply was not discarded, void or no verdict above, that returned a `VERDICT:` line and was handed a copy by path" in text
+
+
+def test_the_tally_can_count_a_re_run_and_an_unnamed_commit():
+    """Item 5 counts what stands beside the `answered` lines, which a prepare's STATE keeps."""
+    assert "Write `RE-RUN: <reason>` or `NO COMMIT NAMED` beside that agent's `answered` line." in _no_verdict()
+    text = text_of(CLOSE_DIR / "SKILL.md")
+    item = text[text.index("5. **Record outcomes for Step 8.**"):]
+    assert "said of its verdicts, leaving out a zero: `; N advised by" in item[:item.index("\n")]
+    assert "`; N advised by <model>` (only where a line says `advised by`), " in item[:item.index("\n")]
+
+
+def test_every_step_that_spawns_a_gate_role_is_known_to_this_check():
+    """A new spawn site needs the check too. The first two collect in Step 2b item 4."""
+    sites = {p.relative_to(CLOSE_DIR).as_posix(): n for p in CLOSE_DIR.rglob("*.md")
+             if (n := len(re.findall(r"<!-- sysop:role=(?:convention|security)-gate -->", p.read_text(encoding="utf-8"))))}
+    assert sites == {"SKILL.md": 1, "steps/2b-twin-spawn.md": 1, "steps/4a-fix.md": 1}
